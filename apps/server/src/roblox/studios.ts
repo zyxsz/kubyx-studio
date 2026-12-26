@@ -1030,6 +1030,8 @@ export class Studios {
 		if (window.state === "asleep") return null;
 		// It only lives for a few seconds, and often it's the first thing someone does with the app.
 		if (window.isStartPage) return null;
+		// The first one always opens. Memory only decides whether there's room for one more.
+		if (others.every(({ state }) => state === "asleep")) return null;
 		const { total, free, promised } = this.system.memory();
 		const needed = memoryNeeded(total);
 		if (free >= needed.free && promised >= needed.promised) return null;

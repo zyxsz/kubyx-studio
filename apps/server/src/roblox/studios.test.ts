@@ -338,13 +338,28 @@ test("a Studio that doesn't let the app in says which switch to turn on", async 
 	expect(pc.running.size).toBe(0);
 });
 
-test("memory never keeps the list of games away, and 16 GB are enough for a place", async () => {
+test("the first Studio opens however little memory is left, and only more of them wait", async () => {
 	Object.assign(pc, { total: 16, free: 0.5, promised: 1 });
 	expect(await studios.withStartPage(async () => "ok")).toBe("ok");
+	expect(await ping("a")).toBe("ok");
+
+	await expect(ping("b", dungeon)).rejects.toThrow("only 0.5 GB of memory");
+	expect(pc.running.size).toBe(1);
 
 	// As on a real PC with 16 GB, where the app once waited without a word.
 	Object.assign(pc, { free: 7, promised: 6.3 });
-	expect(await ping("a")).toBe("ok");
+	expect(await ping("b", dungeon)).toBe("ok");
+	expect(pc.running.size).toBe(2);
+});
+
+test("one that sleeps doesn't make the next one wait for memory", async () => {
+	make({ sleepAfter: 20 });
+	await ping("a");
+	studios.release("a");
+	await pause(50);
+	expect(only().state).toBe("asleep");
+	pc.free = 0.5;
+	expect(await ping("b", dungeon)).toBe("ok");
 });
 
 test("a place that keeps crashing isn't opened forever", async () => {
@@ -623,13 +638,19 @@ test("only so many are awake: an idle one sleeps for the next", async () => {
 	]);
 });
 
-test("without enough memory it gives up with a reason", async () => {
+test("without enough memory for one more it gives up with a reason", async () => {
+	await ping("a");
 	pc.free = 1;
-	expect(ping("a")).rejects.toThrow("only 1.0 GB of memory");
+	expect(ping("b", dungeon)).rejects.toThrow("only 1.0 GB of memory");
 	await pause(50);
-	expect(only().note).toContain("memory");
+	expect(
+		studios
+			.list()
+			.map(({ note }) => note)
+			.join(),
+	).toContain("memory");
 	await pause(300);
-	expect(pc.starts).toEqual([]);
+	expect(pc.starts).toHaveLength(1);
 });
 
 test("nothing starts while Studio is signed out", async () => {
