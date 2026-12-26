@@ -1263,7 +1263,7 @@
 	"Review {0}": "Revisar {0}",
 	"Roblox API key": "Chave de API do Roblox",
 	"Roblox Studio didn’t start.": "O Roblox Studio não iniciou.",
-	"Roblox Studio doesn’t let Kubyx Studio in yet. Open any place in Studio, open the Assistant, choose Manage MCP Servers in its “…” menu, and turn on “Enable Studio as MCP server”. Then close Studio and try again.": "O Roblox Studio ainda não deixa o Kubyx Studio entrar. Abra qualquer place no Studio, abra o Assistant, escolha Manage MCP Servers no menu “…” e ligue “Enable Studio as MCP server”. Depois feche o Studio e tente de novo.",
+	"Roblox Studio doesn’t let Kubyx Studio in yet. Open any place in Studio, open the Assistant, choose Manage MCP Servers in its “…” menu, and turn on “Enable Studio as MCP server”. Then close Studio and try again.": "O Roblox Studio ainda não deixa o Kubyx Studio entrar. Na tela inicial do Studio, abra “Agentes em segundo plano” e ligue “Ativar o Studio como servidor MCP”. Depois feche o Studio e tente de novo.",
 	"Roblox Studio is signed out.": "O Roblox Studio não está conectado à sua conta.",
 	"Roblox Studio is updated": "O Roblox Studio foi atualizado",
 	"Roblox Studio isn’t installed.": "O Roblox Studio não está instalado.",

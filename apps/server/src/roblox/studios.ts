@@ -110,10 +110,13 @@ const defaultTimes = {
 const MIN_FREE = 5;
 const MIN_PROMISED = 8;
 
-/** A PC with 8 GB never has 5 left, and Studio still runs there. One without a place needs much less. */
+/**
+ * A PC with 8 GB never has 5 left, and one with 16 rarely has 8 promised, because Windows only makes its page file larger once
+ * it has to. Studio still runs on both. One without a place needs much less.
+ */
 function memoryNeeded(total: number, isStartPage: boolean) {
 	const free = Math.min(MIN_FREE, total / 4);
-	const promised = Math.min(MIN_PROMISED, total / 2);
+	const promised = Math.min(MIN_PROMISED, total / 4);
 	return isStartPage
 		? { free: Math.min(1.5, free), promised: Math.min(3, promised) }
 		: { free, promised };

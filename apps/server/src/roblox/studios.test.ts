@@ -28,6 +28,7 @@ class FakePc {
 	readonly starts: number[] = [];
 	free = 20;
 	total = 32;
+	promised = 30;
 	isOpenToPrograms: boolean | null = true;
 	/** Studio starts, but never says so. */
 	isSilent = false;
@@ -87,7 +88,11 @@ class FakePc {
 			suspend: (pid) => edit(pid, { isAsleep: true }),
 			resume: (pid) => edit(pid, { isAsleep: false }),
 			kill: (pid) => void this.running.delete(pid),
-			memory: () => ({ total: this.total, free: this.free, promised: 30 }),
+			memory: () => ({
+				total: this.total,
+				free: this.free,
+				promised: this.promised,
+			}),
 		};
 	}
 
@@ -338,7 +343,11 @@ test("a PC with little memory can still look up games, and says when it can't", 
 	pc.free = 1.8;
 	expect(await studios.withStartPage(async () => "ok")).toBe("ok");
 
-	pc.free = 0.5;
+	// 16 GB with a small page file, and 9 of them used.
+	Object.assign(pc, { total: 16, free: 7, promised: 5 });
+	expect(await ping("a")).toBe("ok");
+
+	Object.assign(pc, { free: 0.5, promised: 30 });
 	make({ waitForStartPage: 20 });
 	expect(studios.withStartPage(async () => "ok")).rejects.toThrow(
 		"only 0.5 GB of memory left",
