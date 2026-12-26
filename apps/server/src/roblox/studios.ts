@@ -112,15 +112,12 @@ const MIN_PROMISED = 8;
 
 /**
  * A PC with 8 GB never has 5 left, and one with 16 rarely has 8 promised, because Windows only makes its page file larger once
- * it has to. Studio still runs on both. One without a place needs much less.
+ * it has to. Studio still runs on both.
  */
-function memoryNeeded(total: number, isStartPage: boolean) {
-	const free = Math.min(MIN_FREE, total / 4);
-	const promised = Math.min(MIN_PROMISED, total / 4);
-	return isStartPage
-		? { free: Math.min(1.5, free), promised: Math.min(3, promised) }
-		: { free, promised };
-}
+const memoryNeeded = (total: number) => ({
+	free: Math.min(MIN_FREE, total / 4),
+	promised: Math.min(MIN_PROMISED, total / 4),
+});
 
 const CRASHES = 3;
 const CRASH_TIME = 10 * MINUTE;
@@ -1031,8 +1028,10 @@ export class Studios {
 			}
 		}
 		if (window.state === "asleep") return null;
+		// It only lives for a few seconds, and often it's the first thing someone does with the app.
+		if (window.isStartPage) return null;
 		const { total, free, promised } = this.system.memory();
-		const needed = memoryNeeded(total, window.isStartPage === true);
+		const needed = memoryNeeded(total);
 		if (free >= needed.free && promised >= needed.promised) return null;
 		const spare = others.find(
 			(other) =>

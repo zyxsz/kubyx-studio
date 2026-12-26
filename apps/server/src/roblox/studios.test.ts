@@ -338,20 +338,13 @@ test("a Studio that doesn't let the app in says which switch to turn on", async 
 	expect(pc.running.size).toBe(0);
 });
 
-test("a PC with little memory can still look up games, and says when it can't", async () => {
-	pc.total = 8;
-	pc.free = 1.8;
+test("memory never keeps the list of games away, and 16 GB are enough for a place", async () => {
+	Object.assign(pc, { total: 16, free: 0.5, promised: 1 });
 	expect(await studios.withStartPage(async () => "ok")).toBe("ok");
 
-	// 16 GB with a small page file, and 9 of them used.
-	Object.assign(pc, { total: 16, free: 7, promised: 5 });
+	// As on a real PC with 16 GB, where the app once waited without a word.
+	Object.assign(pc, { free: 7, promised: 6.3 });
 	expect(await ping("a")).toBe("ok");
-
-	Object.assign(pc, { free: 0.5, promised: 30 });
-	make({ waitForStartPage: 20 });
-	expect(studios.withStartPage(async () => "ok")).rejects.toThrow(
-		"only 0.5 GB of memory left",
-	);
 });
 
 test("a place that keeps crashing isn't opened forever", async () => {
