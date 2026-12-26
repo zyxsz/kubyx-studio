@@ -2,6 +2,19 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.2
+
+- **Your goal stays in view.** What you give Claude with /goal is above the message box, with how often it was checked and what's still missing. You can end it there.
+- **A goal no longer burns your limit while sub-agents work.** Before, Claude woke up again and again just to say that it's waiting.
+- **Comments on 3D models ask who gets them**: the agent that leads the work, the sub-agent that made the model, or another Thread.
+- **Agents can show you a Studio** when you ask for it, and a hidden Studio makes no sound.
+- **Memory never holds a Studio back anymore.** Only the number you set in the settings counts.
+- A Studio that slept draws itself again when you show it, so it shouldn't stay white.
+- Pictures of 3D models no longer hang or fail when two agents take one at the same time.
+- In a playtest, walking somewhere only counts once the character is really there.
+- When something is refused because you're away, the app tells you right then.
+- A search that found nothing no longer looks like a mistake.
+
 ## 0.2.1
 
 - **Threads always open.** With several things live at once, a Thread could stay empty forever.
