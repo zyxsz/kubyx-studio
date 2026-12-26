@@ -7,9 +7,7 @@ import { DescribedShell, describe, planShells } from "./described-shell";
 
 const home = mkdtempSync(join(tmpdir(), "kubyx-shell-"));
 // Windows can hold on to the folder for a moment after a shell has ended.
-afterAll(() =>
-	rmSync(home, { recursive: true, force: true, maxRetries: 10 }),
-);
+afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
 
 test("finds the user's fastsh, and leaves one that a Project brings along to Claude", () => {
 	const folder = join(home, "game");

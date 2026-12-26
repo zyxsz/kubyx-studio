@@ -1,0 +1,2 @@
+# The same line endings for everyone, or the lint check fails on Windows.
+* text=auto eol=lf
