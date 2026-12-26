@@ -284,6 +284,7 @@ export function freeMemory() {
 	status.writeUInt32LE(64, 0);
 	api().kernel.GlobalMemoryStatusEx(ptr(status));
 	return {
+		total: Number(status.readBigUInt64LE(8)) / 2 ** 30,
 		free: Number(status.readBigUInt64LE(16)) / 2 ** 30,
 		promised: Number(status.readBigUInt64LE(32)) / 2 ** 30,
 	};

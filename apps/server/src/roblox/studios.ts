@@ -40,6 +40,8 @@ export const keyOf = (target: Target) =>
 export type StudioSystem = {
 	isInstalled(): boolean;
 	isSignedIn(): boolean | null;
+	/** Studio's own switch for programs like this one. `null` when nobody chose yet. */
+	isOpenToPrograms(): boolean | null;
 	/** Starts a Studio without a place and gives its process id. */
 	start(): number;
 	processes(): number[];
@@ -62,7 +64,7 @@ export type StudioSystem = {
 	suspend(pid: number): boolean;
 	resume(pid: number): boolean;
 	kill(pid: number): void;
-	memory(): { free: number; promised: number };
+	memory(): { total: number; free: number; promised: number };
 };
 
 /** What the app remembers about its Studios, to find them again after it was closed. */
@@ -82,6 +84,8 @@ const defaultTimes = {
 	/** Two Studios that start at once both renew the saved login, and that signs the user out. */
 	betweenStarts: 60 * SECOND,
 	start: 90 * SECOND,
+	/** The same, when it isn't sure that Studio lets the app in at all. */
+	startUnsure: 45 * SECOND,
 	openPlace: 3 * MINUTE,
 	/** How long a Studio that nobody uses stays awake. */
 	sleepAfter: MINUTE,
@@ -89,6 +93,8 @@ const defaultTimes = {
 	/** A Thread that has a Studio but stopped using it gives it to the next one. */
 	handOver: 2 * MINUTE,
 	waitForRoom: 15 * MINUTE,
+	/** The user looks at an empty list meanwhile. */
+	waitForStartPage: 20 * SECOND,
 	/** Studio is asked for a sign of life this long before it counts as frozen. */
 	signOfLife: 15 * SECOND,
 	startPlay: 2 * MINUTE,
@@ -103,6 +109,16 @@ const defaultTimes = {
 /** In GB. Studio takes about 5, and without the page file's promise other programs crash. */
 const MIN_FREE = 5;
 const MIN_PROMISED = 8;
+
+/** A PC with 8 GB never has 5 left, and Studio still runs there. One without a place needs much less. */
+function memoryNeeded(total: number, isStartPage: boolean) {
+	const free = Math.min(MIN_FREE, total / 4);
+	const promised = Math.min(MIN_PROMISED, total / 2);
+	return isStartPage
+		? { free: Math.min(1.5, free), promised: Math.min(3, promised) }
+		: { free, promised };
+}
+
 const CRASHES = 3;
 const CRASH_TIME = 10 * MINUTE;
 
@@ -117,6 +133,8 @@ const problems = {
 		"Roblox Studio is signed out, so no place can be opened. Only the user can sign in: ask them to open Roblox Studio and sign in, and do work that doesn't need Studio meanwhile.",
 	notInstalled: "Roblox Studio isn't installed on this computer.",
 	stopped: "Stopped.",
+	notLetIn:
+		"Roblox Studio doesn’t let Kubyx Studio in yet. Open any place in Studio, open the Assistant, choose Manage MCP Servers in its “…” menu, and turn on “Enable Studio as MCP server”. Then close Studio and try again.",
 };
 
 type Waiting = {
@@ -128,6 +146,8 @@ type Waiting = {
 type Window = {
 	id: string;
 	target: Target;
+	/** It only asks Roblox something, and never opens a place. */
+	isStartPage?: boolean;
 	isManaged: boolean;
 	state: StudioState;
 	since: number;
@@ -540,6 +560,7 @@ export class Studios {
 			projectId: null,
 		});
 		window.threadId = USER;
+		window.isStartPage = true;
 		try {
 			await this.#keepHidden(window, () => this.#launch(window));
 			return await run((name, input, timeoutMs) =>
@@ -878,7 +899,7 @@ export class Studios {
 
 	async #start(window: Window) {
 		await this.#roomFor(window);
-		const { betweenStarts, start, poll } = this.#times;
+		const { betweenStarts, start, startUnsure, poll } = this.#times;
 		for (;;) {
 			// The user's own Studios count too.
 			const youngest = Math.max(
@@ -894,6 +915,8 @@ export class Studios {
 			await pause(Math.min(left, poll));
 		}
 		if (this.system.isSignedIn() === false) throw new Error(problems.signedOut);
+		const isLetIn = this.system.isOpenToPrograms();
+		if (isLetIn === false) throw new Error(problems.notLetIn);
 		const known = new Set((await this.#list()).map(({ id }) => id));
 		const pid = this.system.start();
 		const startedAt = this.system.info(pid)?.startedAt ?? Date.now();
@@ -908,8 +931,17 @@ export class Studios {
 			note: null,
 		});
 		this.setState(window, "starting");
-		const giveUp = Date.now() + start;
+		const giveUp = Date.now() + (isLetIn ? start : startUnsure);
 		while (!window.studioId) {
+			// It runs and is signed in, but never said hello. Trying again wouldn't change that.
+			if (
+				Date.now() > giveUp &&
+				this.#isAlive(window) &&
+				this.system.isSignedIn() !== false &&
+				!this.system.isOpenToPrograms()
+			) {
+				throw new Error(problems.notLetIn);
+			}
 			if (Date.now() > giveUp || !this.#isAlive(window)) {
 				throw new StudioLost(
 					this.system.isSignedIn() === false
@@ -944,7 +976,11 @@ export class Studios {
 
 	/** Waits until one more Studio may be awake. Others that nobody uses go to sleep or close for it. */
 	async #roomFor(window: Window) {
-		const giveUp = Date.now() + this.#times.waitForRoom;
+		const giveUp =
+			Date.now() +
+			(window.isStartPage
+				? this.#times.waitForStartPage
+				: this.#times.waitForRoom);
 		for (;;) {
 			const problem = this.#noRoom(window);
 			if (!problem) {
@@ -952,6 +988,11 @@ export class Studios {
 				return;
 			}
 			if (Date.now() > giveUp) {
+				if (window.isStartPage) {
+					throw new Error(
+						`${problem}. Close something you don’t need, and try again.`,
+					);
+				}
 				throw new Error(
 					`${problem}, and that didn't change for a while. Do work that doesn't need Studio, or tell the user.`,
 				);
@@ -987,8 +1028,9 @@ export class Studios {
 			}
 		}
 		if (window.state === "asleep") return null;
-		const { free, promised } = this.system.memory();
-		if (free >= MIN_FREE && promised >= MIN_PROMISED) return null;
+		const { total, free, promised } = this.system.memory();
+		const needed = memoryNeeded(total, window.isStartPage === true);
+		if (free >= needed.free && promised >= needed.promised) return null;
 		const spare = others.find(
 			(other) =>
 				!other.isUnsaved &&

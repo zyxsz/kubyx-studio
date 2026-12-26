@@ -8,6 +8,7 @@ import { focusRing } from "@kubyx-studio/ui/lib/styles";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
+import { useStudios } from "@/lib/studios";
 
 /** The user's games on Roblox. A hidden Studio looks them up, so it takes a moment the first time. */
 export function GameList({
@@ -26,6 +27,10 @@ export function GameList({
 	const [games, setGames] = React.useState<RobloxGame[]>();
 	const [problem, setProblem] = React.useState<string>();
 	const [query, setQuery] = React.useState("");
+	// Why it isn't going on yet, such as too little memory.
+	const note = useStudios()?.studios.find(
+		({ isManaged, state, note }) => isManaged && state === "waiting" && note,
+	)?.note;
 	const load = React.useCallback(() => {
 		setProblem(undefined);
 		api.place.games.query().then(setGames, (error) => {
@@ -61,7 +66,9 @@ export function GameList({
 			>
 				<Spinner />
 				<p className="max-w-72 text-pretty">
-					Asking Roblox through a hidden Studio. This takes about ten seconds.
+					{note
+						? tr(note)
+						: "Asking Roblox through a hidden Studio. This takes about ten seconds."}
 				</p>
 			</div>
 		);

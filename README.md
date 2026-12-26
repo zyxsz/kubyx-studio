@@ -81,14 +81,22 @@ Say what you want to make, and an agent splits it into issues. You see what's go
 
 Optional: [**Codex**](https://developers.openai.com/codex), signed in, for GPT models too. [**Rojo**](https://rojo.space), if your game's scripts are files. [**Blender**](https://www.blender.org), if you want models from it.
 
-**2. Install it**
+**2. Let it use Studio**
+
+Kubyx Studio works with Roblox Studio through a switch of Studio's own, which is off at first. You only do this once:
+
+1. Open Roblox Studio, sign in, and open any place.
+2. Open the **Assistant**, and choose **Manage MCP Servers** in its **…** menu.
+3. Turn on **Enable Studio as MCP server**, and close Studio.
+
+**3. Install it**
 
 Download `Kubyx-Studio-…-setup.exe` from the [**Releases page**](https://github.com/zyxsz/kubyx-studio/releases) and open it. It doesn't need an administrator.
 
 > [!IMPORTANT]
 > Windows may say "Windows protected your PC", because the app has no paid certificate. Click **More info**, then **Run anyway**. Each release has a `SHA256SUMS.txt`, to check that the file is the one from here.
 
-**3. Stay up to date**
+**4. Stay up to date**
 
 From version 0.2.0 on, the app looks for newer versions by itself. It shows you what's new and installs it when you say so, never while an agent works. Version 0.1.0 can't do that yet, so download the next one by hand.
 

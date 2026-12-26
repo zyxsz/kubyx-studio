@@ -38,6 +38,7 @@ async function until(what, seconds, is) {
 		}
 		await wait(300);
 	}
+	console.log(await fetch("http://127.0.0.1:9444/json").then((all) => all.text(), String));
 	await picture("failed").catch(() => {});
 	console.error(`Not after ${seconds} seconds: ${what}`);
 	process.exit(1);

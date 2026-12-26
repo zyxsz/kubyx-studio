@@ -10,7 +10,7 @@ import {
 	statSync,
 } from "node:fs";
 import { extname, join } from "node:path";
-import { isStudioSignedIn } from "./login";
+import { isStudioOpenToPrograms, isStudioSignedIn } from "./login";
 import { findStudio } from "./studio-mcp";
 import type { StudioSystem } from "./studios";
 import {
@@ -135,6 +135,7 @@ export const studioSystem: StudioSystem = {
 		}
 		return signIn.value;
 	},
+	isOpenToPrograms: () => isStudioOpenToPrograms(),
 	start: () => {
 		const path = findStudio();
 		const child = path

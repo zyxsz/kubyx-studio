@@ -27,6 +27,10 @@ class FakePc {
 	readonly calls: string[] = [];
 	readonly starts: number[] = [];
 	free = 20;
+	total = 32;
+	isOpenToPrograms: boolean | null = true;
+	/** Studio starts, but never says so. */
+	isSilent = false;
 	isAsking = false;
 	readonly archived: string[] = [];
 	isSignedIn: boolean | null = true;
@@ -58,6 +62,7 @@ class FakePc {
 		return {
 			isInstalled: () => true,
 			isSignedIn: () => this.isSignedIn,
+			isOpenToPrograms: () => this.isOpenToPrograms,
 			start: () => {
 				this.starts.push(Date.now());
 				return this.add();
@@ -82,7 +87,7 @@ class FakePc {
 			suspend: (pid) => edit(pid, { isAsleep: true }),
 			resume: (pid) => edit(pid, { isAsleep: false }),
 			kill: (pid) => void this.running.delete(pid),
-			memory: () => ({ free: this.free, promised: 30 }),
+			memory: () => ({ total: this.total, free: this.free, promised: 30 }),
 		};
 	}
 
@@ -99,7 +104,7 @@ class FakePc {
 				if (name === "list_roblox_studios") {
 					return say(
 						JSON.stringify({
-							studios: [...this.running.values()]
+							studios: (this.isSilent ? [] : [...this.running.values()])
 								.filter(({ isAsleep, isFrozen }) => !isAsleep && !isFrozen)
 								.map(({ studioId, placeId, file }) => ({
 									id: studioId,
@@ -309,6 +314,35 @@ test("a frozen Studio is closed instead of being waited for", async () => {
 	expect(error).toBeInstanceOf(StudioLost);
 	expect(pc.running.size).toBe(0);
 	expect(await ping("a")).toBe("ok");
+});
+
+test("a Studio that doesn't let the app in says which switch to turn on", async () => {
+	pc.isOpenToPrograms = false;
+	expect(studios.withStartPage(async () => "ok")).rejects.toThrow(
+		"Enable Studio as MCP server",
+	);
+	expect(pc.starts).toHaveLength(0);
+
+	// Nobody chose yet, so only trying shows it.
+	pc.isOpenToPrograms = null;
+	pc.isSilent = true;
+	make({ startUnsure: 30 });
+	const error = await ping("a").catch((reason) => reason);
+	expect(error.message).toContain("Enable Studio as MCP server");
+	expect(pc.starts).toHaveLength(1);
+	expect(pc.running.size).toBe(0);
+});
+
+test("a PC with little memory can still look up games, and says when it can't", async () => {
+	pc.total = 8;
+	pc.free = 1.8;
+	expect(await studios.withStartPage(async () => "ok")).toBe("ok");
+
+	pc.free = 0.5;
+	make({ waitForStartPage: 20 });
+	expect(studios.withStartPage(async () => "ok")).rejects.toThrow(
+		"only 0.5 GB of memory left",
+	);
 });
 
 test("a place that keeps crashing isn't opened forever", async () => {

@@ -74,6 +74,8 @@ $exe = "$app\kubyx-studio.exe"
 if ((Get-Item $exe).VersionInfo.ProductVersion -notlike "0.0.1*") { throw "The older version isn't 0.0.1." }
 Set-Content "$data\data\kept.txt" "kept"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9444"
+# With its usual folder, the browser inside ignores that port.
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "webview"
 $old = Start-Process $exe -PassThru
 Wait-Until "the server of the older version answers" 90 { Test-Server }
 node .github/try-update.mjs (Resolve-Path $Folder).Path

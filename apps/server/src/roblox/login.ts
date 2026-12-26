@@ -18,6 +18,28 @@ export function lastLogin(log: string): { at: string; isIn: boolean } | null {
 	return last;
 }
 
+/**
+ * Whether Studio lets other programs work with it, or null when nobody chose yet. It's a switch in Studio's Assistant, saved for
+ * each Roblox account, and off until the user turns it on.
+ */
+export function isStudioOpenToPrograms(
+	folder = join(process.env.LOCALAPPDATA ?? "", "Roblox", "AssistantSettings"),
+): boolean | null {
+	try {
+		const [newest] = readdirSync(folder)
+			.filter((name) => name.endsWith(".json"))
+			.map((name) => join(folder, name))
+			.map((path) => ({ path, at: statSync(path).mtimeMs }))
+			.sort((a, b) => b.at - a.at);
+		if (!newest) return null;
+		const isOn = JSON.parse(readFileSync(newest.path, "utf8"))?.["mcp-server"]
+			?.enabled;
+		return typeof isOn === "boolean" ? isOn : null;
+	} catch {
+		return null;
+	}
+}
+
 /** Whether Studio is signed in to Roblox, or null when its logs don't say. Studio keeps no other trace of it. */
 export function isStudioSignedIn(
 	folder = join(process.env.LOCALAPPDATA ?? "", "Roblox", "logs"),
