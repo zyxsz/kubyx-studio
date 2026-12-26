@@ -35,8 +35,9 @@ import {
 	toResult,
 	toSteps,
 } from "./codex-steps";
-import { planShells, relayCommand } from "./described-shell";
+import { JOBS_AT, planShells, relayCommand } from "./described-shell";
 import type { Cut } from "./history";
+import { openJobLink } from "./jobs";
 import { studioServers } from "./studio-servers";
 import { Transcript } from "./transcript";
 import {
@@ -343,6 +344,11 @@ class CodexSession implements AgentSession, CodexListener {
 	#isWorking = false;
 	#isStopping = false;
 	#isClosed = false;
+	/** Commands of its fastsh that run in the background. */
+	readonly #jobs = openJobLink({
+		changed: (jobs) => this.tell({ type: "jobs", from: "shell", jobs }),
+		done: (text) => this.tell({ type: "report", text }),
+	});
 	/** Older messages are being summarized. */
 	#onShortened: ((end: TurnEnd) => void) | undefined;
 
@@ -415,8 +421,13 @@ class CodexSession implements AgentSession, CodexListener {
 		});
 	}
 
+	stopJob(id: string) {
+		this.#jobs.stop(id);
+	}
+
 	async stop() {
 		this.#isStopping = true;
+		this.#jobs.stopAll();
 		if (this.#onShortened) {
 			await this.#interrupt();
 			return;
@@ -472,6 +483,7 @@ class CodexSession implements AgentSession, CodexListener {
 
 	close() {
 		if (this.#isClosed) return;
+		this.#jobs.close();
 		const interrupted = this.#interrupt();
 		for (const id of this.#subagents.keys()) this.#endSubagent(id, "stopped");
 		this.#isClosed = true;
@@ -551,6 +563,9 @@ class CodexSession implements AgentSession, CodexListener {
 						return [
 							[`mcp_servers.${name}.command`, command],
 							[`mcp_servers.${name}.args`, args],
+							[`mcp_servers.${name}.env.${JOBS_AT}`, this.#jobs.url],
+							// After two minutes, a command goes on in the background.
+							[`mcp_servers.${name}.tool_timeout_sec`, 600],
 							[`mcp_servers.${name}.enabled`, true],
 						];
 					}),

@@ -1062,12 +1062,9 @@ const ActionStep = React.memo(function ActionStep({
 				)
 			}
 			// Pictures are there to be seen.
-			defaultOpen={action.type === "images"}
-			open={
-				isWriting || (action.type === "ask" && action.answers)
-					? true
-					: undefined
-			}
+			// So is what the user answered, until they close it.
+			defaultOpen={action.type === "images" || action.type === "ask"}
+			open={isWriting ? true : undefined}
 			body={live || bodyOf(step) || undefined}
 		>
 			{target}

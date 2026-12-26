@@ -10,6 +10,7 @@ const waits: Record<NonNullable<Thread["reason"]>, string> = {
 	limit: "Waiting for the usage limit",
 	delegates: "Waiting for sub-agents",
 	studio: "Waiting for Studio",
+	jobs: "Runs in the background",
 };
 
 function lookOf(

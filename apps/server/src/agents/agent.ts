@@ -5,6 +5,7 @@ import type {
 	ContextUsage,
 	Effort,
 	Item,
+	Job,
 	Language,
 	McpServer,
 	Model,
@@ -273,6 +274,10 @@ export type AgentEvent =
 	| { type: "read"; id: string }
 	/** It began to summarize older messages. A `shortened` item follows. */
 	| { type: "shortening" }
+	/** All of its commands that run in the background, of one kind. */
+	| { type: "jobs"; from: "provider" | "shell"; jobs: Job[] }
+	/** Something it started is over, and it doesn't know yet. */
+	| { type: "report"; text: string }
 	/** Asked without waiting. The answer is sent as a message. */
 	| { type: "question"; questions: Question[] }
 	/** It wrote down its steps in the Provider's own way. */
@@ -353,7 +358,9 @@ export type AgentSession = {
 	 * they're sent.
 	 */
 	withdraw?(id: string): Promise<boolean>;
+	/** Ends the turn, and what it runs in the background. */
 	stop(): Promise<void>;
+	stopJob?(id: string): void;
 	/** Summarizes older messages. It counts as a turn, and `next` is answered in the same one. */
 	shorten(next?: AgentMessage): void;
 	/** What fills the context right now, if the Provider can say. */

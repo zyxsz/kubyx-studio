@@ -91,6 +91,9 @@ export const appRouter = router({
 		stop: publicProcedure
 			.input(inputs.id)
 			.mutation(({ ctx, input }) => ctx.studio.stop(input.id)),
+		stopJob: publicProcedure
+			.input(inputs.job)
+			.mutation(({ ctx, input }) => ctx.studio.stopJob(input.id, input.jobId)),
 		shorten: publicProcedure
 			.input(inputs.id)
 			.mutation(({ ctx, input }) => ctx.studio.shorten(input.id)),

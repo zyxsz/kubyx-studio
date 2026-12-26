@@ -116,6 +116,7 @@ export type Studio = {
 	/** What its agent can use. Some Providers take a while to find out. */
 	threadTools(id: string): Promise<ToolGroup[]>;
 	stop(id: string): Promise<void>;
+	stopJob(id: string, jobId: string): Promise<void>;
 	/** Summarizes the older messages, so there's room for more. */
 	shorten(id: string): Promise<void>;
 	answer(id: string, approvalId: string, answer: Answer): Promise<void>;

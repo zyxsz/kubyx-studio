@@ -14,6 +14,7 @@ import {
 	Conversation,
 	type ConversationPosition,
 } from "@kubyx-studio/ui/components/conversation";
+import { JobList } from "@kubyx-studio/ui/components/job-list";
 import { KubyxMark } from "@kubyx-studio/ui/components/kubyx-mark";
 import { Loading } from "@kubyx-studio/ui/components/loading";
 import { ProviderIcon } from "@kubyx-studio/ui/components/provider-icon";
@@ -50,6 +51,7 @@ import { providerLooks } from "@/lib/models";
 import {
 	useChildren,
 	useOverview,
+	useOverviewPart,
 	useProject,
 	useThreadSummary,
 	useThreads,
@@ -405,6 +407,15 @@ const Items = React.memo(function Items({
 	);
 });
 
+/** What this Thread's agent runs in the background. */
+function useJobs(threadId: string | null) {
+	const all = useOverviewPart(({ jobs }) => jobs);
+	return React.useMemo(
+		() => all.filter((job) => job.threadId === threadId),
+		[all, threadId],
+	);
+}
+
 /** It's there in a moment, so it only says something when it isn't. */
 function Opening() {
 	const [isLate, setIsLate] = React.useState(false);
@@ -438,6 +449,7 @@ export function ThreadView({
 	const shown = React.useRef<ShownItems>(null);
 	const studioWait = useStudioWait(threadId);
 	const run = useWorkflowRun(threadId);
+	const jobs = useJobs(threadId);
 	// The view a Thread is started in is already there. Any other one appears once it has its messages, all at once.
 	const [wasNew] = React.useState(threadId === null);
 	const [hasRoom, setHasRoom] = React.useState(true);
@@ -597,7 +609,23 @@ export function ThreadView({
 													? "Send a message to bring this Thread back"
 													: "Ask for a change"
 							}
-							above={notice}
+							above={
+								<>
+									{jobs.length > 0 && (
+										<JobList
+											jobs={jobs}
+											waits={thread?.reason === "jobs"}
+											onStop={(jobId) =>
+												threadId &&
+												void attempt(
+													api.thread.stopJob.mutate({ id: threadId, jobId }),
+												)
+											}
+										/>
+									)}
+									{notice}
+								</>
+							}
 							workflow={
 								run ? (
 									<WorkflowStrip

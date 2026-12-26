@@ -5,7 +5,9 @@ The app shows the part of its new version before it updates, so this is written 
 ## 0.2.1
 
 - **Threads always open.** With several things live at once, a Thread could stay empty forever.
-- **A command can't hold an agent up anymore.** Each one gets a time limit, and an agent goes on when a tool hangs.
+- **Long commands run in the background**, for up to 12 hours, also after the agent ended its turn: exports, bakes, builds. You see them above the message box and can stop each one, and the agent goes on by itself when they're over.
+- **Nothing holds an agent up anymore.** A command moves to the background after two minutes, and a Blender or a tool that hangs is ended.
+- What you answered to a question can be folded away.
 - **Auto decides by itself.** It no longer stops to ask about every file outside the Project. While you're away, nothing waits for a yes.
 - **"Show" works on a Studio that sleeps**, also on a slow PC. Before, it could fall asleep again right away.
 - When a place is gone from its Studio, it's opened again by itself. Agents can also reopen one, such as for a new plugin.

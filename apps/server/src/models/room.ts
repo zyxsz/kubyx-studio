@@ -115,6 +115,8 @@ export class ModelRoom {
 	readonly #exporting = new Map<string, Exporting>();
 	readonly #jobs = new Map<string, BlenderJob>();
 	readonly #stops = new Set<AbortController>();
+	/** By the script that runs in Blender. */
+	readonly #runs = new Map<string, AbortController>();
 	#page: ReturnType<typeof buildPage> | undefined;
 	#decoder: string | undefined;
 
@@ -436,6 +438,17 @@ export class ModelRoom {
 	}
 
 	/** Runs an agent's own script in Blender, and shows how far it is. */
+	running() {
+		return [...this.#jobs.values()];
+	}
+
+	/** Says whether there was one. */
+	stopRun(id: string) {
+		const run = this.#runs.get(id);
+		run?.abort();
+		return run !== undefined;
+	}
+
 	async run(
 		project: Project,
 		{
@@ -469,6 +482,7 @@ export class ModelRoom {
 			doing: "",
 		};
 		this.#jobs.set(id, job);
+		this.#runs.set(id, stop);
 		this.models.tell();
 		try {
 			const { code, output } = await runBlender({
@@ -491,6 +505,7 @@ export class ModelRoom {
 		} finally {
 			this.#stops.delete(stop);
 			this.#jobs.delete(id);
+			this.#runs.delete(id);
 			this.models.tell();
 		}
 	}

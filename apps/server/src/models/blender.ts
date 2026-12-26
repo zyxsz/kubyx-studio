@@ -4,6 +4,7 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { processInfo } from "../roblox/windows";
 import exporter from "./export.py" with { type: "text" };
 import { wayOfFile } from "./way";
 
@@ -12,6 +13,8 @@ import { wayOfFile } from "./way";
 const FOUNDATION = "Blender Foundation";
 const PROGRESS = /^KUBYX_PROGRESS\s+([\d.]+)\s*(.*)$/;
 const ANSWER = "KUBYX ";
+/** An export may take hours, but a Blender that hangs would hold its agent up all night. */
+const QUIET = 10 * 60_000;
 /** Of what it printed, for an agent to read. */
 const TAIL = 6000;
 
@@ -125,7 +128,7 @@ export async function runBlender({
 			"--",
 			...args,
 		],
-		{ cwd, onProgress, signal },
+		{ cwd, quiet: QUIET, onProgress, signal },
 	);
 }
 
@@ -137,7 +140,10 @@ async function follow(
 		env,
 		onProgress,
 		signal,
+		quiet,
 	}: {
+		/** It's stuck when it says nothing and does nothing for this long. */
+		quiet?: number;
 		cwd?: string;
 		env?: Record<string, string>;
 		onProgress?: Progress;
@@ -156,6 +162,24 @@ async function follow(
 	if (signal?.aborted) stop();
 	signal?.addEventListener("abort", stop);
 	let output = "";
+	let isStuck = false;
+	let alive = { at: Date.now(), busyMs: 0 };
+	const watch =
+		quiet === undefined
+			? undefined
+			: setInterval(
+					() => {
+						const { busyMs = 0 } = processInfo(running.pid) ?? {};
+						// A program that waits still does a tiny bit, now and then.
+						if (busyMs - alive.busyMs > (Date.now() - alive.at) / 100) {
+							alive = { at: Date.now(), busyMs };
+						} else if (Date.now() - alive.at > quiet) {
+							isStuck = true;
+							stop();
+						}
+					},
+					Math.min(15_000, quiet / 4),
+				);
 	let answer: string | null = null;
 	const read = async (stream: ReadableStream<Uint8Array>) => {
 		const decoder = new TextDecoder();
@@ -169,6 +193,7 @@ async function follow(
 			else if (line.trim()) output = `${output}${line}\n`.slice(-TAIL * 2);
 		};
 		for await (const chunk of stream) {
+			alive = { ...alive, at: Date.now() };
 			const lines = (rest + decoder.decode(chunk, { stream: true })).split(
 				/\r?\n/,
 			);
@@ -180,8 +205,17 @@ async function follow(
 	try {
 		await Promise.all([read(running.stdout), read(running.stderr)]);
 		const code = await running.exited;
+		if (isStuck) {
+			const note = `It was stuck: it printed nothing and did nothing for ${Math.round((quiet ?? 0) / 60_000)} minutes, so the app ended it.`;
+			return {
+				code: code || 1,
+				output: `${output.slice(-TAIL)}\n${note}`,
+				answer,
+			};
+		}
 		return { code, output: output.slice(-TAIL), answer };
 	} finally {
+		clearInterval(watch);
 		signal?.removeEventListener("abort", stop);
 	}
 }

@@ -22,6 +22,7 @@ import type {
 	Answer,
 	Approval,
 	Effort,
+	Job,
 	McpServer,
 	Skill,
 	StepStatus,
@@ -66,6 +67,9 @@ const REFUSED =
 	/InputValidationError|Input validation error|Invalid arguments for tool|-32602/;
 
 const writers = new Set(["Edit", "Write", "NotebookEdit"]);
+const shells = new Set(["Bash", "PowerShell"]);
+/** Claude ends a command after two minutes. Shortly before, it's moved to the background instead. */
+const HOLDS = 110_000;
 /** How Claude's subagents give their answer. It reads like a message, so it's shown as one. */
 const ANSWER = "SubagentHandback";
 /** Claude's own way to start a subagent. */
@@ -105,6 +109,8 @@ export function claudeEnvironment(
 		...(!env.ANTHROPIC_API_KEY && { CLAUDE_CODE_ENTRYPOINT: NAME }),
 		// Without it, a call to somebody's MCP server may hang for a day, and the agent with it.
 		MCP_TOOL_TIMEOUT: String(5 * 60_000),
+		// Claude ends what runs in the background after two hours otherwise, and an export may take longer.
+		BASH_MAX_TIMEOUT_MS: String(12 * 60 * 60_000),
 		...env,
 		// Makes Claude say when it's really idle, see `#endOnceIdle`.
 		CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
@@ -306,7 +312,10 @@ export class ClaudeSession implements AgentSession {
 			options.folder,
 			options.fastsh,
 		);
-		this.#shells = describedShells(launches, options.folder);
+		this.#shells = describedShells(launches, options.folder, {
+			changed: (jobs) => options.onEvent({ type: "jobs", from: "shell", jobs }),
+			done: (text) => options.onEvent({ type: "report", text }),
+		});
 		this.#query = query({
 			prompt: this.#inbox,
 			options: {
@@ -402,8 +411,15 @@ export class ClaudeSession implements AgentSession {
 		});
 	}
 
+	stopJob(id: string) {
+		if (this.#jobs.some((job) => job.id === id)) {
+			void this.#query.stopTask(id).catch(() => {});
+		} else this.#shells?.stopJob(id);
+	}
+
 	async stop() {
 		this.#isStopping = true;
+		this.#shells?.stopJobs();
 		if (this.#afterShortening) {
 			await this.withdraw(this.#afterShortening).catch(() => {});
 			this.#afterShortening = undefined;
@@ -417,6 +433,7 @@ export class ClaudeSession implements AgentSession {
 		await Promise.allSettled([
 			this.#query.interrupt(),
 			...tasks.map((id) => this.#query.stopTask(id)),
+			...this.#jobs.map(({ id }) => this.#query.stopTask(id)),
 		]);
 		for (const id of [...this.#subagents.keys()]) {
 			this.#endSubagent(id, "stopped");
@@ -471,11 +488,24 @@ export class ClaudeSession implements AgentSession {
 		for (const id of [...this.#subagents.keys()]) {
 			this.#endSubagent(id, "stopped");
 		}
+		for (const timer of this.#holding.values()) clearTimeout(timer);
+		if (this.#jobs.length > 0) this.#setJobs([]);
 		this.#main.close();
 		this.#inbox.close();
 		this.#query.close();
 		this.#shells?.close();
 	}
+
+	/** Claude's own commands in the background. It tells itself when one is over. */
+	#jobs: Job[] = [];
+	#setJobs(jobs: Job[]) {
+		this.#jobs = jobs;
+		this.#options.onEvent({ type: "jobs", from: "provider", jobs });
+	}
+	/** What a command in the background runs, by its task. */
+	readonly #commands = new Map<string, string>();
+	/** Commands that hold the agent up, until they're moved to the background. */
+	readonly #holding = new Map<string, ReturnType<typeof setTimeout>>();
 
 	/** Tools that run already, though the message that calls them isn't here yet. */
 	readonly #begun = new Set<string>();
@@ -488,8 +518,18 @@ export class ClaudeSession implements AgentSession {
 	}
 
 	/** Tools of one reply may wait for each other, and only this says when one really begins and ends. */
-	#onToolStart: HookCallback = async (_, id) => {
+	#onToolStart: HookCallback = async (input, id) => {
 		if (id) {
+			if ("tool_name" in input && shells.has(input.tool_name)) {
+				// Otherwise a command that takes long would hold the agent up, or be ended.
+				this.#holding.set(
+					id,
+					setTimeout(() => {
+						this.#holding.delete(id);
+						void this.#query.backgroundTasks(id).catch(() => {});
+					}, HOLDS),
+				);
+			}
 			this.#begun.add(id);
 			for (const transcript of this.#transcripts()) transcript.begin(id);
 		}
@@ -498,6 +538,8 @@ export class ClaudeSession implements AgentSession {
 
 	#onToolEnd: HookCallback = async (input, id) => {
 		if (id) {
+			clearTimeout(this.#holding.get(id));
+			this.#holding.delete(id);
 			this.#begun.delete(id);
 			if (!this.#subagents.has(id)) {
 				for (const transcript of this.#transcripts()) transcript.settle(id);
@@ -727,8 +769,40 @@ export class ClaudeSession implements AgentSession {
 			case "task_started": {
 				const subagent = this.#subagents.get(message.tool_use_id ?? "");
 				if (subagent) subagent.taskId = message.task_id;
+				const action = this.#transcripts()
+					.map((transcript) => transcript.action(message.tool_use_id ?? ""))
+					.find(Boolean);
+				if (action?.type === "command") {
+					this.#commands.set(message.task_id, action.command);
+					// Its list may have come before.
+					if (this.#jobs.some(({ id }) => id === message.task_id)) {
+						this.#setJobs(
+							this.#jobs.map((job) =>
+								job.id === message.task_id
+									? { ...job, command: action.command }
+									: job,
+							),
+						);
+					}
+				}
 				return;
 			}
+			case "background_tasks_changed":
+				this.#setJobs(
+					message.tasks
+						.filter(
+							({ task_type, ambient }) =>
+								task_type !== "local_agent" && !ambient,
+						)
+						.map(({ task_id: id, description }) => ({
+							startedAt: Date.now(),
+							...this.#jobs.find((job) => job.id === id),
+							id,
+							title: description,
+							command: this.#commands.get(id),
+						})),
+				);
+				return;
 			case "task_notification":
 				if (message.tool_use_id) {
 					this.#endSubagent(

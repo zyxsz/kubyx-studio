@@ -81,7 +81,9 @@ function Running({ thread }: { thread: QuietThread }) {
 							? "Waits for sub-agents"
 							: reason === "studio"
 								? "Works in Studio"
-								: "Waiting";
+								: reason === "jobs"
+									? "Runs in the background"
+									: "Waiting";
 	return (
 		<button
 			type="button"

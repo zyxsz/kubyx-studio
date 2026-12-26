@@ -582,7 +582,7 @@ export type Thread = {
 	/** When this status began. */
 	statusSince: number;
 	/** Why it waits. */
-	reason: "limit" | "delegates" | "studio" | null;
+	reason: "limit" | "delegates" | "studio" | "jobs" | null;
 	/** When a Thread that hit a usage limit continues. */
 	resumeAt: number | null;
 	settledAt: number | null;
@@ -1704,7 +1704,18 @@ export type MemoryDraft = {
 	dropped: { from: string; reason: string }[];
 };
 
+/** A command that goes on in the background, also after its agent ended its turn. */
+export type Job = {
+	id: string;
+	title: string;
+	command?: string;
+	startedAt: number;
+	/** From 0 to 1, if it says how far it is. */
+	share?: number | null;
+};
+
 export type Overview = {
+	jobs: (Job & { threadId: string })[];
 	projects: Project[];
 	threads: Thread[];
 	models: Model[];
@@ -1893,6 +1904,7 @@ export const inputs = {
 		approvalId: z.string(),
 		answer: z.enum(["allow", "always", "deny"]),
 	}),
+	job: z.object({ id, jobId: z.string().max(200) }),
 	alone: z.object({ id, on: z.boolean() }),
 	/** Answers the agent's questions, one text for each. */
 	reply: z.object({

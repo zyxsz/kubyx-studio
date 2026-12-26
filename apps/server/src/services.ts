@@ -17,6 +17,7 @@ import {
 	forkClaude,
 } from "./agents/claude-history";
 import { codex } from "./agents/codex";
+import { useJobAddress } from "./agents/jobs";
 import { Attachments } from "./attachments";
 import { DesignRoom } from "./designs/room";
 import { CodeEditor } from "./editor/editor";
@@ -53,6 +54,7 @@ export const pages = new PageRoom({
 	address: `http://127.0.0.1:${PORT}`,
 });
 
+useJobAddress(`http://127.0.0.1:${PORT}`);
 const store = new Store(db);
 export const studio: KubyxStudio = await KubyxStudio.open(
 	store,

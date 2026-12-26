@@ -4,6 +4,7 @@ import { installed } from "@kubyx-studio/db/installed";
 import { initLogger } from "evlog";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { jobRoutes } from "./agents/jobs";
 import type { LanguageLink } from "./editor/editor";
 import { desktopOrigins, devOrigin } from "./env.server";
 import {
@@ -82,6 +83,9 @@ app.get("/uploads/:token", async (c) => {
 // What Designs are made of: the game's own files, fonts and pictures. The address can't be guessed either.
 if (designs) app.route("/design", designs.routes());
 if (models) app.route("/model", models.routes());
+
+// Only the programs the app starts for Codex know such an address.
+app.route("/jobs", jobRoutes);
 
 app.get("/", (c) => c.text("OK"));
 

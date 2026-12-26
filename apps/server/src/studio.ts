@@ -22,6 +22,7 @@ import {
 	type FeedbackKind,
 	fitEffort,
 	type Item,
+	type Job,
 	type MemoryKind,
 	type Message,
 	type Model,
@@ -196,7 +197,7 @@ type Result = "done" | "failed" | "stopped";
 
 /** Its turn is over, but something still works for it and wakes it up. */
 const isPaused = ({ reason }: SavedThread) =>
-	reason === "delegates" || reason === "studio";
+	reason === "delegates" || reason === "studio" || reason === "jobs";
 
 const NOT_ALLOWED =
 	"The user didn't allow this. Don't try it another way. If they sent a message, follow it. Otherwise continue without it, or explain what you need.";
@@ -207,7 +208,7 @@ const SKIPPED =
 /** What an agent hears when the app closed in the middle of its turn. */
 const CONTINUE = `Kubyx Studio closed while you were working, and just opened again. Continue where you left off.
 A command or another action you had started may have finished, or may never have run. Before you repeat one that changes something, check whether it already took effect. If you can't tell, say so instead of repeating it.
-Roblox Studio was closed too, so check what's in the place before you build on it. Playtests and helpers you had started are gone, and so is a question the user hadn't answered: ask it again. Delegates continue by themselves and still report to you.`;
+Roblox Studio was closed too, so check what's in the place before you build on it. Playtests, helpers and commands in the background are gone too: start again what you still need. So so is a question the user hadn't answered: ask it again. Delegates continue by themselves and still report to you.`;
 
 const noRoblox = () => refuse("Roblox isn’t available here.");
 
@@ -216,6 +217,8 @@ const isBusy = ({ status }: SavedThread) =>
 
 /** How long agents get to stop before their Project is removed. */
 const STOPS_WITHIN = 4000;
+/** How long an agent gets to go on after its last command in the background is over. */
+const HEARS_WITHIN = 6000;
 
 const missing = (what: string) =>
 	new TRPCError({
@@ -419,6 +422,11 @@ export class KubyxStudio implements Studio {
 	readonly #designUse = new Map<string, Promise<DesignUse>>();
 	#modelRoom: ModelRoom | undefined;
 	readonly #browser = new BrowserLink();
+	/** Commands that agents run in the background, by their Thread and by who runs them. */
+	readonly #jobs = new Map<
+		string,
+		Partial<Record<"provider" | "shell", Job[]>>
+	>();
 
 	private constructor(
 		private readonly store: Store,
@@ -627,6 +635,7 @@ export class KubyxStudio implements Studio {
 
 	#state(): Overview {
 		return {
+			jobs: this.#allJobs(),
 			projects: this.#projects.toSorted((a, b) => b.openedAt - a.openedAt),
 			threads: [...this.#threads.values()]
 				.filter((thread) => !this.#isRemoved(thread))
@@ -2956,12 +2965,14 @@ export class KubyxStudio implements Studio {
 		this.#stayAwake();
 	}
 
-	/** The PC doesn't fall asleep while agents work without the user. */
+	/** The PC doesn't fall asleep while agents work without the user, or a command runs in the background. */
 	#stayAwake() {
-		const isNeeded = [...this.#threads.values()].some(
-			(thread) =>
-				thread.alone && thread.status !== "done" && thread.status !== "idle",
-		);
+		const isNeeded =
+			this.#jobs.size > 0 ||
+			[...this.#threads.values()].some(
+				(thread) =>
+					thread.alone && thread.status !== "done" && thread.status !== "idle",
+			);
 		if (isNeeded === this.#isAwake) return;
 		this.#isAwake = isNeeded;
 		this.keepAwake?.(isNeeded);
@@ -3159,6 +3170,12 @@ export class KubyxStudio implements Studio {
 					notice: "shortening",
 				});
 				return;
+			case "jobs":
+				this.#setJobs(id, event.from, event.jobs);
+				return;
+			case "report":
+				void this.#tell(id, event.text);
+				return;
 			case "question":
 				this.#askLater(id, live, event.questions);
 				return;
@@ -3264,7 +3281,11 @@ export class KubyxStudio implements Studio {
 		}
 		if (this.#isHelped(id)) {
 			this.#setStatus(id, "waiting", {
-				reason: this.#roblox?.isBusyFor(id) ? "studio" : "delegates",
+				reason: this.#roblox?.isBusyFor(id)
+					? "studio"
+					: this.#hasHelpers(id)
+						? "delegates"
+						: "jobs",
 				resumeAt: null,
 			});
 			if (thread.queued) void this.unqueue(id, true);
@@ -3422,14 +3443,64 @@ export class KubyxStudio implements Studio {
 		);
 	}
 
+	// Commands in the background
+
+	#jobsOf(id: string) {
+		return Object.values(this.#jobs.get(id) ?? {}).flat();
+	}
+
+	/** Also the scripts in Blender that agents wait for, because the user wants to see those too. */
+	#allJobs(): Overview["jobs"] {
+		const own = [...this.#jobs.keys()].flatMap((threadId) =>
+			this.#jobsOf(threadId).map((job) => ({ ...job, threadId })),
+		);
+		const blender = (this.#modelRoom?.running() ?? []).map(
+			({ id, title, doing, startedAt, share, threadId }) => ({
+				id,
+				title,
+				...(doing && { command: doing }),
+				startedAt,
+				share,
+				threadId,
+			}),
+		);
+		return [...own, ...blender].sort((a, b) => a.startedAt - b.startedAt);
+	}
+
+	#setJobs(id: string, from: "provider" | "shell", jobs: Job[]) {
+		this.#jobs.set(id, { ...this.#jobs.get(id), [from]: jobs });
+		if (this.#jobsOf(id).length === 0) {
+			this.#jobs.delete(id);
+			// Its agent hears about the last one and goes on. When it doesn't, the work is over.
+			setTimeout(() => {
+				const thread = this.#threads.get(id);
+				if (thread?.reason !== "jobs" || this.#isHelped(id)) return;
+				void this.#open(id).then((live) => this.#finish(id, live));
+			}, HEARS_WITHIN).unref();
+		}
+		this.#stayAwake();
+		this.#changed.request();
+	}
+
+	async stopJob(id: string, jobId: string) {
+		this.#get(id);
+		if (this.#modelRoom?.stopRun(jobId)) return;
+		(await this.#open(id)).session?.stopJob?.(jobId);
+	}
+
 	/** Something this Thread's agent started still works, and will wake it up. */
 	#isHelped(id: string) {
 		return (
+			this.#jobsOf(id).length > 0 ||
 			this.#roblox?.isBusyFor(id) ||
-			this.#childrenOf(id).some(
-				(child) =>
-					child.owesReport || (child.origin === "subagent" && isBusy(child)),
-			)
+			this.#hasHelpers(id)
+		);
+	}
+
+	#hasHelpers(id: string) {
+		return this.#childrenOf(id).some(
+			(child) =>
+				child.owesReport || (child.origin === "subagent" && isBusy(child)),
 		);
 	}
 

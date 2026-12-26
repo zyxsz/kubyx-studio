@@ -1,9 +1,11 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
-import type { Provider } from "@kubyx-studio/api/contract";
+import type { Job, Provider } from "@kubyx-studio/api/contract";
+import { hostFromAfar, type JobHost, jobReport } from "./jobs";
 
 // Claude's own Bash has a field that says what a command is for, and the app shows that instead of the command. fastsh runs
 // commands too, but has no such field. So the app stands between the two: the same server under the same name, whose tools
@@ -123,6 +125,12 @@ const DESCRIPTION = {
 		'What this is for, in a few plain words in the language of the app, beginning with a verb, such as "Rebuild the dog\'s page". The user sees it instead of the command.',
 };
 
+const BACKGROUND = {
+	type: "boolean",
+	description:
+		"True for whatever may take longer than a minute, such as an export, a render, a bake, a build, or waiting for something. It then runs in the background for up to 12 hours, also after your turn. You get the result as a message, so end your turn when there's nothing else to do, and never wait or check in a loop. Anything that takes longer than 2 minutes goes there by itself.",
+};
+
 /** Asks for a description wherever a command can be run. Without a command, such as for reading a session, it can be left out. */
 export function describe<One extends Tool>(tool: One): One {
 	const { properties = {}, required = [] } = tool.inputSchema ?? {};
@@ -134,50 +142,59 @@ export function describe<One extends Tool>(tool: One): One {
 		inputSchema: {
 			...tool.inputSchema,
 			// First, so it's there while the command is still being written.
-			properties: { description: DESCRIPTION, ...properties },
+			properties: {
+				description: DESCRIPTION,
+				...(isAlways &&
+					"timeout_ms" in properties && { background: BACKGROUND }),
+				...properties,
+			},
 			required: isAlways ? ["description", ...required] : required,
 		},
 	};
 }
 
-/** When an agent doesn't say how long a command may take. fastsh would wait forever, and ends it at this limit instead. */
-const USUAL = 2 * 60_000;
-/** Whatever takes longer belongs into a session, which doesn't hold the agent up. */
-const MOST = 10 * 60_000;
+/** A command holds the agent up for this long at most. Then it goes on in the background. */
+const HOLDS = 2 * 60_000;
+/** One that's meant for the background gets a moment too, because it may fail right away. */
+const BEGINS = 1500;
+/** Nothing runs forever, or a command that hangs would keep the PC awake for days. */
+const MOST = 12 * 60 * 60_000;
 /** If fastsh itself doesn't answer that long after the limit, it hangs. */
 const PATIENCE = 30_000;
 
 const numberIn = (input: Record<string, unknown>, name: string) =>
 	typeof input[name] === "number" && input[name] > 0 ? input[name] : undefined;
 
-/** The same input with a limit, and how long an answer may take at most. */
+/** The same input with a limit, so nothing runs forever. */
 export function limit(input: Record<string, unknown>) {
-	if ("action" in input) {
-		const wait =
-			numberIn(input, "timeout_ms") ?? numberIn(input, "wait_ms") ?? 10_000;
-		return { input, wait: Math.min(wait, MOST) };
-	}
-	const timeout = Math.min(numberIn(input, "timeout_ms") ?? USUAL, MOST);
-	const jobs = Array.isArray(input.jobs) ? input.jobs : [];
-	const limited = jobs.map((job) => {
-		const own = numberIn(job ?? {}, "timeout_ms");
-		return own && own > MOST ? { ...job, timeout_ms: MOST } : job;
-	});
-	const several = Array.isArray(input.cmds) ? input.cmds.length : jobs.length;
-	const longest = Math.max(
-		timeout,
-		...limited.map((job) => numberIn(job ?? {}, "timeout_ms") ?? 0),
-	);
+	const most = (value: Record<string, unknown>) =>
+		Math.min(numberIn(value, "timeout_ms") ?? MOST, MOST);
 	return {
-		input: {
-			...input,
-			timeout_ms: timeout,
-			...(jobs.length > 0 && { jobs: limited }),
-		},
-		// They may run one after the other.
-		wait: Math.min(longest * Math.max(1, several), 3 * MOST),
+		...input,
+		timeout_ms: most(input),
+		...(Array.isArray(input.jobs) && {
+			jobs: input.jobs.map((job) =>
+				numberIn(job ?? {}, "timeout_ms")
+					? { ...job, timeout_ms: most(job) }
+					: job,
+			),
+		}),
 	};
 }
+
+/** How long a session may take to answer, by what it was asked. */
+const sessionWait = (input: Record<string, unknown>) =>
+	numberIn(input, "timeout_ms") ?? numberIn(input, "wait_ms") ?? 10_000;
+
+const commandOf = ({ cmd, cmds, jobs }: Record<string, unknown>) =>
+	[
+		cmd,
+		...(Array.isArray(cmds) ? cmds : []),
+		...(Array.isArray(jobs) ? jobs.map((job) => job?.cmd) : []),
+	]
+		.filter((one) => typeof one === "string")
+		.join("\n")
+		.slice(0, 2000);
 
 type Id = string | number;
 type Message = {
@@ -210,6 +227,10 @@ export class DescribedShell {
 	/** What Claude still waits for. */
 	readonly #asked = new Map<Id, string>();
 	readonly #timers = new Map<Id, ReturnType<typeof setTimeout>>();
+	/** Commands that hold the agent up right now, and those that don't anymore. */
+	readonly #commands = new Map<Id, Job>();
+	readonly #jobs = new Map<Id, Job>();
+	readonly #name = randomUUID().slice(0, 8);
 	/** The tools that run a command, and know a time limit. */
 	readonly #limited = new Set<string>();
 	/** The tools that got a description here. A tool with one of its own keeps it. */
@@ -218,7 +239,8 @@ export class DescribedShell {
 	constructor(
 		private readonly launch: Launch,
 		private readonly folder: string,
-		private readonly patience = PATIENCE,
+		private readonly host: JobHost,
+		private readonly times = { holds: HOLDS, patience: PATIENCE },
 	) {}
 
 	async connect(transport: Transport) {
@@ -233,6 +255,72 @@ export class DescribedShell {
 		this.#isClosed = true;
 		for (const id of [...this.#timers.keys()]) this.#stopWaiting(id);
 		this.#child?.kill();
+		if (this.#jobs.size === 0) return;
+		this.#jobs.clear();
+		this.#tellJobs();
+	}
+
+	// In the background
+
+	#tellJobs() {
+		this.host.changed([...this.#jobs.values()]);
+	}
+
+	/** The agent goes on, and the command too. */
+	#moveToBackground(id: Id, isWanted: boolean) {
+		const job = this.#commands.get(id);
+		if (!job || !this.#asked.delete(id)) return;
+		this.#stopWaiting(id);
+		this.#commands.delete(id);
+		this.#jobs.set(id, job);
+		this.#tellJobs();
+		this.#toClaude({
+			jsonrpc: "2.0",
+			id,
+			result: {
+				content: [
+					{
+						type: "text",
+						text: `${isWanted ? "It runs in the background now." : `It still runs after ${Math.round(this.times.holds / 1000)} seconds, so it goes on in the background.`} You get the result as a message when it's over, also after your turn. Go on with something else, or end your turn. Don't start it again, and don't wait or check in a loop.`,
+					},
+				],
+				isError: false,
+			},
+		});
+	}
+
+	#endJob(id: Id, how: "done" | "failed" | "stopped", output: string) {
+		const job = this.#jobs.get(id);
+		if (!job) return;
+		this.#jobs.delete(id);
+		// First, so the agent works again before nothing runs anymore.
+		this.host.done(jobReport(job, how, output));
+		this.#tellJobs();
+	}
+
+	#cancel(id: Id) {
+		this.#toShell({
+			jsonrpc: "2.0",
+			method: "notifications/cancelled",
+			params: { requestId: id, reason: "The user stopped it." },
+		});
+	}
+
+	/** The user stopped one, so its agent hears about it. */
+	stopJob(jobId: string) {
+		for (const [id, job] of this.#jobs) {
+			if (job.id !== jobId) continue;
+			this.#cancel(id);
+			this.#endJob(id, "stopped", "");
+		}
+	}
+
+	/** The user stopped the agent, so there's nobody to tell. */
+	stopJobs() {
+		if (this.#jobs.size === 0) return;
+		for (const id of this.#jobs.keys()) this.#cancel(id);
+		this.#jobs.clear();
+		this.#tellJobs();
 	}
 
 	#stopWaiting(id: Id) {
@@ -240,24 +328,25 @@ export class DescribedShell {
 		this.#timers.delete(id);
 	}
 
-	/** fastsh ends a command at its limit. When not even that works, it's started again, so the agent goes on. */
+	/** When fastsh itself hangs, the agent goes on. It's only started again when nothing in the background would be lost. */
 	#waitAtMost(id: Id, wait: number) {
+		const all = wait + this.times.patience;
 		const timer = setTimeout(() => {
 			this.#timers.delete(id);
 			if (!this.#asked.delete(id)) return;
+			const child = this.#jobs.size === 0 ? this.#child : undefined;
 			this.#toClaude({
 				jsonrpc: "2.0",
 				id,
 				error: {
 					code: -32000,
-					message: `fastsh didn't answer for ${Math.round((wait + this.patience) / 1000)} seconds, so it was started again. Sessions it had are gone. Do it in smaller steps or another way, and don't just repeat it.`,
+					message: `fastsh didn't answer for ${Math.round(all / 1000)} seconds${child ? ", so it was started again. Sessions it had are gone" : ""}. Do it in smaller steps or another way, and don't just repeat it.`,
 				},
 			});
-			const child = this.#child;
 			if (!child) return;
 			this.#lose(child);
 			child.kill();
-		}, wait + this.patience);
+		}, all);
 		this.#timers.set(id, timer);
 	}
 
@@ -298,6 +387,10 @@ export class DescribedShell {
 			});
 		}
 		this.#asked.clear();
+		this.#commands.clear();
+		for (const id of [...this.#jobs.keys()]) {
+			this.#endJob(id, "failed", "fastsh ended, and the command with it.");
+		}
 	}
 
 	#toShell(message: Message) {
@@ -319,18 +412,42 @@ export class DescribedShell {
 				this.#toShell({ jsonrpc: "2.0", method: "notifications/initialized" });
 			}
 		}
+		if (method === "notifications/cancelled") {
+			// Nobody waits for it anymore, and fastsh doesn't answer it either.
+			const gone = params?.requestId as Id;
+			this.#stopWaiting(gone);
+			this.#asked.delete(gone);
+			this.#commands.delete(gone);
+		}
 		if (id !== undefined && method) this.#asked.set(id, method);
 		if (method === "tools/call" && this.#described.has(String(params?.name))) {
-			const { description: _, ...input } = (params?.arguments ?? {}) as Record<
-				string,
-				unknown
-			>;
-			const name = String(params?.name);
-			const limited = this.#limited.has(name) ? limit(input) : undefined;
-			if (limited && id !== undefined) this.#waitAtMost(id, limited.wait);
+			const { description, background, ...input } = (params?.arguments ??
+				{}) as Record<string, unknown>;
+			const isLimited = this.#limited.has(String(params?.name));
+			const isCommand = isLimited && !("action" in input);
+			if (id !== undefined && isCommand) {
+				const command = commandOf(input);
+				this.#commands.set(id, {
+					id: `${this.#name}-${id}`,
+					title:
+						String(description ?? "").trim() || command.split("\n")[0] || "",
+					command,
+					startedAt: Date.now(),
+				});
+				const isWanted = background === true;
+				this.#timers.set(
+					id,
+					setTimeout(
+						() => this.#moveToBackground(id, isWanted),
+						isWanted ? Math.min(BEGINS, this.times.holds) : this.times.holds,
+					),
+				);
+			} else if (id !== undefined && isLimited) {
+				this.#waitAtMost(id, sessionWait(input));
+			}
 			this.#toShell({
 				...message,
-				params: { ...params, arguments: limited?.input ?? input },
+				params: { ...params, arguments: isCommand ? limit(input) : input },
 			});
 			return;
 		}
@@ -348,7 +465,21 @@ export class DescribedShell {
 		const isAnswer = message.id !== undefined && !message.method;
 		const method = isAnswer ? this.#asked.get(message.id as Id) : undefined;
 		if (isAnswer) {
+			if (this.#jobs.has(message.id as Id)) {
+				const { content, isError } = (message.result ?? {}) as {
+					content?: { text?: string }[];
+					isError?: boolean;
+				};
+				this.#endJob(
+					message.id as Id,
+					isError || message.error ? "failed" : "done",
+					message.error?.message ??
+						(content ?? []).flatMap(({ text }) => text ?? []).join("\n"),
+				);
+				return;
+			}
 			this.#stopWaiting(message.id as Id);
+			this.#commands.delete(message.id as Id);
 			// It was given up already.
 			if (!this.#asked.delete(message.id as Id)) return;
 		}
@@ -373,23 +504,42 @@ export class DescribedShell {
 }
 
 /** For Claude, whose servers can run right here. */
-export function describedShells(launches: Map<string, Launch>, folder: string) {
+export function describedShells(
+	launches: Map<string, Launch>,
+	folder: string,
+	host: JobHost,
+) {
 	const shells: DescribedShell[] = [];
+	const all: { jobs: Job[] }[] = [];
 	const servers: Record<string, McpSdkServerConfigWithInstance> = {};
 	for (const [name, launch] of launches) {
-		const shell = new DescribedShell(launch, folder);
+		const own: { jobs: Job[] } = { jobs: [] };
+		all.push(own);
+		const shell = new DescribedShell(launch, folder, {
+			done: host.done,
+			changed: (jobs) => {
+				own.jobs = jobs;
+				host.changed(all.flatMap(({ jobs }) => jobs));
+			},
+		});
 		shells.push(shell);
 		servers[name] = {
 			type: "sdk",
 			name,
 			// Its own limits come first.
-			timeout: 4 * MOST,
+			timeout: 2 * MOST,
 			// Claude only ever connects to it. Everything else is between the two ends.
 			instance: shell as unknown as McpSdkServerConfigWithInstance["instance"],
 		};
 	}
 	return {
 		servers,
+		stopJob: (id: string) => {
+			for (const shell of shells) shell.stopJob(id);
+		},
+		stopJobs: () => {
+			for (const shell of shells) shell.stopJobs();
+		},
 		close: () => {
 			for (const shell of shells) shell.close();
 		},
@@ -398,6 +548,8 @@ export function describedShells(launches: Map<string, Launch>, folder: string) {
 
 /** The word that starts this program as a go-between instead of the server, see `main.ts`. */
 export const RELAY = "shell-relay";
+/** Where the go-between tells the app about commands in the background. */
+export const JOBS_AT = "KUBYX_JOBS_AT";
 
 /** For Codex, which starts its servers itself. So the app gives it a program to start: its own server, as a go-between. */
 export function relayCommand({ command, args }: Launch) {
@@ -415,7 +567,15 @@ export function relayCommand({ command, args }: Launch) {
 
 /** The go-between itself: Codex at one end, fastsh at the other. Ends when Codex lets go. */
 export async function relay([command = "", ...args]: string[]) {
-	const shell = new DescribedShell({ command, args, env: {} }, process.cwd());
+	const url = process.env[JOBS_AT];
+	delete process.env[JOBS_AT];
+	const shell: DescribedShell = new DescribedShell(
+		{ command, args, env: {} },
+		process.cwd(),
+		url
+			? hostFromAfar(url, () => shell)
+			: { changed: () => {}, done: () => {} },
+	);
 	const transport: Transport = {
 		start: async () => {},
 		send: async (message) => {

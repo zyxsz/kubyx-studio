@@ -1376,3 +1376,19 @@ test("while the user is away, nothing waits for a yes", async () => {
 	expect(agent.answers).toEqual(["deny"]);
 	expect((await thread(id)).status).toBe("working");
 });
+
+test("a Thread waits for its commands in the background, and goes on when one is over", async () => {
+	const { id, agent } = await start();
+	const job = { id: "j", title: "Export", startedAt: Date.now() };
+	const emit = agent.options.onEvent;
+	emit({ type: "jobs", from: "shell", jobs: [job] });
+	agent.end({ type: "done" });
+	expect(await thread(id)).toMatchObject({ status: "waiting", reason: "jobs" });
+	emit({ type: "report", text: "Export is done" });
+	emit({ type: "jobs", from: "shell", jobs: [] });
+	await settle();
+	expect((await thread(id)).status).toBe("working");
+	expect(agent.heard.at(-1)).toBe("Export is done");
+	agent.end({ type: "done" });
+	expect((await thread(id)).status).toBe("done");
+});

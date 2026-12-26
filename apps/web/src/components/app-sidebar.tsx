@@ -189,7 +189,9 @@ function Threads({ threadId }: { threadId: string | null }) {
 							? "Waiting for sub-agents"
 							: thread.reason === "studio"
 								? "Working in Studio"
-								: undefined
+								: thread.reason === "jobs"
+									? "Running in the background"
+									: undefined
 				}
 				aria-current={thread.id === threadId ? "page" : undefined}
 				render={
