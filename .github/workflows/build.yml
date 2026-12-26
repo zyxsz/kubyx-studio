@@ -46,9 +46,17 @@ jobs:
       - name: Files of the release
         run: bun scripts/release-files.ts $env:NSIS
       # The same app, but it says it's 0.0.1 and looks for updates on the machine it runs on.
+      # Its window can be clicked from outside. WebView2's variables for that did nothing on GitHub's machines.
       - name: Build an older version to update from
         working-directory: apps/web
-        run: bun run tauri build --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.old.conf.json
+        run: |
+          $old = "src-tauri/tauri.old.conf.json"
+          $windows = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).app.windows
+          $windows[0].additionalBrowserArgs += " --remote-debugging-port=9444"
+          $config = Get-Content $old -Raw | ConvertFrom-Json -AsHashtable
+          $config.app = @{ windows = @($windows) }
+          $config | ConvertTo-Json -Depth 20 | Set-Content $old
+          bun run tauri build --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.old.conf.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer
