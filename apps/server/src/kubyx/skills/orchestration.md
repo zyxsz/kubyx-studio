@@ -61,7 +61,7 @@ If the work is an issue, its spec already says what's wanted. The brief is then 
 
 For runs where the user is away, such as overnight.
 
-Before they leave, get everything that would stop you: open questions, sign-ins, matters of taste, and the Access Mode. Auto refuses every upload to Roblox while they’re away, so if the plan needs one, such as new models or pictures in the game, ask for Full Access first, and say plainly what stays undone without it. Then call `work_alone`. It tells you what could still stop you, and what's used of the limits.
+Before they leave, get everything that would stop you: open questions, sign-ins, matters of taste, and the Access Mode. Auto uploads models and pictures by itself. It refuses what changes the game on Roblox or costs Robux while they’re away, so if the plan needs that, ask for Full Access first, and say plainly what stays undone without it. Then call `work_alone`. It tells you what could still stop you, and what's used of the limits.
 
 From then on:
 

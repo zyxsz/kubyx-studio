@@ -1415,13 +1415,14 @@ export class KubyxStudio implements Studio {
 				`Its meshes have ${Math.round(size / 1e6)} MB, and Roblox takes at most 20. Make it lighter, or repeat more of it as copies.`,
 			);
 		}
-		// In every Access Mode, because nobody can take it back.
-		await this.#ask(
-			threadId,
-			"model_publish",
-			`Upload “${title}” to Roblox${group ? ` for the group ${group}` : ""}, and put it into the place.\n\n${plan.meshes.length} meshes, ${(size / 1e6).toFixed(1)} MB. What's uploaded stays on Roblox for good.`,
-			"Roblox",
-		);
+		if (this.#get(threadId).accessMode === "ask") {
+			await this.#ask(
+				threadId,
+				"model_publish",
+				`Upload “${title}” to Roblox${group ? ` for the group ${group}` : ""}, and put it into the place.\n\n${plan.meshes.length} meshes, ${(size / 1e6).toFixed(1)} MB. What's uploaded stays on Roblox for good.`,
+				"Roblox",
+			);
+		}
 		const asset = await roblox.uploadModel(title, file, group);
 		const { said, place: name } = await roblox.runAll(
 			project,
@@ -2574,7 +2575,7 @@ export class KubyxStudio implements Studio {
 		known.add(what);
 		const names: Record<string, string> = {
 			studio_upload: "Uploading pictures to Roblox",
-			studio_more: "Uploading to Roblox, or another tool that can’t be undone,",
+			open_cloud_invoke: "A change to your game or account on Roblox",
 			command: "A command",
 			edit: "Changing a file",
 			web: "Opening a website",
@@ -3060,7 +3061,7 @@ export class KubyxStudio implements Studio {
 				return [
 					"You're on your own now. Nothing waits for the user, and the PC stays awake.",
 					accessMode !== "full" &&
-						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away: every upload to Roblox, making meshes or textures, and commands that aren't clearly safe. If your work needs one of these, tell the user now, before they leave, and name it: they can give this Thread Full Access. Without it, find another way, or leave that part for them.`,
+						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away: publishing or changing the game on Roblox itself, uploads that cost Robux, making meshes or textures with Roblox, and commands that aren't clearly safe. If your work needs one of these, tell the user now, before they leave, and name it: they can give this Thread Full Access. Without it, find another way, or leave that part for them.`,
 					describeUsage(this.#usage),
 				]
 					.filter(Boolean)

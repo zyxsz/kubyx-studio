@@ -133,7 +133,7 @@ Plan the trading feature and split it into issues.
 | 🟡 **Auto**        | It works by itself and judges what's safe. It only asks when it can't tell |
 | 🔴 **Full Access** | It never asks. Only use it when you trust the task                         |
 
-Putting a 3D model on Roblox with the app's own tool asks you first in every mode, because uploads can't be taken back.
+In Auto, models and pictures are uploaded to Roblox without asking, as long as they cost nothing. Publishing the game, deleting something there, passes, products and settings still need your yes.
 
 ## 🧩 How it works
 

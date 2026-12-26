@@ -7,6 +7,7 @@ The app shows the part of its new version before it updates, so this is written 
 - **Your goal stays in view.** What you give Claude with /goal is above the message box, with how often it was checked and what's still missing. You can end it there.
 - **A goal no longer burns your limit while sub-agents work.** Before, Claude woke up again and again just to say that it's waiting.
 - **Comments on 3D models ask who gets them**: the agent that leads the work, the sub-agent that made the model, or another Thread.
+- **Auto uploads to Roblox without asking**: models, pictures and new versions of them, as long as they cost nothing. Publishing, deleting, passes, products and settings still need your yes.
 - **Agents can show you a Studio** when you ask for it, and a hidden Studio makes no sound.
 - **Memory never holds a Studio back anymore.** Only the number you set in the settings counts.
 - A Studio that slept draws itself again when you show it, so it shouldn't stay white.

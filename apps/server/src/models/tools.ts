@@ -891,7 +891,7 @@ export function modelTools(
 			name: "model_publish",
 			rare: "puts a finished 3D model into the game: uploads its meshes and puts it together in Studio",
 			description:
-				"Puts a shown model into the game. It uploads every different mesh once, and puts the model together in Studio with its colors, materials, copies, lights, solids and names. Animations of stiff parts come along as Luau files in the Project (`scripts`), with a small player, so they play without anybody publishing an animation. When the game has a player of its own for models, use that way instead. Models with bones that bend their skin don't work here. The user is asked first, because what's uploaded stays on Roblox for good. So only use it for the version the user chose, never for a try. When the same model is in the place already, the new one takes its place. Save the place afterwards.",
+				"Puts a shown model into the game. It uploads every different mesh once, and puts the model together in Studio with its colors, materials, copies, lights, solids and names. Animations of stiff parts come along as Luau files in the Project (`scripts`), with a small player, so they play without anybody publishing an animation. When the game has a player of its own for models, use that way instead. Models with bones that bend their skin don't work here. What's uploaded stays on Roblox for good. So only use it for the version the user chose, never for a try. When the same model is in the place already, the new one takes its place. Save the place afterwards.",
 			input: {
 				model,
 				variant: model

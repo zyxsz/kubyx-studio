@@ -78,6 +78,37 @@ const isLasting = (tool: string) =>
 		tool,
 	);
 
+/** New assets, and new versions of the user's own ones. Archiving one has another address. */
+const ASSETS = /^\/?assets\/v1\/assets(\/\d+)?\/?$/;
+
+/**
+ * What Auto does without asking: reading, and uploads that cost nothing, which is most of what importing a model needs. Roblox
+ * turns an upload down that costs Robux, unless the call names a price. Publishing, deleting, passes, products and the
+ * settings of a game still need a yes.
+ */
+export function isEverydayCloud({
+	method,
+	endpoint,
+	body,
+}: Record<string, unknown>) {
+	const how = String(method ?? "").toUpperCase();
+	if (how === "GET") return true;
+	const path = String(endpoint ?? "")
+		.replace(/^https:\/\/apis\.roblox\.com(?=\/)/i, "")
+		.replace(/\?.*$/, "");
+	if ((how !== "POST" && how !== "PATCH") || !ASSETS.test(path)) return false;
+	try {
+		const said = typeof body === "string" ? JSON.parse(body) : (body ?? {});
+		const price = (said.request ?? said).creationContext?.expectedPrice;
+		return price === undefined || Number(price) === 0;
+	} catch {
+		return false;
+	}
+}
+
+const needsYes = (tool: string, input: Record<string, unknown>) =>
+	tool === "open_cloud_invoke" ? !isEverydayCloud(input) : isLasting(tool);
+
 /** What the app does itself, so agents never have to. */
 const own = new Set([
 	"open_place",
@@ -547,9 +578,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				place,
 			},
 			run: async ({ files, group, place: wanted }) => {
-				if (host.accessMode() !== "full") {
-					await host.ask(toolName("upload"), files.join("\n"));
-				}
+				await mayChange("upload", files.join("\n"));
 				return host.upload(files, group, (run) => host.use(wanted, run));
 			},
 		}),
@@ -581,7 +610,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					return `${found.description}\n\nInput, without studio_id: ${JSON.stringify(found.inputSchema)}`;
 				}
 				const mode = host.accessMode();
-				if (mode === "ask" || (mode === "auto" && isLasting(tool))) {
+				if (mode === "ask" || (mode === "auto" && needsYes(tool, input))) {
 					await host.ask(tool, JSON.stringify(input, null, 2));
 				}
 				return host.use(wanted, async (studio) => {
