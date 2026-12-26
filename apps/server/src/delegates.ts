@@ -1,0 +1,189 @@
+import {
+	efforts,
+	type Model,
+	type Provider,
+	type Thread,
+} from "@kubyx-studio/api/contract";
+import { z } from "zod";
+import { type AgentTool, defineTool } from "./agents/agent";
+
+/** What an agent can ask for, and which Threads it started. */
+export type DelegateHost = {
+	/** It's its job to lead others, so it chooses models and effort itself. */
+	isOrchestrator: boolean;
+	/** Its Delegates may have some of their own. */
+	canHaveLeads: boolean;
+	/** How much of the limits is used, in words. */
+	usage(): string;
+	/** Every model that can be used right now. */
+	models(): Model[];
+	start(input: {
+		title: string;
+		task: string;
+		model: Model;
+		effort?: Thread["effort"];
+		fast?: boolean;
+		leads?: boolean;
+	}): Promise<string>;
+	message(id: string, text: string): Promise<void>;
+	stop(id: string): Promise<void>;
+	/** Its Delegates, with the last thing each one said. */
+	list(): Promise<(Thread & { lastMessage: string })[]>;
+};
+
+const providerNames: Record<Provider, string> = {
+	claude: "Claude",
+	codex: "Codex",
+};
+
+const describe = (models: Model[]) =>
+	models
+		.map(
+			({ id, name, provider, efforts, hasFast }) =>
+				`- ${id}: ${name}, from ${providerNames[provider]}. Efforts: ${efforts.join(", ") || "none"}.${hasFast ? " Can be fast." : ""}`,
+		)
+		.join("\n");
+
+/** People say "GPT 6.3 Astra", "gpt-6.3-astra" or "astra". */
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+export function findModel(models: Model[], wanted: string): Model | undefined {
+	const name = plain(wanted);
+	return (
+		models.find((model) => plain(model.id) === name) ??
+		models.find((model) => plain(model.name) === name) ??
+		// The newest ones come first.
+		(name.length > 2
+			? models.find((model) => plain(model.name).includes(name))
+			: undefined)
+	);
+}
+
+/** Lets an agent hand work to other agents, from any Provider. */
+export function delegateTools(host: DelegateHost): AgentTool[] {
+	const delegateId = z.string().describe("The `delegate_id` you got back.");
+	return [
+		defineTool({
+			name: "delegate",
+			rare: "hands a task to another agent, from any company, in a Thread the user can follow",
+			description: `Hands a task to another agent, called a Delegate, from any Provider. It works in a Thread of its own, which the user can watch, write to and stop.
+
+${
+	host.isOrchestrator
+		? "Your orchestration skill says when to start one, which model fits, and how to write the task."
+		: "Start one when the user asks for a delegate, for another model or Provider, or for work by several agents. Otherwise, do the work yourself."
+}
+
+- It knows nothing about this conversation. Put everything it needs in \`task\`.
+- It works in this same folder. Never let two agents change the same files.
+- It returns right away with a \`delegate_id\`. You get its report as a message once it's done. When you have nothing else to do, end your turn: you continue by yourself when the report comes. Don't check on it in a loop.
+
+Models:
+${describe(host.models())}`,
+			input: {
+				title: z.string().max(80).describe("What it does, in a few words."),
+				task: z.string().describe("The whole task, with everything it needs."),
+				model: z.string().describe("One of the models above."),
+				effort: z
+					.enum(efforts)
+					.optional()
+					.describe(
+						host.isOrchestrator
+							? "How hard it thinks. It thinks as hard as you if you leave it out."
+							: "How hard it thinks. Leave it out unless the user said.",
+					),
+				fast: z
+					.boolean()
+					.optional()
+					.describe("Answers faster, for more usage. Only if the user said."),
+				...(host.canHaveLeads && {
+					leads: z
+						.boolean()
+						.optional()
+						.describe(
+							"It leads one part of a big plan, and can start Delegates of its own.",
+						),
+				}),
+			},
+			run: async ({ title, task, model: wanted, effort, fast, leads }) => {
+				const models = host.models();
+				const model = findModel(models, wanted);
+				if (!model) {
+					throw new Error(
+						`There's no model called "${wanted}". These can be used:\n${describe(models)}`,
+					);
+				}
+				const id = await host.start({
+					title,
+					task,
+					model,
+					effort,
+					fast,
+					leads: host.canHaveLeads && leads === true,
+				});
+				return JSON.stringify({
+					delegate_id: id,
+					model: model.name,
+					...(host.isOrchestrator && { usage: host.usage() }),
+				});
+			},
+		}),
+		defineTool({
+			name: "message_delegate",
+			rare: "writes to one you started",
+			description:
+				"Sends a message to a Delegate you started. While it works, this redirects it. When it's done, it starts working again and reports back once more.",
+			input: { delegate_id: delegateId, message: z.string() },
+			run: async ({ delegate_id, message }) => {
+				await host.message(delegate_id, message);
+				return JSON.stringify({ delegate_id, status: "working" });
+			},
+		}),
+		defineTool({
+			name: "check_delegates",
+			rare: "what each one is doing",
+			description:
+				"Lists the Delegates you started, what each one is doing, and the last thing it said. You don't need it to wait for them.",
+			input: {},
+			run: async () =>
+				JSON.stringify(
+					(await host.list()).map(
+						({ id, title, model, status, reason, lastMessage }) => ({
+							delegate_id: id,
+							title,
+							model,
+							status:
+								reason === "limit" ? "waiting for its usage limit" : status,
+							last_message: lastMessage,
+						}),
+					),
+				),
+		}),
+		defineTool({
+			name: "stop_delegate",
+			rare: "stops one",
+			description: "Stops a Delegate you started. It won't report back.",
+			input: { delegate_id: delegateId },
+			run: async ({ delegate_id }) => {
+				await host.stop(delegate_id);
+				return "Stopped.";
+			},
+		}),
+	];
+}
+
+/** What the agent that started a Delegate reads once it's over. */
+export const toReport = (
+	{ id, title }: Thread,
+	result: "done" | "failed" | "stopped",
+	lastMessage: string,
+	/** What the user wrote to it directly. The agent that started it hasn't seen that. */
+	fromUser: string[] = [],
+) =>
+	`[From Kubyx Studio, not the user] Your Delegate "${title}" (${id}) ${
+		{
+			done: "is done",
+			failed: "ran into a problem and stopped",
+			stopped: "was stopped by the user",
+		}[result]
+	}.${fromUser.map((text) => ` The user told it directly: "${text}".`).join("")}${lastMessage ? ` The last thing it said:\n\n${lastMessage}` : ""}`;

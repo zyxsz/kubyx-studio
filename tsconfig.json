@@ -1,0 +1,3 @@
+{
+	"extends": "@kubyx-studio/config/tsconfig.base.json"
+}

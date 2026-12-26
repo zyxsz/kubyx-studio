@@ -1,0 +1,21 @@
+{
+	"name": "@kubyx-studio/design",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		"./luau/*": "./src/luau/*",
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"check-types": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"luau-web": "^1.5.1"
+	},
+	"devDependencies": {
+		"@kubyx-studio/config": "workspace:*",
+		"typescript": "catalog:"
+	}
+}

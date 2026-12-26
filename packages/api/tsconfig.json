@@ -1,0 +1,6 @@
+{
+	"extends": "@kubyx-studio/config/tsconfig.base.json",
+	"compilerOptions": {
+		"noEmit": true
+	}
+}

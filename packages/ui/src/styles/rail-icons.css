@@ -1,0 +1,232 @@
+/* How the icons of the pages move. Every one ends exactly as it looks at rest. */
+[data-slot="rail-icon"] .tone {
+	opacity: 0.42;
+}
+@media (prefers-reduced-motion: no-preference) {
+	[data-slot="rail-icon"][data-play].i-issues .check {
+		transform-box: view-box;
+		stroke-dasharray: 1 2;
+		animation: rail-issues-check 0.55s cubic-bezier(0.3, 0, 0.1, 1) 0.12s both;
+	}
+	[data-slot="rail-icon"][data-play].i-issues .clip {
+		transform-box: view-box;
+		transform-origin: 12px 4px;
+		animation: rail-issues-clip 0.4s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	@keyframes rail-issues-check {
+		0% {
+			stroke-dashoffset: 1.02;
+		}
+		100% {
+			stroke-dashoffset: 0;
+		}
+	}
+	@keyframes rail-issues-clip {
+		40% {
+			transform: translateY(-1.5px);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-designs .rail {
+		transform-box: view-box;
+		transform-origin: 2px 12px;
+		animation: rail-designs-rail 680ms cubic-bezier(0.33, 0, 0.2, 1) 0ms 1;
+	}
+	@keyframes rail-designs-rail {
+		45% {
+			transform: scaleX(1.5);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-designs .pane {
+		transform-box: view-box;
+		transform-origin: 22px 12px;
+		animation: rail-designs-pane 680ms cubic-bezier(0.33, 0, 0.2, 1) 0ms 1;
+	}
+	@keyframes rail-designs-pane {
+		45% {
+			transform: scaleX(0.75);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-models .lid {
+		transform-box: view-box;
+		animation: rail-models-lid 0.75s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-models .west {
+		transform-box: view-box;
+		animation: rail-models-west 0.75s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-models .east {
+		transform-box: view-box;
+		animation: rail-models-east 0.75s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	@keyframes rail-models-lid {
+		40% {
+			transform: translateY(-2px);
+		}
+	}
+	@keyframes rail-models-west {
+		40% {
+			transform: translate(-1.25px, 0.75px);
+		}
+	}
+	@keyframes rail-models-east {
+		40% {
+			transform: translate(1.25px, 0.75px);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-workflows .first {
+		transform-box: view-box;
+		transform-origin: 12px 5.5px;
+		animation: rail-workflows-first 0.35s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-workflows .link {
+		transform-box: view-box;
+		stroke-dasharray: 1 2;
+		animation: rail-workflows-link 0.45s cubic-bezier(0.3, 0, 0.1, 1) 0.15s both;
+	}
+	[data-slot="rail-icon"][data-play].i-workflows .next {
+		transform-box: fill-box;
+		transform-origin: center;
+		animation: rail-workflows-next 0.4s cubic-bezier(0.3, 0, 0.1, 1) 0.45s both;
+	}
+	@keyframes rail-workflows-first {
+		50% {
+			transform: scale(0.8);
+		}
+	}
+	@keyframes rail-workflows-link {
+		0% {
+			stroke-dashoffset: 1.02;
+		}
+		100% {
+			stroke-dashoffset: 0;
+		}
+	}
+	@keyframes rail-workflows-next {
+		0% {
+			transform: scale(0.55);
+			opacity: 0.15;
+		}
+		100% {
+			transform: none;
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-places .pin {
+		transform-box: view-box;
+		transform-origin: 12px 22px;
+		animation: rail-places-pin 0.65s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-places .eye {
+		transform-box: view-box;
+		transform-origin: 12px 10px;
+		animation: rail-places-eye 0.4s cubic-bezier(0.3, 0, 0.1, 1) 0.35s both;
+	}
+	@keyframes rail-places-pin {
+		0% {
+			transform: none;
+		}
+		35% {
+			transform: translateY(-2px);
+		}
+		65% {
+			transform: scale(1.04, 0.93);
+		}
+		100% {
+			transform: none;
+		}
+	}
+	@keyframes rail-places-eye {
+		45% {
+			transform: scale(0.6);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-playtests .pad {
+		transform-box: view-box;
+		transform-origin: 12px 12px;
+		animation: rail-playtests-pad 0.75s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-playtests .b {
+		transform-box: view-box;
+		transform-origin: 14.75px 11.75px;
+		animation: rail-playtests-press 0.3s cubic-bezier(0.3, 0, 0.1, 1) 0.15s both;
+	}
+	[data-slot="rail-icon"][data-play].i-playtests .a {
+		transform-box: view-box;
+		transform-origin: 17.25px 9.25px;
+		animation: rail-playtests-press 0.3s cubic-bezier(0.3, 0, 0.1, 1) 0.4s both;
+	}
+	@keyframes rail-playtests-pad {
+		30% {
+			transform: rotate(-7deg);
+		}
+		68% {
+			transform: rotate(5deg);
+		}
+	}
+	@keyframes rail-playtests-press {
+		50% {
+			transform: scale(0.45);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-studios .turn {
+		transform-box: view-box;
+		transform-origin: 12px 12px;
+		animation: rail-studios-turn 0.8s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-studios .core {
+		transform-box: view-box;
+		transform-origin: 12px 12px;
+		animation: rail-studios-core 0.8s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	@keyframes rail-studios-turn {
+		0% {
+			transform: none;
+		}
+		100% {
+			transform: rotate(90deg);
+		}
+	}
+	@keyframes rail-studios-core {
+		0% {
+			transform: none;
+		}
+		50% {
+			transform: rotate(-45deg) scale(0.75);
+		}
+		100% {
+			transform: rotate(-90deg);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-memory .mark {
+		transform-box: view-box;
+		transform-origin: 14.5px 2px;
+		animation: rail-memory-mark 650ms cubic-bezier(0.33, 0, 0.2, 1) 0ms 1;
+	}
+	@keyframes rail-memory-mark {
+		45% {
+			transform: scaleY(1.42);
+		}
+	}
+	[data-slot="rail-icon"][data-play].i-settings .gear {
+		transform-box: view-box;
+		transform-origin: 12px 12px;
+		animation: rail-settings-gear 0.7s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-settings .hub {
+		transform-box: view-box;
+		transform-origin: 12px 12px;
+		animation: rail-settings-hub 0.7s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	@keyframes rail-settings-gear {
+		0% {
+			transform: none;
+		}
+		100% {
+			transform: rotate(45deg);
+		}
+	}
+	@keyframes rail-settings-hub {
+		45% {
+			transform: scale(0.8);
+		}
+	}
+}

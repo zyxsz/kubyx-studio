@@ -1,0 +1,20 @@
+{
+	"name": "@kubyx-studio/api",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"check-types": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@trpc/client": "catalog:",
+		"@trpc/server": "catalog:",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@kubyx-studio/config": "workspace:*",
+		"typescript": "catalog:"
+	}
+}

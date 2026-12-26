@@ -1,0 +1,11 @@
+<svg width="296" height="192" viewBox="0 0 296 192" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Pencil sketch of a round safe zone around the fountain">
+    <defs><filter id="pencil" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="4.500" result="d"/><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="1" seed="9" result="g"/><feColorMatrix in="g" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.600 1.550" result="m"/><feComposite in="d" in2="m" operator="in"/></filter>
+    <filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".035 .05" numOctaves="4" seed="2"/><feColorMatrix values="0 0 0 0 .35 0 0 0 0 .3 0 0 0 0 .24 0 0 0 .32 -.07"/></filter>
+    <linearGradient id="pl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBF8F0"/><stop offset=".6" stop-color="#EDE7DA"/><stop offset="1" stop-color="#CFC6B6"/></linearGradient></defs>
+    <rect width="296" height="192" fill="url(#pl)"/><rect width="296" height="192" filter="url(#paper)"/>
+    <g filter="url(#pencil)" fill="none" stroke="#33343C" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M131 30C176 26 207 58 205 98C203 141 170 166 130 163C88 161 62 132 64 94C66 56 92 32 134 31" stroke-width="3"/><path d="M128 33C170 31 201 60 201 97C200 138 168 160 131 160" stroke-width="1.500" opacity=".6"/>
+      <path d="M117 82L150 80 152 112 118 114ZM124 89L144 87 145 105 125 107Z" stroke-width="2.400"/>
+      <g stroke="#B4412E" stroke-width="3"><path d="M128 50l9 9m0-9l-9 9M171 68l9 9m0-9l-9 9M178 114l9 9m0-9l-9 9M134 138l9 9m0-9l-9 9M88 122l9 9m0-9l-9 9M84 72l9 9m0-9l-9 9"/></g>
+      <path d="M236 52Q222 58 209 70M209 70l3-10M209 70l10-2" stroke-width="2.200"/><path d="M74 150L58 164M80 156L66 170M88 161L76 175" stroke-width="1.400" opacity=".5"/></g>
+    <g fill="#33343C" font-family="'Ink Free','Segoe Print',cursive" font-size="19" font-weight="700"><text x="226" y="32" transform="rotate(-4 226 32)">safe</text><text x="230" y="48" transform="rotate(-4 230 48)">zone</text></g></svg>

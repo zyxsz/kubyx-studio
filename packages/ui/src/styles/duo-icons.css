@@ -1,0 +1,284 @@
+/* How the app's own icons move, once, when you point at what they're in. Every motion ends as it began, so none ever jumps. */
+[data-duo] [data-around] {
+	transform-box: view-box;
+}
+@media (prefers-reduced-motion: no-preference) {
+	[data-duo] .duo-draw,
+	[data-duo].duo-draw {
+		--motion: duo-draw;
+	}
+	@keyframes duo-draw {
+		0% {
+			stroke-dasharray: 1 2;
+			stroke-dashoffset: 1.02;
+		}
+		99% {
+			stroke-dasharray: 1 2;
+			stroke-dashoffset: 0;
+		}
+		100% {
+			stroke-dasharray: none;
+			stroke-dashoffset: 0;
+		}
+	}
+	[data-duo] .duo-lift,
+	[data-duo].duo-lift {
+		--motion: duo-lift;
+	}
+	@keyframes duo-lift {
+		45% {
+			transform: translateY(-2.25px);
+		}
+	}
+	[data-duo] .duo-drop,
+	[data-duo].duo-drop {
+		--motion: duo-drop;
+	}
+	@keyframes duo-drop {
+		0% {
+			transform: scaleY(0.25);
+		}
+		65% {
+			transform: scaleY(1.12);
+		}
+	}
+	[data-duo] .duo-pop,
+	[data-duo].duo-pop {
+		--motion: duo-pop;
+	}
+	@keyframes duo-pop {
+		40% {
+			transform: scale(0.45);
+		}
+		75% {
+			transform: scale(1.12);
+		}
+	}
+	[data-duo] .duo-blink,
+	[data-duo].duo-blink {
+		--motion: duo-blink;
+	}
+	@keyframes duo-blink {
+		35% {
+			opacity: 0.15;
+		}
+		60% {
+			opacity: 1;
+		}
+		80% {
+			opacity: 0.4;
+		}
+	}
+	[data-duo] .duo-wiggle,
+	[data-duo].duo-wiggle {
+		--motion: duo-wiggle;
+	}
+	@keyframes duo-wiggle {
+		25% {
+			transform: rotate(-11deg);
+		}
+		55% {
+			transform: rotate(8deg);
+		}
+		80% {
+			transform: rotate(-4deg);
+		}
+	}
+	[data-duo] .duo-swing,
+	[data-duo].duo-swing {
+		--motion: duo-swing;
+	}
+	@keyframes duo-swing {
+		25% {
+			transform: rotate(13deg);
+		}
+		50% {
+			transform: rotate(-10deg);
+		}
+		75% {
+			transform: rotate(5deg);
+		}
+	}
+	[data-duo] .duo-rock,
+	[data-duo].duo-rock {
+		--motion: duo-rock;
+	}
+	@keyframes duo-rock {
+		30% {
+			transform: rotate(-9deg);
+		}
+		68% {
+			transform: rotate(6deg);
+		}
+	}
+	[data-duo] .duo-crank,
+	[data-duo].duo-crank {
+		--motion: duo-crank;
+	}
+	@keyframes duo-crank {
+		45% {
+			transform: rotate(-24deg);
+		}
+	}
+	[data-duo] .duo-write,
+	[data-duo].duo-write {
+		--motion: duo-write;
+	}
+	@keyframes duo-write {
+		25% {
+			transform: translate(-1.5px, 1.5px);
+		}
+		50% {
+			transform: translate(0.5px, 0.5px);
+		}
+		75% {
+			transform: translate(-1px, 1px);
+		}
+	}
+	[data-duo] .duo-sweep,
+	[data-duo].duo-sweep {
+		--motion: duo-sweep;
+	}
+	@keyframes duo-sweep {
+		30% {
+			transform: translate(1.5px, -1px);
+		}
+		65% {
+			transform: translate(-1px, 1px);
+		}
+	}
+	[data-duo] .duo-hop,
+	[data-duo].duo-hop {
+		--motion: duo-hop;
+	}
+	@keyframes duo-hop {
+		35% {
+			transform: translateY(-2px);
+		}
+		65% {
+			transform: scale(1.05, 0.92);
+		}
+	}
+	[data-duo] .duo-breathe,
+	[data-duo].duo-breathe {
+		--motion: duo-breathe;
+	}
+	@keyframes duo-breathe {
+		40% {
+			transform: scale(0.86);
+		}
+		75% {
+			transform: scale(1.04);
+		}
+	}
+	[data-duo] .duo-squint,
+	[data-duo].duo-squint {
+		--motion: duo-squint;
+	}
+	@keyframes duo-squint {
+		50% {
+			transform: scaleX(0.15);
+		}
+	}
+	[data-duo] .duo-fold,
+	[data-duo].duo-fold {
+		--motion: duo-fold;
+	}
+	@keyframes duo-fold {
+		45% {
+			transform: skewX(-10deg) scaleY(0.86);
+		}
+	}
+	[data-duo] .duo-flicker,
+	[data-duo].duo-flicker {
+		--motion: duo-flicker;
+	}
+	@keyframes duo-flicker {
+		25% {
+			transform: scaleY(1.2);
+		}
+		50% {
+			transform: scaleY(0.8);
+		}
+		75% {
+			transform: scaleY(1.1);
+		}
+	}
+	[data-duo] .duo-left,
+	[data-duo].duo-left {
+		--motion: duo-left;
+	}
+	@keyframes duo-left {
+		45% {
+			transform: translateX(-1.75px);
+		}
+	}
+	[data-duo] .duo-right,
+	[data-duo].duo-right {
+		--motion: duo-right;
+	}
+	@keyframes duo-right {
+		45% {
+			transform: translateX(1.75px);
+		}
+	}
+	[data-duo] .duo-turn-45,
+	[data-duo].duo-turn-45 {
+		--motion: duo-turn-45;
+	}
+	@keyframes duo-turn-45 {
+		100% {
+			transform: rotate(45deg);
+		}
+	}
+	[data-duo] .duo-turn-60,
+	[data-duo].duo-turn-60 {
+		--motion: duo-turn-60;
+	}
+	@keyframes duo-turn-60 {
+		100% {
+			transform: rotate(60deg);
+		}
+	}
+	[data-duo] .duo-turn-90,
+	[data-duo].duo-turn-90 {
+		--motion: duo-turn-90;
+	}
+	@keyframes duo-turn-90 {
+		100% {
+			transform: rotate(90deg);
+		}
+	}
+	[data-duo] .duo-turn-360,
+	[data-duo].duo-turn-360 {
+		--motion: duo-turn-360;
+	}
+	@keyframes duo-turn-360 {
+		100% {
+			transform: rotate(360deg);
+		}
+	}
+	[data-duo] .duo-turn-tilted,
+	[data-duo].duo-turn-tilted {
+		--motion: duo-turn-tilted;
+	}
+	@keyframes duo-turn-tilted {
+		0% {
+			transform: rotate(15deg);
+		}
+		100% {
+			transform: rotate(105deg);
+		}
+	}
+	[data-duo][data-play][class*="duo-"],
+	[data-duo][data-play] [class*="duo-"] {
+		animation: var(--motion, none) 0.6s cubic-bezier(0.3, 0, 0.1, 1)
+			var(--after, 0ms) both;
+	}
+	[data-duo].duo-swing {
+		transform-origin: 50% 10%;
+	}
+	[data-duo].duo-hop {
+		transform-origin: 50% 92%;
+	}
+}

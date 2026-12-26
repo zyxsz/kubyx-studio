@@ -1,0 +1,161 @@
+import type { IssueSummary } from "@kubyx-studio/api/contract";
+import { KubyxMark } from "@kubyx-studio/ui/components/kubyx-mark";
+import { formatClock } from "@kubyx-studio/ui/components/playtest";
+import { Rail, RailItem } from "@kubyx-studio/ui/components/rail";
+import { useElapsed } from "@kubyx-studio/ui/hooks/use-elapsed";
+import { useNavigate } from "@tanstack/react-router";
+import { stateOf, useModels } from "@/lib/models-3d";
+import { useOverview, useProject, useThreads } from "@/lib/overview";
+import { usePlaying } from "@/lib/playtest-overlay";
+import { useStudios } from "@/lib/studios";
+import { isClosed, useWork } from "@/lib/work";
+import { useWorkflows } from "@/lib/workflows";
+import type { PageName } from "./app-sidebar";
+
+/** Everything in the app that isn't a Thread. */
+export function AppRail({
+	page,
+	onOpenSettings,
+}: {
+	page?: PageName;
+	onOpenSettings: () => void;
+}) {
+	const { places, playtests } = useOverview();
+	const threads = useThreads();
+	const project = useProject();
+	const navigate = useNavigate();
+	const { issues } = useWork();
+	const studios = useStudios()?.studios.length ?? 0;
+	const playing = usePlaying();
+	const played = useElapsed(playing?.startedAt ?? 0, playing !== undefined);
+	const openIssues = issues.filter((issue) => !isClosed(issue)).length;
+	const isBeingDone = ({ status, threadId }: IssueSummary) =>
+		status === "in-progress" &&
+		threads.some(({ id, status }) => id === threadId && status === "working");
+	const own = (all: { projectId: string }[]) =>
+		all.filter(({ projectId }) => projectId === project?.id).length;
+	const models = (useModels()?.models ?? []).map(stateOf);
+	const reviews = models.filter((state) => state === "review").length;
+	const isMaking = models.some(
+		(state) => state === "working" || state === "exporting",
+	);
+	const { workflows = [], runs = [] } = useWorkflows() ?? {};
+	const running = runs.filter(
+		({ state, threadId }) =>
+			state === "running" &&
+			threads.some(({ id, status }) => id === threadId && status === "working"),
+	).length;
+	const count = (many: number, one: string, more: string) =>
+		many > 0 ? `${many} ${many === 1 ? one : more}` : undefined;
+	const current = (...names: PageName[]) =>
+		page && names.includes(page) ? "page" : undefined;
+	return (
+		<Rail logo={<KubyxMark className="text-foreground/80" />}>
+			<RailItem
+				icon="issues"
+				order={0}
+				about={count(openIssues, "open issue", "open issues")}
+				dot={
+					issues.some(isBeingDone) ? "on" : openIssues > 0 ? "some" : undefined
+				}
+				disabled={!project}
+				aria-current={current("issues")}
+				onClick={() => void navigate({ to: "/issues" })}
+			>
+				Issues
+			</RailItem>
+			<RailItem
+				icon="designs"
+				order={1}
+				disabled={!project}
+				aria-current={current("designs", "design-kit")}
+				onClick={() => void navigate({ to: "/designs" })}
+			>
+				Designs
+			</RailItem>
+			<RailItem
+				icon="models"
+				order={2}
+				about={
+					count(reviews, "model waits for you", "models wait for you") ??
+					(isMaking
+						? "A model is being made"
+						: count(models.length, "model", "models"))
+				}
+				dot={isMaking ? "on" : reviews > 0 ? "some" : undefined}
+				disabled={!project}
+				aria-current={current("3d")}
+				onClick={() => void navigate({ to: "/3d" })}
+			>
+				3D
+			</RailItem>
+			<RailItem
+				icon="workflows"
+				order={3}
+				about={
+					count(running, "workflow is running", "workflows are running") ??
+					count(workflows.length, "workflow", "workflows")
+				}
+				dot={running > 0 ? "on" : undefined}
+				disabled={!project}
+				aria-current={current("workflows")}
+				onClick={() => void navigate({ to: "/workflows" })}
+			>
+				Workflows
+			</RailItem>
+			<RailItem
+				icon="places"
+				order={4}
+				about={count(own(places), "place", "places")}
+				disabled={!project}
+				aria-current={current("places")}
+				onClick={() => void navigate({ to: "/places" })}
+			>
+				Places
+			</RailItem>
+			<RailItem
+				icon="playtests"
+				order={5}
+				about={
+					playing
+						? "You’re playing right now"
+						: count(own(playtests), "playtest", "playtests")
+				}
+				dot={playing && "recording"}
+				disabled={!project}
+				aria-current={current("playtests")}
+				onClick={() => void navigate({ to: "/playtests" })}
+			>
+				{playing ? formatClock(played) : "Playtests"}
+			</RailItem>
+			<RailItem
+				icon="studios"
+				order={6}
+				about={count(studios, "Studio is open", "Studios are open")}
+				dot={studios > 0 ? "on" : undefined}
+				aria-current={current("studios")}
+				onClick={() => void navigate({ to: "/studios" })}
+			>
+				Studios
+			</RailItem>
+			<RailItem
+				icon="memory"
+				order={7}
+				disabled={!project}
+				aria-current={current("memory") ?? current("memory-review")}
+				onClick={() => void navigate({ to: "/memory" })}
+				className="mt-auto"
+			>
+				Memory
+			</RailItem>
+			<RailItem
+				icon="settings"
+				order={8}
+				about="Ctrl ,"
+				onClick={onOpenSettings}
+			>
+				Settings
+			</RailItem>
+		</Rail>
+	);
+}

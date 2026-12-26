@@ -1,0 +1,91 @@
+@import "@kubyx-studio/ui/globals.css";
+
+/* A light runs along the lines from an orchestrator to its agents. It's as fast on every one, so where they share
+   a part of the way it's one light. */
+.canvas-flow {
+	stroke-dasharray: 22 258;
+	animation: canvas-flow 2s linear infinite;
+}
+@keyframes canvas-flow {
+	to {
+		stroke-dashoffset: -280;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.canvas-flow {
+		stroke-dasharray: none;
+		animation: none;
+	}
+}
+
+/* The welcome: what a step says comes in one after the other, while its cubes find their places. */
+.welcome-step {
+	--begin: 0.75s;
+}
+.welcome-step > *:not(h1) {
+	animation: welcome-rise 0.6s cubic-bezier(0.2, 0, 0, 1) both;
+	animation-delay: calc(var(--begin) + 0.3s);
+}
+.welcome-step > *:nth-child(3) {
+	animation-delay: calc(var(--begin) + 0.42s);
+}
+.welcome-step > *:nth-child(n + 4) {
+	animation-delay: calc(var(--begin) + 0.54s);
+}
+.welcome-step:has(> .welcome-hello) {
+	--begin: 0.1s;
+}
+.welcome-word {
+	position: relative;
+	display: inline-block;
+}
+.welcome-word > span {
+	animation: welcome-word 0.62s both;
+	animation-delay: calc(var(--begin, 0s) + var(--word) * 0.07s);
+}
+.welcome-word::after {
+	content: "";
+	position: absolute;
+	inset: 0.08em -0.04em 0.02em;
+	background:
+		repeating-conic-gradient(var(--lavender) 0 25%, transparent 0 50%) 0 0 / 6px
+		6px;
+	animation: welcome-block 0.62s cubic-bezier(0.6, 0, 0.2, 1) both;
+	animation-delay: calc(var(--begin, 0s) + var(--word) * 0.07s);
+}
+@keyframes welcome-rise {
+	from {
+		opacity: 0;
+		transform: translateY(18px);
+	}
+}
+@keyframes welcome-word {
+	0%,
+	49% {
+		opacity: 0;
+	}
+	50%,
+	100% {
+		opacity: 1;
+	}
+}
+@keyframes welcome-block {
+	0% {
+		clip-path: inset(0 100% 0 0);
+	}
+	50% {
+		clip-path: inset(0);
+	}
+	100% {
+		clip-path: inset(0 0 0 100%);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.welcome-step > *,
+	.welcome-word > span {
+		animation: none !important;
+	}
+	.welcome-word::after {
+		display: none;
+	}
+}

@@ -1,0 +1,211 @@
+/* A sample Design. It belongs to an imaginary game, so none of this follows the Kubyx style. */
+.welcome {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	color: #fff;
+	font-family: "Fredoka Variable", sans-serif;
+	font-size: 2.36cqw;
+}
+.welcome[data-device="tablet"] {
+	font-size: 2.91cqw;
+}
+.welcome[data-device="phone"] {
+	font-size: 3.06cqw;
+}
+.welcome > img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: right center;
+}
+.welcome .logo {
+	position: absolute;
+	left: 2.4em;
+	top: 4.3em;
+}
+.welcome[data-device="phone"] .logo {
+	top: 2.2em;
+	left: 2.1em;
+	font-size: 0.76em;
+}
+.welcome[data-device="phone"] .gh {
+	font-size: 0.86em;
+}
+.welcome[data-device="tablet"] .logo {
+	top: 4.9em;
+	font-size: 0.95em;
+}
+.welcome .logo span {
+	position: relative;
+	display: block;
+	font-weight: 700;
+	font-size: 4.7em;
+	line-height: 1;
+	letter-spacing: -0.01em;
+	color: #fff;
+	text-shadow:
+		0 0.035em 0 #cfe6f5,
+		0 0.07em 0 #2b6ca6,
+		0 0.1em 0 #235b90,
+		0 0.13em 0 #1c4c7b,
+		0 0.22em 0.16em rgb(12 44 80 / 0.45);
+	-webkit-text-stroke: 0;
+}
+.welcome .logo p {
+	font-weight: 500;
+	font-size: 1.36em;
+	line-height: 1.2;
+	margin-top: 0.75em;
+	text-shadow: 0 0.1em 0.18em rgb(14 48 86 / 0.7);
+}
+.welcome .acts {
+	position: absolute;
+	left: 2.4em;
+	top: 12.9em;
+	display: flex;
+	gap: 1.05em;
+	align-items: center;
+}
+.welcome[data-device="phone"] .acts {
+	top: auto;
+	bottom: 1.5em;
+	left: 1.9em;
+}
+.welcome[data-device="tablet"] .acts {
+	top: auto;
+	bottom: 2.4em;
+}
+.welcome .gbtn {
+	position: relative;
+	font-weight: 600;
+	font-size: 1.3em;
+	line-height: 1;
+	height: 2.45em;
+	padding: 0 1.05em;
+	border-radius: 0.75em;
+	display: grid;
+	place-items: center;
+	color: #24557f;
+	background: linear-gradient(#fff, #e2eef6);
+	box-shadow:
+		inset 0 0.1em 0 #fff,
+		0 0.2em 0 #9dbdd3,
+		0 0.45em 0.6em rgb(14 48 86 / 0.3);
+}
+.welcome .gbtn.go {
+	font-size: 1.75em;
+	height: 2.15em;
+	padding: 0 1.9em;
+	color: #fff;
+	background: linear-gradient(#8be584, #4cc35c 48%, #3db050 52%, #3aaa4d);
+	text-shadow: 0 0.08em 0 #267f39;
+	box-shadow:
+		inset 0 0.09em 0 rgb(255 255 255 / 0.65),
+		0 0.2em 0 #22783a,
+		0 0.45em 0.6em rgb(14 48 86 / 0.35);
+}
+.welcome .gbtn.sq {
+	padding: 0;
+	width: 2.45em;
+}
+.welcome .gbtn.sq svg {
+	width: 1.25em;
+	height: 1.25em;
+	color: #24557f;
+}
+.welcome .gh {
+	position: absolute;
+	right: 1.4em;
+	top: 1.3em;
+	display: flex;
+	gap: 0.6em;
+}
+.welcome .pill {
+	display: flex;
+	align-items: center;
+	gap: 0.45em;
+	height: 2em;
+	font-weight: 600;
+	font-size: 1.12em;
+	padding: 0 0.8em 0 0.4em;
+	border-radius: 1em;
+	background: rgb(16 48 82 / 0.55);
+	box-shadow: inset 0 0 0 0.08em rgb(255 255 255 / 0.16);
+}
+.welcome .coin,
+.welcome .gem {
+	width: 1.3em;
+	height: 1.3em;
+	flex: none;
+}
+.welcome .coin {
+	border-radius: 50%;
+	background: radial-gradient(
+		circle at 38% 34%,
+		#fff0ac 0 14%,
+		#ffcf45 30% 52%,
+		#f0a51c 54% 70%,
+		#ffd35a 72%
+	);
+	box-shadow: 0 0.1em 0 #b8740e;
+}
+.welcome .gem {
+	background: linear-gradient(
+		135deg,
+		#c8f6ff 0 32%,
+		#5fd0ef 32% 58%,
+		#2b9fd0 58%
+	);
+	clip-path: polygon(24% 6%, 76% 6%, 100% 38%, 50% 98%, 0 38%);
+}
+.welcome .gift {
+	position: absolute;
+	left: 2.4em;
+	bottom: 1.7em;
+	display: flex;
+	align-items: center;
+	gap: 0.8em;
+	padding: 0.6em 1.2em 0.6em 0.7em;
+	border-radius: 1.1em;
+	background: rgb(255 255 255 / 0.94);
+	color: #24557f;
+	box-shadow:
+		0 0.2em 0 #c9d9e4,
+		0 0.6em 1em rgb(14 48 86 / 0.25);
+}
+.welcome .gift b {
+	display: block;
+	font-weight: 600;
+	font-size: 1.08em;
+	line-height: 1.2;
+}
+.welcome .gift small {
+	display: block;
+	font-size: 0.92em;
+	line-height: 1.2;
+	color: #5a7f9c;
+}
+.welcome .box {
+	width: 2.2em;
+	height: 2.2em;
+	border-radius: 0.5em;
+	background:
+		linear-gradient(90deg, transparent 42%, #ffe08a 42% 58%, transparent 58%),
+		linear-gradient(#ff9a72 0 32%, #c94c39 32% 37%, #ee6a4c 37%);
+	box-shadow: 0 0.12em 0 #a93a2c;
+}
+.welcome[data-device="tablet"] .gift {
+	left: auto;
+	right: 2.2em;
+	bottom: 2.5em;
+	padding: 0.55em;
+}
+.welcome[data-device="tablet"] .gift span + span {
+	display: none;
+}
+.welcome[data-device="phone"] .gift {
+	display: none;
+}

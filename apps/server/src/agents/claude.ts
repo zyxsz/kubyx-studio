@@ -1,0 +1,1204 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+	type CanUseTool,
+	createSdkMcpServer,
+	type HookCallback,
+	type Options,
+	type PermissionMode,
+	type PermissionResult,
+	type PermissionUpdate,
+	type Query,
+	query,
+	type SDKMessage,
+	type SDKUserMessage,
+	type SlashCommand,
+	tool,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+	AccessMode,
+	Answer,
+	Approval,
+	Effort,
+	McpServer,
+	Skill,
+	StepStatus,
+	Usage,
+} from "@kubyx-studio/api/contract";
+import { isInside, shortPath } from "../files";
+import { TRAIL } from "../trail/trail";
+import {
+	type AgentMessage,
+	type AgentOptions,
+	type AgentSession,
+	type AgentSettings,
+	type AgentTool,
+	BARE,
+	type Discovery,
+	instructionsFor,
+	type TurnEnd,
+} from "./agent";
+import { APP_SERVER, withAppResult } from "./app-tools";
+import { type ClaudeContext, toContextUsage } from "./claude-history";
+import { toAction, toLiveEdit, toProposal, withResult } from "./claude-steps";
+import { describedShells, planShells } from "./described-shell";
+import { studioServers } from "./studio-servers";
+import { Transcript } from "./transcript";
+
+const modes: Record<AccessMode, PermissionMode> = {
+	ask: "default",
+	auto: "auto",
+	full: "bypassPermissions",
+};
+
+/** What the app's own tools are called in front of Claude. */
+const OWN = `mcp__${APP_SERVER}__`;
+/** How Claude Code says that a tool never ran, because it was called wrongly. */
+const REFUSED =
+	/InputValidationError|Input validation error|Invalid arguments for tool|-32602/;
+
+const writers = new Set(["Edit", "Write", "NotebookEdit"]);
+/** How Claude's subagents give their answer. It reads like a message, so it's shown as one. */
+const ANSWER = "SubagentHandback";
+/** Claude's own way to start a subagent. */
+const starters = new Set(["Agent", "Task"]);
+
+/** Without what this app's own parent may have left behind, when it was started from inside Claude Code. */
+function environment() {
+	const {
+		CLAUDECODE: _,
+		CLAUDE_CODE_ENTRYPOINT: __,
+		CLAUDE_CODE_SESSION_ID: ___,
+		...rest
+	} = process.env;
+	// Makes Claude say when it's really idle, see `#endOnceIdle`.
+	return { ...rest, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" };
+}
+
+/** The SDK can take a message back, but doesn't list it among its types yet. */
+type Withdraws = { cancelAsyncMessage?(id: string): Promise<boolean> };
+
+/** If Claude neither goes on nor says that it's idle for this long, its turn is over anyway. */
+const IDLE = 2000;
+
+const MINUTE = 60_000;
+
+const shared = {
+	env: environment(),
+	// The user's own Claude settings, skills and CLAUDE.md files keep working.
+	settingSources: ["user", "project", "local"],
+	allowDangerouslySkipPermissions: true,
+} satisfies Options;
+
+/** Messages waiting for the agent to read them. */
+class Inbox implements AsyncIterable<SDKUserMessage> {
+	#messages: SDKUserMessage[] = [];
+	#wake = () => {};
+	#isClosed = false;
+
+	push(message: SDKUserMessage) {
+		this.#messages.push(message);
+		this.#wake();
+	}
+
+	close() {
+		this.#isClosed = true;
+		this.#wake();
+	}
+
+	async *[Symbol.asyncIterator]() {
+		while (!this.#isClosed) {
+			const message = this.#messages.shift();
+			if (message) yield message;
+			else {
+				await new Promise<void>((resolve) => {
+					this.#wake = resolve;
+				});
+			}
+		}
+	}
+}
+
+/** Claude's own lists of what to do. */
+const ownLists = [
+	"TodoWrite",
+	"TaskCreate",
+	"TaskUpdate",
+	"TaskGet",
+	"TaskList",
+];
+
+type Content = Exclude<SDKUserMessage["message"]["content"], string>;
+
+export function toContent({ parts }: AgentMessage): Content {
+	const skills = parts.flatMap((part) =>
+		part.type === "skill" ? part.name : [],
+	);
+	return [
+		...parts.flatMap((part): Content => {
+			if (part.type === "text") return [{ type: "text", text: part.text }];
+			if (part.type === "skill") return [];
+			return [
+				{
+					type: "image",
+					source: {
+						type: "base64",
+						media_type: part.mediaType as "image/png",
+						data: part.data,
+					},
+				},
+			];
+		}),
+		...(skills.length > 0
+			? [
+					{
+						type: "text" as const,
+						text: `(I tagged ${skills.length === 1 ? "a skill" : "skills"} with $: ${skills.join(", ")}. Load ${skills.length === 1 ? "it" : "each one"} with the Skill tool before you start.)`,
+					},
+				]
+			: []),
+	];
+}
+
+/** The app's own tools, running right here. */
+function toServer(tools: AgentTool[]) {
+	return createSdkMcpServer({
+		name: APP_SERVER,
+		alwaysLoad: true,
+		tools: tools.map(({ name, description, input, rare, run }) =>
+			tool(
+				name,
+				description,
+				input,
+				async (args) => {
+					try {
+						const result = await run(args);
+						const { text, pictures, isFailure } =
+							typeof result === "string"
+								? { text: result, pictures: [], isFailure: false }
+								: result;
+						return {
+							isError: isFailure,
+							content: [
+								{ type: "text", text },
+								...pictures.map(({ data, mediaType }) => ({
+									type: "image" as const,
+									data,
+									mimeType: mediaType,
+								})),
+							],
+						};
+					} catch (error) {
+						const text = error instanceof Error ? error.message : String(error);
+						return { isError: true, content: [{ type: "text", text }] };
+					}
+				},
+				{ alwaysLoad: !rare },
+			),
+		),
+	});
+}
+
+type Pending = {
+	approval: Approval;
+	suggestions: PermissionUpdate[];
+	resolve: (result: PermissionResult) => void;
+};
+
+type Subagent = { transcript: Transcript; taskId?: string };
+
+export class ClaudeSession implements AgentSession {
+	readonly #inbox = new Inbox();
+	readonly #query: Query;
+	readonly #options: AgentOptions;
+	readonly #main: Transcript;
+	/** Calls of the app's own tools that aren't answered yet, and which tool it is. */
+	readonly #ownCalls = new Map<string, string>();
+	/** The user's fastsh, with descriptions. */
+	#shells: ReturnType<typeof describedShells> | undefined;
+	/** Claude's own subagents that are still working, by the tool call that started them. */
+	readonly #subagents = new Map<string, Subagent>();
+	/** Tool calls whose input is still arriving. */
+	readonly #inputs = new Map<
+		number,
+		{ id: string; name: string; json: string }
+	>();
+	readonly #pending: Pending[] = [];
+	readonly #denied = new Set<string>();
+	#accessMode: AccessMode;
+	/** Tells the texts of one reply from the next. */
+	#reply = 0;
+	#problem: TurnEnd | undefined;
+	#limitResetsAt: number | null = null;
+	#isWorking = false;
+	#isStopping = false;
+	#isClosed = false;
+	/** The message that's answered once older ones are summarized. For the user, both are one turn. */
+	#afterShortening: string | undefined;
+
+	constructor(options: AgentOptions) {
+		this.#options = options;
+		this.#tokenLimit = options.tokenLimit ?? this.#tokenLimit;
+		this.#accessMode = options.accessMode;
+		this.#main = new Transcript((item, final) =>
+			options.onEvent({ type: "item", item, final }),
+		);
+		const { tools } = options;
+		if (options.isBare) {
+			this.#query = query({
+				prompt: this.#inbox,
+				options: {
+					...shared,
+					settingSources: [],
+					tools: [],
+					persistSession: false,
+					cwd: options.folder,
+					model: options.model,
+					effort: toEffort(options.effort),
+					settings: { fastMode: options.fast, autoMemoryEnabled: false },
+					includePartialMessages: true,
+					systemPrompt: BARE,
+				},
+			});
+			void this.#read();
+			return;
+		}
+		const { launches, off } = planShells(
+			"claude",
+			options.folder,
+			options.fastsh,
+		);
+		this.#shells = describedShells(launches, options.folder);
+		this.#query = query({
+			prompt: this.#inbox,
+			options: {
+				...shared,
+				promptSuggestions: options.suggests ?? false,
+				// The user's own Chrome, when they have Claude's extension in it. It doesn't depend on their settings then.
+				extraArgs: { chrome: null },
+				cwd: options.folder,
+				resume: options.sessionId ?? undefined,
+				model: options.model,
+				effort: toEffort(options.effort),
+				settings: {
+					fastMode: options.fast,
+					// The user decides about that, in the message box.
+					idleCompaction: false,
+					...(options.memory?.isOnly && { autoMemoryEnabled: false }),
+					// These don't even start, so what they'd tell the agent takes no room either.
+					deniedMcpServers: [
+						...studioServers("claude", options.folder, tools),
+						...(options.withoutServers ?? []),
+						...off,
+					].map((serverName) => ({ serverName })),
+				},
+				permissionMode: modes[options.accessMode],
+				includePartialMessages: true,
+				forwardSubagentText: true,
+				askWhenAutoModeCannotCheck: true,
+				disallowedTools: [
+					"AskUserQuestion",
+					"EnterPlanMode",
+					"ExitPlanMode",
+					// The user would never see these. The app has a tool of its own for it.
+					...(tools.some(({ name }) => name === TRAIL) ? ownLists : []),
+				],
+				systemPrompt: {
+					type: "preset",
+					preset: "claude_code",
+					append: instructionsFor(options),
+				},
+				mcpServers: {
+					...options.servers,
+					...this.#shells.servers,
+					...(tools.length > 0 && { [APP_SERVER]: toServer(tools) }),
+				},
+				...(tools.length > 0 && {
+					// A Delegate follows the Thread's Access Mode, so starting one needs no question of its own.
+					allowedTools: tools.map(({ name }) => `mcp__${APP_SERVER}__${name}`),
+				}),
+				canUseTool: this.#canUseTool,
+				hooks: {
+					PreToolUse: [{ hooks: [this.#onToolStart, this.#askOutsideProject] }],
+					PostToolUse: [{ hooks: [this.#onToolEnd] }],
+				},
+			},
+		});
+		void this.#read();
+	}
+
+	send(message: AgentMessage) {
+		this.#push(toContent(message), message);
+	}
+
+	async withdraw(id: string) {
+		const source = this.#query as Query & Withdraws;
+		return (await source.cancelAsyncMessage?.(id)) ?? false;
+	}
+
+	async context() {
+		const context = await this.#query.getContextUsage({ detail: "summary" });
+		return toContextUsage(context as ClaudeContext);
+	}
+
+	shorten(next?: AgentMessage) {
+		this.#push([{ type: "text", text: "/compact" }]);
+		if (!next) return;
+		const message = { ...next, id: next.id ?? randomUUID() };
+		this.#afterShortening = message.id;
+		this.send(message);
+	}
+
+	#push(content: Content, { id, isReport }: Partial<AgentMessage> = {}) {
+		this.#isStopping = false;
+		this.#isWorking = true;
+		this.#inbox.push({
+			type: "user",
+			uuid: (id ?? randomUUID()) as ReturnType<typeof randomUUID>,
+			parent_tool_use_id: null,
+			// Read in the same turn when the agent is already working, right after its current step.
+			priority: "next",
+			...(!isReport && { origin: { kind: "human" } }),
+			message: { role: "user", content },
+		});
+	}
+
+	async stop() {
+		this.#isStopping = true;
+		if (this.#afterShortening) {
+			await this.withdraw(this.#afterShortening).catch(() => {});
+			this.#afterShortening = undefined;
+		}
+		for (const { approval } of [...this.#pending]) {
+			this.answer(approval.id, "deny");
+		}
+		const tasks = [...this.#subagents.values()].flatMap(
+			({ taskId }) => taskId ?? [],
+		);
+		await Promise.allSettled([
+			this.#query.interrupt(),
+			...tasks.map((id) => this.#query.stopTask(id)),
+		]);
+		for (const id of [...this.#subagents.keys()]) {
+			this.#endSubagent(id, "stopped");
+		}
+	}
+
+	answer(approvalId: string, answer: Answer) {
+		const index = this.#pending.findIndex(
+			({ approval }) => approval.id === approvalId,
+		);
+		const [pending] = index < 0 ? [] : this.#pending.splice(index, 1);
+		if (!pending) return;
+		if (answer === "deny") {
+			this.#denied.add(approvalId);
+			pending.resolve({
+				behavior: "deny",
+				message:
+					"The user didn't allow this. Don't try it another way. If they sent a message, follow it. Otherwise continue without it, or explain what you need.",
+			});
+		} else {
+			pending.resolve({
+				behavior: "allow",
+				updatedPermissions:
+					answer === "always"
+						? pending.suggestions.map((suggestion) => ({
+								...suggestion,
+								destination: "session" as const,
+							}))
+						: undefined,
+			});
+			this.#setStatus(approvalId, "running");
+		}
+		this.#sendApproval();
+	}
+
+	async configure({ model, effort, fast, accessMode }: AgentSettings) {
+		this.#accessMode = accessMode;
+		await Promise.all([
+			this.#query.setModel(model),
+			this.#query.applyFlagSettings({
+				effortLevel: toEffort(effort),
+				fastMode: fast,
+			}),
+			this.#query.setPermissionMode(modes[accessMode]),
+		]);
+	}
+
+	close() {
+		this.#isClosed = true;
+		clearTimeout(this.#ending);
+		for (const id of [...this.#subagents.keys()]) {
+			this.#endSubagent(id, "stopped");
+		}
+		this.#main.close();
+		this.#inbox.close();
+		this.#query.close();
+		this.#shells?.close();
+	}
+
+	/** Tools that run already, though the message that calls them isn't here yet. */
+	readonly #begun = new Set<string>();
+
+	#transcripts() {
+		const own = [...this.#subagents.values()].map(
+			({ transcript }) => transcript,
+		);
+		return [this.#main, ...own];
+	}
+
+	/** Tools of one reply may wait for each other, and only this says when one really begins and ends. */
+	#onToolStart: HookCallback = async (_, id) => {
+		if (id) {
+			this.#begun.add(id);
+			for (const transcript of this.#transcripts()) transcript.begin(id);
+		}
+		return {};
+	};
+
+	#onToolEnd: HookCallback = async (input, id) => {
+		if (id) {
+			this.#begun.delete(id);
+			if (!this.#subagents.has(id)) {
+				for (const transcript of this.#transcripts()) transcript.settle(id);
+			}
+		}
+		const isOwn = !("agent_id" in input && input.agent_id);
+		const reminder = isOwn ? this.#options.remind?.() : undefined;
+		return reminder
+			? {
+					hookSpecificOutput: {
+						hookEventName: "PostToolUse",
+						additionalContext: reminder,
+					},
+				}
+			: {};
+	};
+
+	/** In Auto, the agent works freely in the Project, and asks before it changes files anywhere else. */
+	#askOutsideProject: HookCallback = async (input) => {
+		if (
+			this.#accessMode !== "auto" ||
+			input.hook_event_name !== "PreToolUse" ||
+			!writers.has(input.tool_name)
+		) {
+			return {};
+		}
+		const { file_path, notebook_path } = input.tool_input as Record<
+			string,
+			string | undefined
+		>;
+		const path = file_path ?? notebook_path;
+		if (!path || isInside(this.#options.folder, path)) return {};
+		return {
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				permissionDecision: "ask",
+				permissionDecisionReason: "This file is outside the Project.",
+			},
+		};
+	};
+
+	#canUseTool: CanUseTool = (name, input, options) =>
+		new Promise((resolve) => {
+			const pending: Pending = {
+				approval: {
+					id: options.toolUseID,
+					request: toRequest(name, input, this.#options.folder),
+					reason:
+						typeof input.description === "string"
+							? input.description
+							: options.decisionReason,
+					canAlwaysAllow:
+						Boolean(options.suggestions?.length) &&
+						!options.suppressAlwaysAllowRule,
+				},
+				suggestions: options.suggestions ?? [],
+				resolve,
+			};
+			options.signal.addEventListener("abort", () => {
+				const index = this.#pending.indexOf(pending);
+				if (index < 0) return;
+				this.#pending.splice(index, 1);
+				resolve({ behavior: "deny", message: "Stopped." });
+				this.#sendApproval();
+			});
+			this.#pending.push(pending);
+			this.#setStatus(options.toolUseID, "needs-you");
+			this.#sendApproval();
+		});
+
+	#sendApproval() {
+		this.#options.onEvent({
+			type: "approval",
+			approval: this.#pending[0]?.approval ?? null,
+		});
+	}
+
+	#setStatus(toolId: string, status: StepStatus) {
+		this.#main.setStatus(toolId, status);
+		for (const { transcript } of this.#subagents.values()) {
+			transcript.setStatus(toolId, status);
+		}
+	}
+
+	async #read() {
+		try {
+			for await (const message of this.#query) this.#handle(message);
+			if (!this.#isClosed) {
+				this.#end({ type: "failed", detail: "Claude closed unexpectedly." });
+			}
+		} catch (error) {
+			if (this.#isClosed) return;
+			this.#end(
+				this.#problem ?? {
+					type: "failed",
+					detail: error instanceof Error ? error.message : String(error),
+				},
+			);
+		}
+	}
+
+	#handle(message: SDKMessage) {
+		this.#lookForRead(message);
+		switch (message.type) {
+			case "prompt_suggestion":
+				this.#options.onEvent({
+					type: "suggestion",
+					text: message.suggestion,
+				});
+				return;
+			case "system":
+				this.#handleSystem(message);
+				return;
+			case "stream_event":
+				if (!message.parent_tool_use_id) this.#stream(message.event);
+				return;
+			case "assistant": {
+				const subagent = message.parent_tool_use_id;
+				const transcript = subagent
+					? this.#subagents.get(subagent)?.transcript
+					: this.#main;
+				if (!transcript) return;
+				if (message.error && !subagent) {
+					this.#problem = this.#toProblem(message);
+					return;
+				}
+				message.message.content.forEach((block, index) => {
+					if (block.type === "tool_use") {
+						if (block.name.startsWith(OWN)) {
+							this.#ownCalls.set(block.id, block.name.slice(OWN.length));
+						}
+						this.#start(
+							transcript,
+							block.id,
+							block.name,
+							block.input as Record<string, unknown>,
+						);
+					}
+					// The main agent's words already arrived one by one. What Claude answers to a command didn't.
+					const isWhole = subagent || message.message.model === "<synthetic>";
+					if (block.type === "text" && isWhole) {
+						transcript.finishText(
+							`${message.uuid}-${index}`,
+							subagent ? block.text : keepLines(block.text),
+						);
+					}
+				});
+				return;
+			}
+			case "user": {
+				const subagent = message.parent_tool_use_id;
+				const transcript = subagent
+					? this.#subagents.get(subagent)?.transcript
+					: this.#main;
+				if (!transcript || typeof message.message.content === "string") return;
+				for (const block of message.message.content) {
+					if (block.type !== "tool_result") continue;
+					const text =
+						typeof block.content === "string"
+							? block.content
+							: (block.content ?? [])
+									.map((part) => (part.type === "text" ? part.text : ""))
+									.join("\n");
+					const own = this.#ownCalls.get(block.tool_use_id);
+					this.#ownCalls.delete(block.tool_use_id);
+					if (own && block.is_error && REFUSED.test(text)) {
+						this.#options.onMisuse?.(own, text);
+					}
+					this.#finish(
+						transcript,
+						block.tool_use_id,
+						block.is_error === true,
+						message.tool_use_result,
+						text,
+					);
+				}
+				return;
+			}
+			case "rate_limit_event": {
+				const { status, utilization, resetsAt, rateLimitType } =
+					message.rate_limit_info;
+				const resets = resetsAt ? resetsAt * 1000 : null;
+				if (status === "rejected") this.#limitResetsAt = resets;
+				if (rateLimitType === "five_hour" && utilization !== undefined) {
+					this.#options.onEvent({
+						type: "usage",
+						usage: { used: utilization, resetsAt: resets },
+					});
+				}
+				return;
+			}
+			case "result": {
+				const limits = Object.values(message.modelUsage).map(
+					({ contextWindow }) => contextWindow,
+				);
+				if (limits.length > 0) this.#tokenLimit = Math.max(...limits);
+				this.#sendTokens();
+				if (this.#afterShortening && !this.#isStopping && !this.#problem) {
+					this.#afterShortening = undefined;
+					return;
+				}
+				if (this.#isStopping) this.#end({ type: "stopped" });
+				else if (this.#problem) this.#end(this.#problem);
+				else if (message.is_error) {
+					this.#end({
+						type: "failed",
+						detail:
+							message.subtype === "success"
+								? message.result
+								: message.errors.join("\n"),
+					});
+				} else if (this.#subagents.size > 0) this.#end({ type: "done" });
+				else this.#endOnceIdle();
+				void this.#checkUsage();
+				return;
+			}
+		}
+	}
+
+	/** Claude Code says when it takes a message out of its queue. */
+	#lookForRead(message: SDKMessage) {
+		const { type, command_uuid, state, isReplay, uuid } =
+			message as unknown as Record<string, unknown>;
+		const id =
+			type === "command_lifecycle" && state === "started"
+				? command_uuid
+				: isReplay && uuid;
+		if (typeof id === "string") this.#options.onEvent({ type: "read", id });
+	}
+
+	#handleSystem(message: Extract<SDKMessage, { type: "system" }>) {
+		switch (message.subtype) {
+			case "status":
+				if (message.status === "compacting") {
+					this.#options.onEvent({ type: "shortening" });
+				}
+				return;
+			case "init":
+				this.#options.onEvent({ type: "session", id: message.session_id });
+				// Every turn begins with this, also the ones nobody asked for.
+				clearTimeout(this.#ending);
+				this.#ending = undefined;
+				if (!this.#isWorking) {
+					this.#isWorking = true;
+					this.#options.onEvent({ type: "start" });
+				}
+				return;
+			case "session_state_changed":
+				if (message.state === "idle" && this.#ending) {
+					this.#end({ type: "done" });
+				}
+				return;
+			case "task_started": {
+				const subagent = this.#subagents.get(message.tool_use_id ?? "");
+				if (subagent) subagent.taskId = message.task_id;
+				return;
+			}
+			case "task_notification":
+				if (message.tool_use_id) {
+					this.#endSubagent(
+						message.tool_use_id,
+						message.status === "completed" ? "done" : message.status,
+					);
+				}
+				return;
+			case "compact_boundary":
+				this.#main.add({
+					id: randomUUID(),
+					kind: "notice",
+					at: Date.now(),
+					notice: "shortened",
+				});
+		}
+	}
+
+	/** When Claude last read the conversation, and how long it stays ready after that: less without a subscription. */
+	#askedAt = Date.now();
+	#cached = 60 * MINUTE;
+	#tokens = 0;
+	#tokenLimit = 200_000;
+	#sendTokens() {
+		if (this.#tokens === 0) return;
+		this.#options.onEvent({
+			type: "tokens",
+			used: this.#tokens,
+			// With more in it than that, it's one of the large ones.
+			limit: Math.max(
+				this.#tokenLimit,
+				this.#tokens > this.#tokenLimit ? 1_000_000 : 0,
+			),
+			cacheUntil: this.#askedAt + this.#cached,
+		});
+	}
+
+	#toProblem(message: Extract<SDKMessage, { type: "assistant" }>): TurnEnd {
+		if (message.error === "rate_limit") {
+			return { type: "limit", resetsAt: this.#limitResetsAt };
+		}
+		if (
+			message.error === "authentication_failed" ||
+			message.error === "oauth_org_not_allowed"
+		) {
+			return { type: "signed-out" };
+		}
+		const detail = message.message.content
+			.map((block) => (block.type === "text" ? block.text : ""))
+			.join("\n");
+		return { type: "failed", detail: detail || (message.error ?? "") };
+	}
+
+	#stream(event: Extract<SDKMessage, { type: "stream_event" }>["event"]) {
+		switch (event.type) {
+			case "message_start": {
+				const { usage } = event.message;
+				this.#tokens =
+					usage.input_tokens +
+					(usage.cache_read_input_tokens ?? 0) +
+					(usage.cache_creation_input_tokens ?? 0) +
+					usage.output_tokens;
+				this.#askedAt = Date.now();
+				// A request that finds everything ready doesn't say it.
+				const made = usage.cache_creation;
+				if (made?.ephemeral_1h_input_tokens) this.#cached = 60 * MINUTE;
+				else if (made?.ephemeral_5m_input_tokens) this.#cached = 5 * MINUTE;
+				this.#reply += 1;
+				this.#inputs.clear();
+				return;
+			}
+			case "content_block_start": {
+				const block = event.content_block;
+				if (block.type === "text" && block.text) {
+					this.#main.write(this.#textId(event.index), block.text);
+				} else if (block.type === "tool_use") {
+					this.#inputs.set(event.index, {
+						id: block.id,
+						name: block.name,
+						json: "",
+					});
+				}
+				return;
+			}
+			case "content_block_delta": {
+				if (event.delta.type === "text_delta") {
+					this.#main.write(this.#textId(event.index), event.delta.text);
+					return;
+				}
+				const input = this.#inputs.get(event.index);
+				if (
+					input &&
+					event.delta.type === "input_json_delta" &&
+					writers.has(input.name)
+				) {
+					input.json += event.delta.partial_json;
+					const action = toLiveEdit(input.json, this.#options.folder);
+					if (action) this.#main.preview(input.id, action);
+				}
+				return;
+			}
+			case "content_block_stop":
+				this.#main.finishText(this.#textId(event.index));
+				return;
+			case "message_delta":
+				this.#tokens += event.usage.output_tokens;
+				this.#sendTokens();
+		}
+	}
+
+	#textId(index: number) {
+		return `${this.#reply}-${index}`;
+	}
+
+	/** An agent called a tool, and its input is complete. */
+	#start(
+		transcript: Transcript,
+		id: string,
+		name: string,
+		input: Record<string, unknown>,
+	) {
+		if (name === ANSWER) {
+			transcript.finishText(id, String(input.message ?? ""));
+			return;
+		}
+		const action = toAction(name, input, this.#options.folder);
+		if (starters.has(name)) this.#startSubagent(id, input);
+		if (!action) return;
+		transcript.start(
+			id,
+			starters.has(name) && action.type === "delegate"
+				? { ...action, threadId: id }
+				: action,
+			!starters.has(name) && !this.#begun.has(id) && transcript.isBusy,
+		);
+		// It's written. Saving it takes no time, but Claude may write three more files before it does that.
+		if (writers.has(name) && this.#accessMode !== "ask") transcript.settle(id);
+	}
+
+	#startSubagent(id: string, input: Record<string, unknown>) {
+		const text = (value: unknown) =>
+			typeof value === "string" ? value : undefined;
+		const tell = (
+			event: Extract<
+				Parameters<AgentOptions["onEvent"]>[0],
+				{ type: "subagent" }
+			>["event"],
+		) => this.#options.onEvent({ type: "subagent", id, event });
+		this.#subagents.set(id, {
+			transcript: new Transcript((item, final) =>
+				tell({ type: "item", item, final }),
+			),
+		});
+		tell({
+			type: "started",
+			title: text(input.description) ?? "Subagent",
+			task: text(input.prompt),
+			model: text(input.model),
+			effort: text(input.effort) as Effort | undefined,
+		});
+	}
+
+	#endSubagent(id: string, result: "done" | "failed" | "stopped") {
+		const subagent = this.#subagents.get(id);
+		if (!subagent) return;
+		this.#subagents.delete(id);
+		subagent.transcript.end();
+		this.#options.onEvent({
+			type: "subagent",
+			id,
+			event: { type: "ended", result },
+		});
+	}
+
+	#finish(
+		transcript: Transcript,
+		id: string,
+		isError: boolean,
+		output: unknown,
+		text: string,
+	) {
+		const isInBackground =
+			(output as { status?: string } | undefined)?.status === "async_launched";
+		if (this.#subagents.has(id) && !isInBackground) {
+			this.#endSubagent(
+				id,
+				this.#isStopping ? "stopped" : isError ? "failed" : "done",
+			);
+		}
+		const action = transcript.action(id);
+		if (!action) return;
+		const wasDenied = this.#denied.delete(id);
+		transcript.finish(id, {
+			status: this.#isStopping
+				? "stopped"
+				: wasDenied
+					? "skipped"
+					: isError
+						? "failed"
+						: "done",
+			action: withAppResult(
+				withResult(action, isError ? undefined : output, text),
+				isError && action.type === "delegate" ? "" : text,
+			),
+			error: action.type === "studio" ? undefined : text,
+		});
+	}
+
+	/**
+	 * Subagents that answered while Claude was still writing are read right after, one by one, and each time Claude ends
+	 * a turn of its own. For the user that's all one turn.
+	 */
+	#ending: ReturnType<typeof setTimeout> | undefined;
+	#endOnceIdle() {
+		clearTimeout(this.#ending);
+		this.#ending = setTimeout(() => this.#end({ type: "done" }), IDLE);
+	}
+
+	#end(turnEnd: TurnEnd) {
+		const end: TurnEnd =
+			this.#ending && this.#isStopping ? { type: "stopped" } : turnEnd;
+		clearTimeout(this.#ending);
+		this.#ending = undefined;
+		this.#main.end();
+		if (end.type === "failed" || end.type === "signed-out") {
+			for (const id of [...this.#subagents.keys()]) {
+				this.#endSubagent(id, "stopped");
+			}
+		}
+		this.#inputs.clear();
+		this.#denied.clear();
+		this.#begun.clear();
+		this.#problem = undefined;
+		this.#afterShortening = undefined;
+		this.#isStopping = false;
+		this.#isWorking = false;
+		this.#options.onEvent({ type: "end", end });
+	}
+
+	async #checkUsage() {
+		const usage = await readUsage(this.#query);
+		if (usage) this.#options.onEvent({ type: "usage", usage });
+	}
+}
+
+/** Claude has no Ultra. */
+const toEffort = (effort: Effort) => (effort === "ultra" ? "max" : effort);
+
+function toRequest(
+	name: string,
+	input: Record<string, unknown>,
+	folder: string,
+): Approval["request"] {
+	const action = toAction(name, input, folder);
+	if (action?.type === "command") {
+		return { type: "command", command: action.command };
+	}
+	if (action?.type === "edit") {
+		return {
+			type: "edit",
+			path: shortPath(folder, action.path),
+			isOutside: !isInside(folder, action.path),
+			patch: toProposal(action.path, input),
+		};
+	}
+	if (name === "WebFetch") return { type: "web", url: String(input.url) };
+	const { description: _, ...rest } = input;
+	return {
+		type: "tool",
+		name: action?.type === "tool" ? action.name : name,
+		server: action?.type === "tool" ? action.server : undefined,
+		input: JSON.stringify(rest, null, 2).slice(0, 4000),
+	};
+}
+
+/** The five-hour limit. Not every account has one, and this part of the SDK may change without notice. */
+async function readUsage(source: Query): Promise<Usage | null> {
+	try {
+		const { rate_limits } =
+			await source.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET();
+		const limit = rate_limits?.five_hour;
+		if (!limit || limit.utilization === null) return null;
+		return {
+			used: limit.utilization / 100,
+			resetsAt: limit.resets_at ? Date.parse(limit.resets_at) : null,
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** Opus 5.5 is here because it can run in Fast, and the newest Opus can't. */
+const favorites = ["opus", "claude-opus-5-5", "sonnet", "haiku", "fable"];
+
+/** Opens Claude without sending it a message, so it costs nothing. */
+async function ask<Result>(
+	folder: string,
+	options: Options,
+	run: (source: Query) => Promise<Result>,
+): Promise<Result> {
+	const inbox = new Inbox();
+	const source = query({
+		prompt: inbox,
+		options: {
+			...shared,
+			strictMcpConfig: true,
+			persistSession: false,
+			cwd: folder,
+			...options,
+		},
+	});
+	try {
+		return await run(source);
+	} finally {
+		inbox.close();
+		source.close();
+	}
+}
+
+/** Who's signed in, and what it can run. */
+export const discoverClaude = (folder: string): Promise<Discovery> =>
+	// Asking for Fast says whether this account can use it.
+	ask(
+		folder,
+		{ settingSources: [], settings: { fastMode: true } },
+		async (source) => {
+			const {
+				models,
+				account,
+				fast_mode_disabled_reason: isRefused,
+			} = await source.initializationResult();
+			const canBeFast = !isRefused || isRefused === "pending";
+			return {
+				signedIn: Boolean(
+					account?.email ?? account?.subscriptionType ?? account?.apiKeySource,
+				),
+				models: favorites.flatMap((id) => {
+					const model = models.find(({ value }) => value === id);
+					if (!model || (id === "claude-opus-5-5" && !canBeFast)) return [];
+					return {
+						id,
+						provider: "claude" as const,
+						name: model.displayName,
+						efforts: (model.supportedEffortLevels ?? []) as Effort[],
+						hasFast: canBeFast && (model.supportsFastMode ?? false),
+					};
+				}),
+				usage: await readUsage(source),
+			};
+		},
+	);
+
+function sourceOf(skill: SlashCommand, folder: string): Skill["source"] {
+	const isIn = (parent: string) =>
+		["skills", "commands"].some(
+			(kind) =>
+				existsSync(join(parent, ".claude", kind, skill.name)) ||
+				existsSync(join(parent, ".claude", kind, `${skill.name}.md`)),
+		);
+	if (isIn(folder)) return "project";
+	if (isIn(homedir())) return "personal";
+	return skill.name.includes(":") ? "plugin" : "built-in";
+}
+
+/**
+ * What a command prints is made for a terminal, where every line stands on its own. Markdown would join them. Tables,
+ * lists and headings already keep theirs.
+ */
+export const keepLines = (text: string) =>
+	text
+		.replace(/^[ \t]+/gm, "")
+		.replace(
+			/^(?![|#>]|[-*+] |\d+[.)] )(.*\S)[ \t]*\n(?=\S)(?![|#])/gm,
+			"$1  \n",
+		);
+
+/** Commands that only do something in Claude's own terminal, or that the app has its own version of. */
+const unavailable = new Set([
+	"agents",
+	"auto-mode-setup",
+	"clear",
+	"color",
+	"compact",
+	"config",
+	"custom-theme",
+	"effort",
+	"extra-usage",
+	"fast",
+	"fireworks",
+	"focus",
+	"heapdump",
+	"import",
+	"model",
+	"output-style",
+	"rename",
+	"workflow-launch-exec",
+]);
+
+/** Claude doesn't say what these need. */
+const hints: Record<string, string> = { goal: "<what has to be true>" };
+
+const STARTING = 8000;
+
+/** Every MCP server Claude would start in this folder, except `denied` ones. */
+const startedServers = (folder: string, denied: string[]) =>
+	ask(
+		folder,
+		{
+			strictMcpConfig: false,
+			settings: {
+				deniedMcpServers: denied.map((serverName) => ({ serverName })),
+			},
+		},
+		async (source) => {
+			await source.initializationResult();
+			const until = Date.now() + STARTING;
+			let found = await source.mcpServerStatus();
+			while (
+				found.some(({ status }) => status === "pending") &&
+				Date.now() < until
+			) {
+				await Bun.sleep(300);
+				found = await source.mcpServerStatus();
+			}
+			return found;
+		},
+	);
+
+export async function claudeServers(folder: string): Promise<McpServer[]> {
+	const first = await startedServers(folder, []);
+	// Claude leaves out a server it already has from somewhere else. Without the first ones, those show up.
+	const hidden = await startedServers(
+		folder,
+		first.map(({ name }) => name),
+	);
+	const sources: Record<string, McpServer["source"]> = {
+		user: "personal",
+		local: "project",
+		project: "project",
+		plugin: "plugin",
+		claudeai: "connector",
+	};
+	return [...first, ...hidden].map(({ name, status, source, tools }) => ({
+		name,
+		source: sources[source ?? ""] ?? "built-in",
+		...(tools && { tools: tools.length }),
+		...(status === "needs-auth" && { problem: "sign-in" }),
+		...(status === "failed" && { problem: "failed" }),
+	}));
+}
+
+export const claudeSkills = (folder: string): Promise<Skill[]> =>
+	ask(folder, {}, async (source) => {
+		const [{ skills }, { commands }] = await Promise.all([
+			source.reloadSkills(),
+			source.initializationResult(),
+		]);
+		const seen = new Set<string>();
+		const found: Skill[] = skills.flatMap((skill) => {
+			if (seen.has(skill.name)) return [];
+			seen.add(skill.name);
+			return {
+				kind: "skill" as const,
+				name: skill.name,
+				about: skill.description,
+				source: skill.builtin ? "built-in" : sourceOf(skill, folder),
+			};
+		});
+		// What's left are Claude's own commands, and those of plugins and MCP servers that only the user can start.
+		for (const command of commands) {
+			const { name, description, argumentHint } = command;
+			if (seen.has(name) || name.startsWith("_") || unavailable.has(name)) {
+				continue;
+			}
+			seen.add(name);
+			found.push({
+				kind: "command",
+				name,
+				about: description,
+				hint: argumentHint || hints[name],
+				source: command.builtin ? "built-in" : "plugin",
+			});
+		}
+		return found;
+	});

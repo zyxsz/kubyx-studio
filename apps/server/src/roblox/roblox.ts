@@ -1,0 +1,1180 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+	basename,
+	dirname,
+	extname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
+import type {
+	AccessMode,
+	Place,
+	PlaceDetails,
+	PlaceVersion,
+	PlaytestRun,
+	Project,
+	RobloxGame,
+	RobloxKey,
+	RojoAction,
+	StudioAction,
+	StudiosState,
+	Versions,
+} from "@kubyx-studio/api/contract";
+import { bringTools } from "../bring/tools";
+import { Channel, throttle } from "../channel";
+import { isInside } from "../files";
+import type { SharedPlace } from "../shared/sections";
+import type { Store } from "../store";
+import {
+	aboutPlace,
+	canUpload,
+	checkKey,
+	uploadPictures,
+	versionsOf,
+} from "./cloud";
+import { EDIT_POINT } from "./luau";
+import { foldLines } from "./output";
+import {
+	findPlaces,
+	gamesFrom,
+	iconsOf,
+	isPublicGame,
+	placeKey,
+	placesOf,
+	universeOf,
+} from "./places";
+import {
+	connectRojo,
+	differentScripts,
+	RojoServers,
+	rojoVersion,
+} from "./rojo";
+import { StudioMcp } from "./studio-mcp";
+import {
+	type OpenStudio,
+	ROJO_OFF,
+	type SavedStudio,
+	type StudioSystem,
+	Studios,
+	type Target,
+} from "./studios";
+import { studioTools } from "./tools";
+import { Tries } from "./tries";
+import { runUpdate, type UpdateKind } from "./updates";
+import {
+	installedRojoPlugin,
+	installedStudio,
+	latestRojo,
+	latestStudio,
+	toVersion,
+	updateStudio,
+} from "./versions";
+import { readWayIn, saveWayIn } from "./way-in";
+import { freeMemory, protect, unprotect } from "./windows";
+
+const BACKUPS = 10;
+const GAMES_FRESH = 5 * 60_000;
+/** A large place takes Studio a while to publish. */
+const PUBLISHING = 4 * 60_000;
+/** How long scripts may take to arrive in Studio before they count as not synced. */
+const SYNCING = 20_000;
+
+/** The Thread that uses Roblox Studio. */
+export type RobloxUser = {
+	threadId: string;
+	project: Project;
+	accessMode(): AccessMode;
+	/** Throws when the user doesn't allow it. */
+	ask(tool: string, input: string): Promise<void>;
+	/** Wakes the agent up with a message from the app. */
+	tell(text: string): void;
+};
+
+/** Everything the app does with Roblox: Studios, the places of each Project, Rojo and the user's key. */
+export class Roblox {
+	readonly #studios: Studios;
+	readonly #rojo = new RojoServers({
+		changed: () => this.#send.request(),
+		gone: (project) => this.#studios.rojoChanged(project, true),
+	});
+	/** Rojo projects the user stopped. They stay off until the user starts them, or publishes. */
+	readonly #rojoOff = new Set<string>();
+	/** Where the Projects are. */
+	#folders = new Map<string, string>();
+	/** Threads that know that Rojo leaves files alone. */
+	readonly #toldAboutFiles = new Set<string>();
+	readonly #state = new Channel<StudiosState>();
+	readonly #send = throttle(() => this.#state.send(this.state()), 150);
+	readonly #jobs = new Map<string, number>();
+	readonly #stops = new Map<string, number>();
+	/** Files that Studio may fetch while it uploads them. */
+	readonly #served = new Map<string, string>();
+	#watchers = 0;
+	#versions: Versions | null = null;
+	#isUpdating = false;
+	#places: Place[] = [];
+	#key: { value: string; about: RobloxKey } | null = null;
+	#uploads: Record<string, string> = {};
+	/** Which of them belong to which Project. */
+	#uploadsOf: Record<string, string[]> = {};
+	/** Something that everyone in a Project shares is different now. */
+	onShared: (projectId: string) => void = () => {};
+	#games: { at: number; found: Promise<RobloxGame[]> } | undefined;
+
+	private constructor(
+		private readonly store: Store,
+		private readonly dataFolder: string,
+		private readonly address: string,
+		private readonly system: StudioSystem,
+		/** Places or the key changed. */
+		private readonly changed: () => void,
+	) {
+		this.#studios = new Studios(new StudioMcp(), system, {
+			changed: () => this.#send.request(),
+			save: (saved) => void store.saveValue("studios", saved),
+			connect: async (studio, target) =>
+				target.rojo && this.#rojoOff.has(target.rojo)
+					? ROJO_OFF
+					: this.#connect(studio, target),
+			keep: (studio, target) => this.#save(studio, target),
+		});
+	}
+
+	static async open({
+		store,
+		dataFolder,
+		address,
+		system,
+		changed,
+	}: {
+		store: Store;
+		dataFolder: string;
+		/** Where Studio reaches this server. */
+		address: string;
+		system: StudioSystem;
+		changed: () => void;
+	}) {
+		const roblox = new Roblox(store, dataFolder, address, system, changed);
+		roblox.#places = (await store.value<Place[]>("places")) ?? [];
+		roblox.#uploadsOf =
+			(await store.value<Record<string, string[]>>("projectUploads")) ?? {};
+		roblox.#uploads =
+			(await store.value<Record<string, string>>("uploads")) ?? {};
+		const key = await store.value<{ secret: string; about: RobloxKey }>(
+			"robloxKey",
+		);
+		const value = key && unprotect(key.secret);
+		if (key && value) roblox.#key = { value, about: key.about };
+		roblox.#studios.begin((await store.value<SavedStudio[]>("studios")) ?? []);
+		// Memory and processor use change without anyone doing something.
+		setInterval(() => {
+			if (roblox.#watchers > 0) roblox.#send.request();
+		}, 2000).unref();
+		void roblox.#lookUpVersions();
+		setInterval(() => {
+			if (roblox.#watchers > 0) void roblox.#lookUpVersions();
+		}, 15_000).unref();
+		setInterval(() => {
+			if (roblox.#watchers === 0) return;
+			void roblox.#rojo.look([...roblox.#rojoProjects().keys()]);
+		}, 5000).unref();
+		return roblox;
+	}
+
+	close() {
+		this.#studios.end();
+		this.#rojo.close();
+	}
+
+	// Studios
+
+	state(): StudiosState {
+		return {
+			isInstalled: this.system.isInstalled(),
+			isSignedIn: this.system.isSignedIn(),
+			freeMemory: freeMemory().free,
+			studios: this.#studios.list(),
+			rojo: [...this.#rojoProjects()].map(([id, about]) => ({
+				id,
+				...about,
+				...this.#rojo.about(id),
+				studios: this.#studios.connectedTo(id),
+			})),
+			versions: this.#versions && {
+				...this.#versions,
+				isStudioUpdating: this.#isUpdating,
+			},
+		};
+	}
+
+	/** Every Rojo project that belongs to a place, by its full path. */
+	#rojoProjects() {
+		const found = new Map<
+			string,
+			{ projectId: string; name: string; file: string }
+		>();
+		for (const { projectId, rojo: file, name } of this.#places) {
+			const folder = file && this.#folders.get(projectId);
+			if (!folder) continue;
+			const id = resolve(folder, file);
+			const before = found.get(id);
+			found.set(id, {
+				projectId,
+				file,
+				name: before ? `${before.name}, ${name}` : name,
+			});
+		}
+		return found;
+	}
+
+	async changeRojo(id: string, action: RojoAction) {
+		if (!this.#rojoProjects().has(id)) {
+			throw new Error("This Rojo project no longer exists.");
+		}
+		if (action !== "start") {
+			this.#rojoOff.add(id);
+			this.#rojo.stop(id);
+		}
+		if (action === "stop") {
+			this.#studios.rojoChanged(id, false);
+			return;
+		}
+		this.#rojoOff.delete(id);
+		await this.#rojo.serve(id);
+		this.#studios.rojoChanged(id, true);
+	}
+
+	/** What's installed is read from the disk each time. What's new is asked at most once an hour. */
+	async #lookUpVersions() {
+		const [studio, rojo, projects] = await Promise.all([
+			latestStudio(),
+			latestRojo(),
+			this.store.projects(),
+		]);
+		const folders = new Map(projects.map(({ id, path }) => [id, path]));
+		this.#folders = folders;
+		const wanted = new Map<string, Versions["rojo"][number]>();
+		for (const { projectId, rojo: file } of this.#places) {
+			const path = file && folders.get(projectId);
+			if (!path) continue;
+			const version = rojoVersion(dirname(resolve(path, file)));
+			wanted.set(`${projectId} ${version}`, {
+				projectId,
+				...toVersion(version, rojo),
+			});
+		}
+		this.#versions = {
+			studio: toVersion(installedStudio(), studio),
+			isStudioUpdating: this.#isUpdating,
+			rojoPlugin: toVersion(installedRojoPlugin(), rojo),
+			rojo: [...wanted.values()],
+		};
+		this.#send.request();
+	}
+
+	/** Closes every Studio the app opened, because the app closes. */
+	async leave(save: boolean) {
+		await this.#studios.closeAll(save);
+		this.#rojo.close();
+	}
+
+	async updateStudio() {
+		if (this.#isUpdating) return;
+		try {
+			await this.#studios.whileClosed(async () => {
+				this.#isUpdating = true;
+				this.#send.request();
+				await updateStudio();
+			});
+		} finally {
+			this.#isUpdating = false;
+			await this.#lookUpVersions();
+		}
+	}
+
+	/** Afterwards, the versions are looked up again. */
+	async *runUpdate(project: Project, what: UpdateKind, signal: AbortSignal) {
+		try {
+			yield* runUpdate(what, project.path, signal);
+		} finally {
+			await this.#lookUpVersions();
+		}
+	}
+
+	async *watch(signal: AbortSignal) {
+		const changes = this.#state.listen(signal);
+		const first = changes.next();
+		this.#watchers += 1;
+		try {
+			yield this.state();
+			let next = await first;
+			while (!next.done) {
+				yield next.value;
+				next = await changes.next();
+			}
+		} finally {
+			this.#watchers -= 1;
+		}
+	}
+
+	change(id: string, action: StudioAction) {
+		return this.#studios.change(id, action);
+	}
+
+	output(projectId: string) {
+		return this.#studios.output(projectId, this.placesIn(projectId));
+	}
+
+	openScript(projectId: string, path: string, line: number) {
+		return this.#studios.openScript(
+			projectId,
+			this.placesIn(projectId),
+			path,
+			line,
+		);
+	}
+
+	setLimits(limits: { maxStudios: number; studiosSleep: boolean }) {
+		this.#studios.setLimits(limits);
+	}
+
+	async #connect(
+		studio: OpenStudio,
+		{ rojo }: Target,
+		isAnew = false,
+	): Promise<string | null> {
+		if (!rojo) return null;
+		const problem = await this.#rojo
+			.serve(rojo)
+			.then((port) => connectRojo(studio, port, isAnew))
+			.catch((error) =>
+				error instanceof Error ? error.message : String(error),
+			);
+		// The place is open and useful anyway. The agent hears about it with its next answer.
+		if (problem) this.#warnings.set(studio.name, problem);
+		else this.#warnings.delete(studio.name);
+		return problem;
+	}
+
+	/** Connects Rojo, and doesn't believe it before every script in Studio is the same as in the Project's files. */
+	async #sync(studio: OpenStudio, target: Target): Promise<string | null> {
+		if (!target.rojo) return null;
+		this.#rojoOff.delete(target.rojo);
+		// Rojo doesn't notice a script that was changed in Studio. Connecting anew compares everything.
+		for (const isAnew of [false, true]) {
+			const problem = await this.#connect(studio, target, isAnew);
+			if (problem) return problem;
+			const giveUp = Date.now() + (isAnew ? SYNCING : SYNCING / 4);
+			for (;;) {
+				const { count, names } = await differentScripts(studio, target.rojo);
+				if (count === 0) return null;
+				if (Date.now() < giveUp) {
+					await new Promise((resolve) => setTimeout(resolve, 1000));
+					continue;
+				}
+				if (!isAnew) break;
+				const some = `${names.slice(0, 3).join(", ")}${count > 3 ? " and more" : ""}`;
+				return count === 1
+					? `1 script in Studio isn’t the same as in the Project’s files: ${some}.`
+					: `${count} scripts in Studio aren’t the same as in the Project’s files: ${some}.`;
+			}
+		}
+		return null;
+	}
+
+	readonly #warnings = new Map<string, string>();
+	readonly #runs = new Map<string, PlaytestRun>();
+	readonly #tries = new Tries();
+
+	/** The user wrote, so an agent that was told to stop playtesting may try again. */
+	heardFromUser(threadId: string) {
+		this.#tries.forget(threadId);
+	}
+
+	playtestRuns() {
+		return [...this.#runs.values()];
+	}
+
+	// Threads
+
+	/** Whether something still runs that will wake this Thread's agent up. */
+	isBusyFor(threadId: string) {
+		return (this.#jobs.get(threadId) ?? 0) > 0;
+	}
+
+	/** Its turn is over, so other Threads can have its Studios. */
+	release(threadId: string) {
+		if (!this.isBusyFor(threadId)) this.#studios.release(threadId);
+	}
+
+	/** The user stopped the agent. */
+	stop(threadId: string) {
+		this.#stops.set(threadId, (this.#stops.get(threadId) ?? 0) + 1);
+		this.#jobs.delete(threadId);
+		this.#studios.release(threadId);
+	}
+
+	toolsFor({ threadId, project, accessMode, ask, tell }: RobloxUser) {
+		const stops = () => this.#stops.get(threadId) ?? 0;
+		const use = async <Result>(
+			wanted: string | undefined,
+			run: (studio: OpenStudio) => Promise<Result>,
+		) =>
+			this.#studios.use(threadId, this.#find(project, threadId, wanted), run);
+		const bring = bringTools({
+			folder: project.path,
+			mayChange: async (tool, input) => {
+				if (accessMode() === "ask") await ask(tool, input);
+			},
+			nameOf: (wanted) => this.#find(project, threadId, wanted).name,
+			use,
+			saveCopy: (file) =>
+				use(file, async (studio) => {
+					studio.markUnsaved(true);
+					await this.#save(studio, this.#find(project, threadId, file));
+				}),
+			addCopy: (file, name) => this.#addCopy(project, file, name),
+		});
+		const tools = studioTools({
+			places: () => this.placesIn(project.id),
+			accessMode,
+			ask,
+			use: async (wanted, run) => {
+				const target = this.#find(project, threadId, wanted);
+				const result = await this.#studios.use(threadId, target, run);
+				const warning =
+					this.#warnings.get(target.name) ?? this.#aboutFile(threadId, target);
+				if (!warning || typeof result !== "string") return result;
+				this.#warnings.delete(target.name);
+				return `${result}\n\nNote: ${warning}` as typeof result;
+			},
+			later: (run) => {
+				const before = stops();
+				this.#jobs.set(threadId, (this.#jobs.get(threadId) ?? 0) + 1);
+				void run().then((text) => {
+					if (stops() !== before) return;
+					this.#jobs.set(threadId, (this.#jobs.get(threadId) ?? 1) - 1);
+					tell(`[From Kubyx Studio, not the user] ${text}`);
+				});
+			},
+			nameOf: (wanted) => this.#find(project, threadId, wanted).name,
+			wayIn: (place) => readWayIn(project.path, place),
+			saveWayIn: async (place, wayIn) => {
+				await saveWayIn(project.path, place, wayIn);
+			},
+			tries: {
+				check: (changed) => this.#tries.check(threadId, changed),
+				fail: () => this.#tries.fail(threadId),
+				forget: () => this.#tries.forget(threadId),
+			},
+			script: async (file) => {
+				const path = resolve(project.path, file);
+				if (!isInside(project.path, path) || !/\.luau?$/i.test(path)) {
+					throw new Error("`file` has to be a .luau file in the Project.");
+				}
+				const text = await readFile(path, "utf8").catch(() => null);
+				if (text === null) throw new Error(`There's no file ${file}.`);
+				return text;
+			},
+			show: (run) => {
+				if (run) this.#runs.set(threadId, { ...run, threadId });
+				else this.#runs.delete(threadId);
+			},
+			watchStop: () => {
+				const before = stops();
+				return () => stops() !== before;
+			},
+			save: (studio) => {
+				const [target] = this.#studios.heldBy(threadId);
+				return this.#save(studio, target);
+			},
+			upload: (files, group, studio) =>
+				this.#upload(project, files, group, studio),
+			allTools: () => this.#studios.tools(),
+		});
+		return [...tools, ...bring];
+	}
+
+	/** A copy of a place that an agent works in. A Rojo project in the same folder belongs to it. */
+	async #addCopy(project: Project, path: string, name: string) {
+		const file = relative(project.path, path).replaceAll("\\", "/");
+		const beside = join(dirname(path), "default.project.json");
+		const isThere = await stat(beside).catch(() => null);
+		const id = placeKey(project.id, { placeId: null, file: path });
+		this.#setPlaces(project.id, [
+			...this.placesIn(project.id).filter((place) => place.id !== id),
+			{
+				id,
+				projectId: project.id,
+				name,
+				placeId: null,
+				universeId: null,
+				file,
+				rojo: isThere
+					? relative(project.path, beside).replaceAll("\\", "/")
+					: null,
+				isStart: false,
+				isCopy: true,
+				source: "user",
+				icon: null,
+			},
+		]);
+	}
+
+	/** Told once: in a place file, scripts don't change together with the Project's files. */
+	#aboutFile(threadId: string, target: Target) {
+		const { kind, rojo, name } = target;
+		const key = `${threadId} ${name}`;
+		if (kind !== "file" || !rojo || this.#toldAboutFiles.has(key)) return;
+		this.#toldAboutFiles.add(key);
+		if (this.#studios.connectedTo(rojo).includes(name)) return;
+		return "This place is a local file, so Rojo isn't connected: its scripts are the ones in the file, not the Project's newest. Build the file again with Rojo, or ask the user to connect Rojo on the Studios page.";
+	}
+
+	/** Runs Luau that only looks, in the place an agent used last or the start place. It asks nobody, so it must change nothing. */
+	read(project: Project, threadId: string, code: string, seconds: number) {
+		const target = this.#find(project, threadId, undefined);
+		return this.#studios.use(threadId, target, async (studio) => {
+			const { failed, text } = await studio.call(
+				"execute_luau",
+				{
+					datamodel_type: studio.isPlaying ? "Client" : "Edit",
+					code,
+					timeout: seconds,
+				},
+				(seconds + 10) * 1000,
+			);
+			if (failed) throw new Error(text.slice(0, 1000));
+			return text;
+		});
+	}
+
+	/** Uploads the meshes of a 3D model, and gives back the id of the file. */
+	async uploadModel(name: string, file: string, group?: number) {
+		const { value, about } = this.#key ?? {};
+		const userId = about?.userId;
+		if (!value || about?.problem || !about?.scopes.includes("asset:write")) {
+			throw new Error(
+				"3D models go to Roblox with a key that may write assets (asset:write), and the app has none. The user can add one in Settings > Roblox.",
+			);
+		}
+		if (!group && !userId) throw new Error("The key belongs to nobody.");
+		const [result] = await uploadPictures({
+			files: [file],
+			name,
+			key: value,
+			creator: group ? { groupId: group } : { userId: userId ?? 0 },
+			known: this.#uploads,
+		});
+		await this.store.saveValue("uploads", this.#uploads);
+		if (!result?.id) throw new Error(result?.problem ?? "Roblox gave no id.");
+		return result.id;
+	}
+
+	/** Runs Luau that changes a place, one script after the other. The whole change can be undone as one step. */
+	runAll(
+		project: Project,
+		threadId: string,
+		place: string | undefined,
+		scripts: string[],
+		/** What to run when one of them fails. */
+		clean: string,
+	) {
+		const target = this.#find(project, threadId, place);
+		return this.#studios.use(threadId, target, async (studio) => {
+			if (studio.isPlaying) {
+				throw new Error("The game is being played in Studio. Stop it first.");
+			}
+			studio.markUnsaved(true);
+			const run = async (code: string) => {
+				const { failed, text } = await studio.call(
+					"execute_luau",
+					{ datamodel_type: "Edit", code, timeout: 120 },
+					130_000,
+				);
+				if (failed) throw new Error(text.slice(0, 1500));
+				return text;
+			};
+			try {
+				let last = "";
+				for (const [index, code] of scripts.entries()) {
+					last = await run(index === 0 ? `${EDIT_POINT}${code}` : code);
+				}
+				return { said: last, place: target.name };
+			} catch (error) {
+				await run(clean).catch(() => {});
+				throw error;
+			}
+		});
+	}
+
+	/** Which place an agent means. */
+	#find(
+		project: Project,
+		threadId: string,
+		wanted: string | undefined,
+	): Target {
+		const places = this.placesIn(project.id);
+		if (!wanted) {
+			const [last] = this.#studios.heldBy(threadId);
+			if (last) return last;
+			const start = places.find(({ isStart }) => isStart) ?? places[0];
+			if (start) return this.#targetOf(project, start);
+			throw new Error(
+				"This Project has no places. Give the path of a place file, or ask the user to add a place on the Places page.",
+			);
+		}
+		const name = wanted.trim().toLowerCase();
+		const found =
+			places.find((place) => place.name.toLowerCase() === name) ??
+			places.find((place) => String(place.placeId) === name) ??
+			places.find((place) => place.file?.toLowerCase() === name);
+		if (found) return this.#targetOf(project, found);
+		if (/\.rbxlx?$/.test(name)) {
+			// Such as a test copy an agent just built.
+			const path = isAbsolute(wanted) ? wanted : resolve(project.path, wanted);
+			return {
+				kind: "file",
+				path,
+				name: basename(path).replace(/\.rbxlx?$/i, ""),
+				projectId: project.id,
+			};
+		}
+		throw new Error(
+			`There's no place called "${wanted}". There are: ${places.map((place) => place.name).join(", ") || "none"}.`,
+		);
+	}
+
+	#targetOf(project: Project, place: Place): Target {
+		const base = {
+			name: place.name,
+			projectId: project.id,
+			rojo: place.rojo ? resolve(project.path, place.rojo) : undefined,
+		};
+		if (place.isCopy && place.file && !place.rojo) {
+			// The Rojo project may have come after the copy.
+			const beside = join(
+				dirname(resolve(project.path, place.file)),
+				"default.project.json",
+			);
+			if (existsSync(beside)) base.rojo = beside;
+		}
+		return place.placeId === null
+			? {
+					...base,
+					kind: "file",
+					path: resolve(project.path, place.file ?? ""),
+					...(place.isCopy && { isCopy: true }),
+				}
+			: {
+					...base,
+					kind: "place",
+					placeId: place.placeId,
+					universeId: place.universeId,
+				};
+	}
+
+	async #save(studio: OpenStudio, target: Target | undefined) {
+		let backup = "";
+		if (target?.kind === "file") {
+			const folder = join(
+				this.dataFolder,
+				"backups",
+				target.projectId ?? "others",
+			);
+			const extension = extname(target.path);
+			const start = basename(target.path, extension);
+			await mkdir(folder, { recursive: true });
+			const time = new Date().toISOString().replace(/[:.]/g, "-");
+			backup = join(folder, `${start} ${time}${extension}`);
+			await copyFile(target.path, backup);
+			const older = (await readdir(folder))
+				.filter((name) => name.startsWith(`${start} `))
+				.sort()
+				.slice(0, -BACKUPS);
+			for (const name of older) await rm(join(folder, name), { force: true });
+		}
+		const { text, failed } = await studio.call("save_place", {}, 3 * 60_000);
+		const status = text.match(/"status":\s*"(\w+)"/)?.[1];
+		if (failed || (status && !["Saved", "NotNeeded"].includes(status))) {
+			throw new Error(text);
+		}
+		studio.markUnsaved(false);
+		return `${status === "NotNeeded" ? "There was nothing to save." : `Saved ${studio.name}.`}${backup ? ` The state before is in ${backup}.` : ""}`;
+	}
+
+	// Uploads
+
+	servedFile(token: string) {
+		return this.#served.get(token);
+	}
+
+	async #upload(
+		project: Project,
+		files: string[],
+		group: number | undefined,
+		withStudio: (
+			run: (studio: OpenStudio) => Promise<string>,
+		) => Promise<string>,
+	) {
+		const paths = files.map((file) => resolve(project.path, file));
+		for (const path of paths) {
+			if (!canUpload(path)) {
+				throw new Error(`${path} isn't a PNG, JPG, BMP or TGA picture.`);
+			}
+			if (!(await stat(path).catch(() => null))) {
+				throw new Error(`${path} doesn't exist.`);
+			}
+		}
+		const say = (results: { file: string; id?: string; problem?: string }[]) =>
+			results
+				.map(({ id, problem }, index) =>
+					id
+						? `${files[index]}: rbxassetid://${id}`
+						: `${files[index]}: FAILED, ${problem}`,
+				)
+				.join("\n");
+		const { value, about } = this.#key ?? {};
+		const userId = about?.userId;
+		const canWrite =
+			value && !about?.problem && about?.scopes.includes("asset:write");
+		if (canWrite && (group || userId)) {
+			const results = await uploadPictures({
+				files: paths,
+				key: value,
+				creator: group ? { groupId: group } : { userId: userId ?? 0 },
+				known: this.#uploads,
+			});
+			await this.store.saveValue("uploads", this.#uploads);
+			const ids = new Set(results.map(({ id }) => id));
+			await this.#ownUploads(
+				project.id,
+				Object.keys(this.#uploads).filter((key) => ids.has(this.#uploads[key])),
+			);
+			this.onShared(project.id);
+			return say(results);
+		}
+		// Without a key, Studio uploads them one after another.
+		return withStudio(async (studio) => {
+			const results: { file: string; id?: string; problem?: string }[] = [];
+			for (let start = 0; start < paths.length; start += 8) {
+				const batch = paths.slice(start, start + 8).map((path) => {
+					const token = `${randomUUID()}${extname(path)}`;
+					this.#served.set(token, path);
+					return { path, token, url: `${this.address}/uploads/${token}` };
+				});
+				const { text, failed } = await studio
+					.call(
+						"upload_image",
+						{ imagePaths: batch.map(({ url }) => url) },
+						batch.length * 20_000 + 20_000,
+					)
+					.finally(() => {
+						for (const { token } of batch) this.#served.delete(token);
+					});
+				for (const { path, url } of batch) {
+					const id = text.match(
+						new RegExp(
+							`${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\s*:\\s*"rbxassetid://(\\d+)`,
+						),
+					)?.[1];
+					results.push({
+						file: path,
+						id,
+						problem: id
+							? undefined
+							: failed
+								? foldLines(text.split("\n")).join(" ").slice(0, 200)
+								: "Roblox gave no id.",
+					});
+				}
+			}
+			return say(results);
+		});
+	}
+
+	async #ownUploads(projectId: string, keys: string[]) {
+		this.#uploadsOf[projectId] = [
+			...new Set([...(this.#uploadsOf[projectId] ?? []), ...keys]),
+		];
+		await this.store.saveValue("projectUploads", this.#uploadsOf);
+	}
+
+	/** Ids of pictures by what's in them, so nobody in the Project uploads one twice. */
+	uploadsOf(projectId: string) {
+		return Object.fromEntries(
+			(this.#uploadsOf[projectId] ?? []).flatMap((key) => {
+				const id = this.#uploads[key];
+				return id ? [[key, id]] : [];
+			}),
+		);
+	}
+
+	takeUploads(projectId: string, uploads: Record<string, string>) {
+		Object.assign(this.#uploads, uploads);
+		void this.store.saveValue("uploads", this.#uploads);
+		void this.#ownUploads(projectId, Object.keys(uploads));
+	}
+
+	/** Places as they are for everyone. A file outside of the Project only exists on this PC. */
+	sharedPlaces(project: Project): SharedPlace[] {
+		return this.placesIn(project.id).flatMap(
+			({ id: _, projectId: __, icon: ___, file, ...place }) => {
+				const inside =
+					file && relative(project.path, resolve(project.path, file));
+				if (inside && (inside.startsWith("..") || isAbsolute(inside))) {
+					return [];
+				}
+				return {
+					name: place.name,
+					placeId: place.placeId,
+					universeId: place.universeId,
+					file: inside ? inside.replaceAll("\\", "/") : null,
+					rojo: place.rojo,
+					isStart: place.isStart,
+					...(place.isCopy && { isCopy: true }),
+					source: place.source,
+				};
+			},
+		);
+	}
+
+	takePlaces(project: Project, places: SharedPlace[]) {
+		const before = this.placesIn(project.id);
+		const pathOf = ({ file }: Pick<Place, "file">) =>
+			file && resolve(project.path, file);
+		const isSame = (a: SharedPlace, b: Place) =>
+			a.placeId !== null
+				? a.placeId === b.placeId
+				: b.placeId === null && pathOf(a) === pathOf(b);
+		const shared = new Set(
+			this.sharedPlaces(project).map(({ placeId, file }) =>
+				placeId === null ? file : placeId,
+			),
+		);
+		const next = places.map((place): Place => {
+			const known = before.find((other) => isSame(place, other));
+			return {
+				...place,
+				id: known?.id ?? placeKey(project.id, place),
+				projectId: project.id,
+				file: known?.file ?? place.file,
+				icon: known?.icon ?? null,
+			};
+		});
+		// What only this PC has stays.
+		const own = before.filter(
+			(place) =>
+				place.file !== null &&
+				place.placeId === null &&
+				!shared.has(
+					relative(project.path, pathOf(place) ?? "").replaceAll("\\", "/"),
+				),
+		);
+		this.#setPlaces(project.id, [...next, ...own]);
+	}
+
+	// Places
+
+	get places() {
+		return this.#places;
+	}
+
+	placesIn(projectId: string) {
+		return this.#places.filter((place) => place.projectId === projectId);
+	}
+
+	/** Reads the Project's files, and asks Roblox for the names and for the places the files don't mention. */
+	async findPlaces(project: Project) {
+		const found = await findPlaces(project.path);
+		const known = new Map(
+			this.placesIn(project.id).map((place) => [place.id, place]),
+		);
+		const next = new Map<string, Place>();
+		const add = (place: Omit<Place, "id" | "projectId">) => {
+			const id = placeKey(project.id, place);
+			const before = next.get(id) ?? known.get(id);
+			next.set(id, {
+				...place,
+				id,
+				projectId: project.id,
+				name: place.name || before?.name || "Place",
+				rojo: place.rojo ?? before?.rojo ?? null,
+				icon: before?.icon ?? null,
+			});
+		};
+		for (const place of found) add({ ...place, icon: null, source: "project" });
+		for (const place of known.values()) {
+			if (place.source === "user" && !next.has(place.id)) {
+				next.set(place.id, place);
+			}
+		}
+		await this.#learn(project, next);
+	}
+
+	/** Fills in what Roblox knows: real names, other places of the same game, which one players start in, and icons. */
+	async #learn(project: Project, places: Map<string, Place>) {
+		for (const place of places.values()) {
+			if (place.placeId === null || place.universeId !== null) continue;
+			places.set(place.id, {
+				...place,
+				universeId: await universeOf(place.placeId),
+			});
+		}
+		const universes = new Set(
+			[...places.values()].flatMap(({ universeId }) => universeId ?? []),
+		);
+		for (const universeId of universes) {
+			for (const { placeId, name, isStart } of await placesOf(universeId)) {
+				const id = placeKey(project.id, { placeId, file: null });
+				const before = places.get(id);
+				places.set(id, {
+					id,
+					projectId: project.id,
+					placeId,
+					universeId,
+					name,
+					isStart,
+					file: null,
+					rojo: before?.rojo ?? null,
+					source: before?.source ?? "project",
+					icon: before?.icon ?? null,
+				});
+			}
+		}
+		const icons = await iconsOf(
+			[...places.values()].flatMap(({ placeId }) => placeId ?? []),
+		);
+		this.#setPlaces(
+			project.id,
+			[...places.values()].map((place) => ({
+				...place,
+				icon: (place.placeId && icons.get(place.placeId)) || place.icon,
+			})),
+		);
+	}
+
+	#setPlaces(projectId: string, places: Place[]) {
+		const order = (place: Place) =>
+			(place.isStart ? 0 : 2) + (place.placeId === null ? 1 : 0);
+		this.#places = [
+			...this.#places.filter((place) => place.projectId !== projectId),
+			...places.sort(
+				(a, b) => order(a) - order(b) || a.name.localeCompare(b.name),
+			),
+		];
+		void this.store.saveValue("places", this.#places);
+		void this.#lookUpVersions();
+		this.changed();
+		this.onShared(projectId);
+	}
+
+	async addPlaces(
+		project: Project,
+		{ universeId, file }: { universeId?: number; file?: string },
+	) {
+		const places = new Map(
+			this.placesIn(project.id).map((place) => [place.id, place]),
+		);
+		const base = {
+			projectId: project.id,
+			rojo: null,
+			isStart: false,
+			source: "user" as const,
+			icon: null,
+		};
+		if (file) {
+			const path = resolve(project.path, file);
+			if (!/\.rbxlx?$/i.test(path) || !(await stat(path).catch(() => null))) {
+				throw new Error("This isn’t a Roblox place file.");
+			}
+			const id = placeKey(project.id, { placeId: null, file: path });
+			places.set(id, {
+				...base,
+				id,
+				name: basename(path).replace(/\.rbxlx?$/i, ""),
+				placeId: null,
+				universeId: null,
+				file: path,
+			});
+		}
+		if (universeId) {
+			const found = await placesOf(universeId);
+			if (found.length === 0) {
+				throw new Error("Roblox didn’t say which places this game has.");
+			}
+			for (const { placeId, name, isStart } of found) {
+				const id = placeKey(project.id, { placeId, file: null });
+				places.set(id, {
+					...base,
+					...places.get(id),
+					id,
+					name,
+					isStart,
+					placeId,
+					universeId,
+					file: null,
+				});
+			}
+		}
+		await this.#learn(project, places);
+	}
+
+	forgetPlace(id: string) {
+		const place = this.#places.find((candidate) => candidate.id === id);
+		if (!place) return;
+		this.#setPlaces(
+			place.projectId,
+			this.placesIn(place.projectId).filter((other) => other.id !== id),
+		);
+	}
+
+	forgetProject(projectId: string) {
+		this.#setPlaces(projectId, []);
+	}
+
+	#place(project: Project, id: string) {
+		const place = this.placesIn(project.id).find(
+			(candidate) => candidate.id === id,
+		);
+		if (!place) throw new Error("This place no longer exists.");
+		return place;
+	}
+
+	openPlace(project: Project, id: string) {
+		return this.#studios.openFor(
+			this.#targetOf(project, this.#place(project, id)),
+		);
+	}
+
+	async details(project: Project, id: string): Promise<PlaceDetails> {
+		const { placeId, universeId, file } = this.#place(project, id);
+		const none = {
+			versions: null,
+			published: null,
+			isPublic: null,
+			serverSize: null,
+			file: null,
+			backups: [],
+		};
+		if (placeId === null) {
+			const path = resolve(project.path, file ?? "");
+			const info = await stat(path).catch(() => null);
+			return {
+				...none,
+				file: info && { path, size: info.size, changedAt: info.mtimeMs },
+				backups: await this.#backupsOf(project.id, path),
+			};
+		}
+		const key = this.#key?.value;
+		const open = universeId ? isPublicGame(universeId) : null;
+		if (!key) return { ...none, isPublic: await open };
+		const [isOpen, versions, published, about] = await Promise.all([
+			open,
+			versionsOf(placeId, key),
+			versionsOf(placeId, key, { count: 1, isPublished: true }),
+			universeId ? aboutPlace(universeId, placeId, key) : undefined,
+		]);
+		return {
+			...none,
+			...about,
+			// If the two ever disagree, it's safer to ask once more.
+			isPublic: isOpen || about?.isPublic || (about?.isPublic ?? isOpen),
+			versions: versions ?? null,
+			published: published?.[0] ?? null,
+		};
+	}
+
+	async #backupsOf(projectId: string, path: string) {
+		const folder = join(this.dataFolder, "backups", projectId);
+		const start = `${basename(path, extname(path))} `;
+		const names = await readdir(folder).catch(() => []);
+		const found = await Promise.all(
+			names
+				.filter((name) => name.startsWith(start))
+				.map(async (name) => {
+					const copy = join(folder, name);
+					return { path: copy, at: (await stat(copy)).birthtimeMs };
+				}),
+		);
+		return found.sort((a, b) => b.at - a.at);
+	}
+
+	/** Players get what's in Studio now. */
+	async publish(project: Project, id: string): Promise<PlaceVersion | null> {
+		const place = this.#place(project, id);
+		const { placeId } = place;
+		if (placeId === null) {
+			throw new Error(
+				"This place is only a file. Publish it once from Studio, and it gets a place on Roblox.",
+			);
+		}
+		const key = this.#key?.value;
+		const newest = async () =>
+			key
+				? (await versionsOf(placeId, key, { count: 1, isPublished: true }))?.[0]
+				: undefined;
+		const before = await newest();
+		const isOut = async () => {
+			// Without a key that may read versions, only Studio knows.
+			if (
+				!key ||
+				(await versionsOf(placeId, key, { count: 1 })) === undefined
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 5000));
+				return null;
+			}
+			const giveUp = Date.now() + PUBLISHING;
+			while (Date.now() < giveUp) {
+				await new Promise((resolve) => setTimeout(resolve, 2000));
+				const latest = await newest();
+				if (latest && latest.number !== before?.number) return latest;
+			}
+			throw new Error(
+				"Roblox doesn’t show a new version yet. Look at Studio: it may ask something, or still be publishing.",
+			);
+		};
+		return this.#studios.publish(
+			this.#targetOf(project, place),
+			isOut,
+			(studio, target) => this.#sync(studio, target),
+		);
+	}
+
+	/** The user's own games and their groups', asked from a hidden Studio. */
+	games() {
+		if (!this.#games || Date.now() - this.#games.at > GAMES_FRESH) {
+			const found = this.#studios.withStartPage(gamesFrom);
+			this.#games = { at: Date.now(), found };
+			found.catch(() => {
+				this.#games = undefined;
+			});
+		}
+		return this.#games.found;
+	}
+
+	// The user's key
+
+	get key(): RobloxKey | null {
+		return this.#key?.about ?? null;
+	}
+
+	async setKey(value: string) {
+		if (!value) {
+			this.#key = null;
+			await this.store.saveValue("robloxKey", null);
+			this.changed();
+			return;
+		}
+		const about = await checkKey(value);
+		const secret = protect(value);
+		if (!secret) throw new Error("Windows couldn’t encrypt the key.");
+		this.#key = { value, about };
+		await this.store.saveValue("robloxKey", { secret, about });
+		this.changed();
+	}
+}

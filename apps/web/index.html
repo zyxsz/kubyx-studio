@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>Kubyx Studio</title>
+		<style>
+			/* Before the app loads, so the window never flashes white. */
+			html {
+				background: #151418;
+				color-scheme: dark;
+			}
+		</style>
+		<script>
+			// A window that opens before the page is ready would stay empty, so it tries again, a few times at most.
+			addEventListener("error", () => {
+				const tries = Number(sessionStorage.getItem("tries") ?? 0);
+				if (document.getElementById("app")?.childElementCount || tries > 4) return;
+				sessionStorage.setItem("tries", tries + 1);
+				setTimeout(() => location.reload(), 700);
+			});
+			addEventListener("load", () =>
+				setTimeout(() => sessionStorage.removeItem("tries"), 8000),
+			);
+		</script>
+	</head>
+	<body>
+		<div id="app"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>

@@ -1,0 +1,348 @@
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import type { Provider } from "@kubyx-studio/api/contract";
+
+// Claude's own Bash has a field that says what a command is for, and the app shows that instead of the command. fastsh runs
+// commands too, but has no such field. So the app stands between the two: the same server under the same name, whose tools
+// also ask for a description. fastsh never sees it. The user's rules, hooks and permissions for `mcp__fastsh__…` still fit.
+// Codex has no such field for any command, so it gets the same.
+
+type Launch = {
+	command: string;
+	args: string[];
+	env: Record<string, string>;
+};
+
+type Listed = {
+	type?: string;
+	command?: unknown;
+	args?: unknown;
+	env?: unknown;
+};
+type Config = {
+	mcpServers?: Record<string, Listed>;
+	projects?: Record<string, { mcpServers?: Record<string, Listed> }>;
+};
+
+const isFastsh = ({ type = "stdio", command }: Listed) =>
+	type === "stdio" &&
+	typeof command === "string" &&
+	/(^|[\\/])fastsh(\.exe)?$/i.test(command);
+
+const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+
+/** What the user set up, by name. `null` is one that only the agent itself can start. */
+type Found = Map<string, Launch | null>;
+
+const launchOf = ({ command, args, env }: Listed): Launch | null => {
+	const launch = {
+		command: String(command),
+		args: Array.isArray(args) ? args.map(String) : [],
+		env: (env ?? {}) as Record<string, string>,
+	};
+	// Claude fills these in itself, so it better starts that one on its own.
+	return JSON.stringify(launch).includes("${") ? null : launch;
+};
+
+const fastshIn = (servers: Record<string, Listed> = {}): Found =>
+	new Map(
+		Object.entries(servers).flatMap(([name, server]) =>
+			isFastsh(server) ? [[name, launchOf(server)] as const] : [],
+		),
+	);
+
+const readFile = (path: string, parse: (text: string) => unknown) => {
+	try {
+		return parse(readFileSync(path, "utf8"));
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * Every fastsh the user gave Claude or Codex, by its name. One that a Project brings along in its own files isn't among them:
+ * the agent asks the user before it starts those, and that must stay so.
+ */
+export function findFastsh(
+	provider: Provider,
+	folder: string,
+	home = homedir(),
+): Found {
+	if (provider === "codex") {
+		const config = readFile(
+			join(home, ".codex", "config.toml"),
+			Bun.TOML.parse,
+		) as { mcp_servers?: Record<string, Listed> } | undefined;
+		return fastshIn(config?.mcp_servers);
+	}
+	const config = readFile(join(home, ".claude.json"), JSON.parse) as
+		| Config
+		| undefined;
+	const local = Object.entries(config?.projects ?? {}).find(
+		([path]) => plain(path) === plain(folder),
+	)?.[1];
+	// What's set for one folder counts more, as it does for Claude.
+	return fastshIn({ ...config?.mcpServers, ...local?.mcpServers });
+}
+
+/** Which fastsh an agent gets from the app, and which ones of its own it doesn't get. */
+export function planShells(
+	provider: Provider,
+	folder: string,
+	/** Where fastsh is. `null` turns it off, and without a word everything stays as the user has it. */
+	fastsh: string | null | undefined,
+	home = homedir(),
+) {
+	const launches = new Map<string, Launch>();
+	if (fastsh === undefined) return { launches, off: [] };
+	const found = findFastsh(provider, folder, home);
+	if (fastsh === null) return { launches, off: [...found.keys()] };
+	if (found.size === 0) {
+		launches.set("fastsh", { command: fastsh, args: ["mcp"], env: {} });
+	}
+	for (const [name, launch] of found) {
+		if (!launch) continue;
+		const isGone = isAbsolute(launch.command) && !existsSync(launch.command);
+		launches.set(name, isGone ? { ...launch, command: fastsh } : launch);
+	}
+	return { launches, off: [] };
+}
+
+type Schema = {
+	properties?: Record<string, unknown>;
+	required?: string[];
+};
+type Tool = { name: string; inputSchema?: Schema };
+
+const DESCRIPTION = {
+	type: "string",
+	description:
+		'What this is for, in a few plain words in the language of the app, beginning with a verb, such as "Rebuild the dog\'s page". The user sees it instead of the command.',
+};
+
+/** Asks for a description wherever a command can be run. Without a command, such as for reading a session, it can be left out. */
+export function describe<One extends Tool>(tool: One): One {
+	const { properties = {}, required = [] } = tool.inputSchema ?? {};
+	const runs = ["cmd", "cmds", "jobs"].some((name) => name in properties);
+	if (!runs || "description" in properties) return tool;
+	const isAlways = !("action" in properties);
+	return {
+		...tool,
+		inputSchema: {
+			...tool.inputSchema,
+			// First, so it's there while the command is still being written.
+			properties: { description: DESCRIPTION, ...properties },
+			required: isAlways ? ["description", ...required] : required,
+		},
+	};
+}
+
+type Id = string | number;
+type Message = {
+	jsonrpc: "2.0";
+	id?: Id;
+	method?: string;
+	params?: Record<string, unknown>;
+	result?: Record<string, unknown>;
+	error?: { code: number; message: string };
+};
+
+type Transport = {
+	start(): Promise<void>;
+	send(message: Message): Promise<void>;
+	onmessage?: (message: Message) => void;
+	onclose?: () => void;
+};
+
+/** How the app's own greeting is told from Claude's, when fastsh has to start again. */
+const AGAIN = "kubyx-again";
+
+/** Passes everything on between Claude and one fastsh, and changes nothing but the description. */
+export class DescribedShell {
+	#child: ChildProcessWithoutNullStreams | undefined;
+	#transport: Transport | undefined;
+	#rest = "";
+	/** Claude's greeting, to say it again to a fastsh that was started again. */
+	#hello: Message | undefined;
+	#isClosed = false;
+	/** What Claude still waits for. */
+	readonly #asked = new Map<Id, string>();
+	/** The tools that got a description here. A tool with one of its own keeps it. */
+	readonly #described = new Set<string>();
+
+	constructor(
+		private readonly launch: Launch,
+		private readonly folder: string,
+	) {}
+
+	async connect(transport: Transport) {
+		this.#transport = transport;
+		transport.onmessage = (message) => this.#fromClaude(message);
+		transport.onclose = () => this.close();
+		this.#start();
+		await transport.start();
+	}
+
+	close() {
+		this.#isClosed = true;
+		this.#child?.kill();
+	}
+
+	#start() {
+		const { command, args, env } = this.launch;
+		const child = spawn(command, args, {
+			cwd: this.folder,
+			env: { ...process.env, ...env },
+			windowsHide: true,
+		});
+		this.#child = child;
+		this.#rest = "";
+		const lose = () => {
+			if (this.#child !== child) return;
+			this.#child = undefined;
+			if (this.#isClosed) return;
+			// Otherwise the agent would wait forever.
+			for (const id of this.#asked.keys()) {
+				this.#toClaude({
+					jsonrpc: "2.0",
+					id,
+					error: { code: -32000, message: "fastsh stopped. Try it again." },
+				});
+			}
+			this.#asked.clear();
+		};
+		child.on("error", lose);
+		child.on("exit", lose);
+		child.stdin.on("error", () => {});
+		child.stderr.resume();
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (data: string) => {
+			const lines = (this.#rest + data).split("\n");
+			this.#rest = lines.pop() ?? "";
+			for (const line of lines) this.#fromShell(line);
+		});
+	}
+
+	#toShell(message: Message) {
+		this.#child?.stdin.write(`${JSON.stringify(message)}\n`);
+	}
+
+	#toClaude(message: Message) {
+		void this.#transport?.send(message).catch(() => {});
+	}
+
+	#fromClaude(message: Message) {
+		if (this.#isClosed) return;
+		const { id, method, params } = message;
+		if (method === "initialize") this.#hello = message;
+		if (!this.#child) {
+			this.#start();
+			if (this.#hello && method !== "initialize") {
+				this.#toShell({ ...this.#hello, id: AGAIN });
+				this.#toShell({ jsonrpc: "2.0", method: "notifications/initialized" });
+			}
+		}
+		if (id !== undefined && method) this.#asked.set(id, method);
+		if (method === "tools/call" && this.#described.has(String(params?.name))) {
+			const { description: _, ...input } = (params?.arguments ?? {}) as Record<
+				string,
+				unknown
+			>;
+			this.#toShell({ ...message, params: { ...params, arguments: input } });
+			return;
+		}
+		this.#toShell(message);
+	}
+
+	#fromShell(line: string) {
+		let message: Message;
+		try {
+			message = JSON.parse(line);
+		} catch {
+			return;
+		}
+		if (message.id === AGAIN) return;
+		const isAnswer = message.id !== undefined && !message.method;
+		const method = isAnswer ? this.#asked.get(message.id as Id) : undefined;
+		if (isAnswer) this.#asked.delete(message.id as Id);
+		const tools = message.result?.tools;
+		if (method === "tools/list" && Array.isArray(tools)) {
+			const described = (tools as Tool[]).map((tool) => {
+				const next = describe(tool);
+				if (next !== tool) this.#described.add(tool.name);
+				return next;
+			});
+			this.#toClaude({
+				...message,
+				result: { ...message.result, tools: described },
+			});
+			return;
+		}
+		this.#toClaude(message);
+	}
+}
+
+/** For Claude, whose servers can run right here. */
+export function describedShells(launches: Map<string, Launch>, folder: string) {
+	const shells: DescribedShell[] = [];
+	const servers: Record<string, McpSdkServerConfigWithInstance> = {};
+	for (const [name, launch] of launches) {
+		const shell = new DescribedShell(launch, folder);
+		shells.push(shell);
+		servers[name] = {
+			type: "sdk",
+			name,
+			// Claude only ever connects to it. Everything else is between the two ends.
+			instance: shell as unknown as McpSdkServerConfigWithInstance["instance"],
+		};
+	}
+	return {
+		servers,
+		close: () => {
+			for (const shell of shells) shell.close();
+		},
+	};
+}
+
+/** The word that starts this program as a go-between instead of the server, see `main.ts`. */
+export const RELAY = "shell-relay";
+
+/** For Codex, which starts its servers itself. So the app gives it a program to start: its own server, as a go-between. */
+export function relayCommand({ command, args }: Launch) {
+	const isPacked = /\$bunfs|~BUN/.test(Bun.main);
+	return {
+		command: process.execPath,
+		args: [
+			...(isPacked ? [] : [join(import.meta.dir, "..", "main.ts")]),
+			RELAY,
+			command,
+			...args,
+		],
+	};
+}
+
+/** The go-between itself: Codex at one end, fastsh at the other. Ends when Codex lets go. */
+export async function relay([command = "", ...args]: string[]) {
+	const shell = new DescribedShell({ command, args, env: {} }, process.cwd());
+	const transport: Transport = {
+		start: async () => {},
+		send: async (message) => {
+			process.stdout.write(`${JSON.stringify(message)}\n`);
+		},
+	};
+	await shell.connect(transport);
+	let rest = "";
+	process.stdin.setEncoding("utf8");
+	for await (const data of process.stdin) {
+		const lines = (rest + data).split("\n");
+		rest = lines.pop() ?? "";
+		for (const line of lines) {
+			if (line.trim()) transport.onmessage?.(JSON.parse(line) as Message);
+		}
+	}
+	shell.close();
+	process.exit(0);
+}

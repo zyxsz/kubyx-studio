@@ -1,0 +1,39 @@
+{
+	"name": "server",
+	"type": "module",
+	"main": "src/main.ts",
+	"scripts": {
+		"build": "tsdown",
+		"check-types": "tsc --noEmit",
+		"test": "bun test",
+		"compile": "bun build --compile --no-compile-autoload-dotenv --minify --sourcemap --bytecode --format=esm ./src/main.ts --outfile server",
+		"dev": "bun run src/main.ts",
+		"start": "bun run dist/main.mjs",
+		"env:generate": "varlock codegen"
+	},
+	"dependencies": {
+		"@anthropic-ai/claude-agent-sdk": "^0.3.358",
+		"@hono/trpc-server": "^0.4.2",
+		"@kubyx-studio/api": "workspace:*",
+		"@kubyx-studio/db": "workspace:*",
+		"@kubyx-studio/design": "workspace:*",
+		"@kubyx-studio/modeling": "workspace:*",
+		"@kubyx-studio/viewer": "workspace:*",
+		"@pierre/trees": "^1.5.0",
+		"@trpc/server": "catalog:",
+		"drizzle-orm": "1.0.0-rc.6",
+		"evlog": "^2.40.1",
+		"hono": "^5.0.3",
+		"libsql": "catalog:",
+		"three": "^0.186.0",
+		"varlock": "catalog:",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@kubyx-studio/config": "workspace:*",
+		"@types/bun": "catalog:",
+		"@types/three": "^0.186.0",
+		"tsdown": "^0.23.10",
+		"typescript": "catalog:"
+	}
+}

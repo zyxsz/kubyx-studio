@@ -1,0 +1,655 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { type StudioAnswer, type StudioLink, TookTooLong } from "./studio-mcp";
+import {
+	type SavedStudio,
+	StudioLost,
+	type StudioSystem,
+	Studios,
+	type StudioTimes,
+	type Target,
+} from "./studios";
+import { isPlayChanging } from "./system";
+
+/** Stands in for Roblox Studio and Windows. A test decides what crashes and when. */
+class FakePc {
+	readonly running = new Map<
+		number,
+		{
+			startedAt: number;
+			studioId: string;
+			placeId?: number;
+			file?: string;
+			isFrozen?: boolean;
+			isAsleep?: boolean;
+			isShown?: boolean;
+		}
+	>();
+	readonly calls: string[] = [];
+	readonly starts: number[] = [];
+	free = 20;
+	isAsking = false;
+	readonly archived: string[] = [];
+	isSignedIn: boolean | null = true;
+	isPlaying = false;
+	/** The game's server is gone then. */
+	closesAt = 0;
+	/** Studio waits for a Play that never begins. */
+	isStuck = false;
+	#lastPid = 100;
+	/** Calls of "slow" that haven't been answered. */
+	readonly slow: (() => void)[] = [];
+
+	add(studio: { placeId?: number; file?: string; age?: number } = {}) {
+		this.#lastPid += 1;
+		this.running.set(this.#lastPid, {
+			startedAt: Date.now() - (studio.age ?? 0),
+			studioId: `studio-${this.#lastPid}`,
+			...studio,
+		});
+		return this.#lastPid;
+	}
+
+	get system(): StudioSystem {
+		const edit = (pid: number, change: object) => {
+			const studio = this.running.get(pid);
+			if (studio) Object.assign(studio, change);
+			return studio !== undefined;
+		};
+		return {
+			isInstalled: () => true,
+			isSignedIn: () => this.isSignedIn,
+			start: () => {
+				this.starts.push(Date.now());
+				return this.add();
+			},
+			processes: () => [...this.running.keys()],
+			info: (pid) => {
+				const studio = this.running.get(pid);
+				return studio && { startedAt: studio.startedAt, busyMs: 0, memory: 1 };
+			},
+			title: (pid) => `Place ${pid} - Roblox Studio`,
+			hide: (pid) => void edit(pid, { isShown: false }),
+			show: (pid) => void edit(pid, { isShown: true }),
+			isVisible: (pid) => this.running.get(pid)?.isShown ?? false,
+			isAsking: () => this.isAsking,
+			showQuestions: () => {},
+			pressPublish: () => {
+				this.calls.push("publish");
+				return true;
+			},
+			archiveRecovery: (name) => void this.archived.push(name),
+			isChanging: () => Date.now() < this.closesAt,
+			suspend: (pid) => edit(pid, { isAsleep: true }),
+			resume: (pid) => edit(pid, { isAsleep: false }),
+			kill: (pid) => void this.running.delete(pid),
+			memory: () => ({ free: this.free, promised: 30 }),
+		};
+	}
+
+	get link(): StudioLink {
+		const say = (text: string, failed = false): StudioAnswer => ({
+			text,
+			pictures: [],
+			failed,
+		});
+		return {
+			tools: async () => [],
+			close: () => {},
+			call: async (name, input, timeoutMs) => {
+				if (name === "list_roblox_studios") {
+					return say(
+						JSON.stringify({
+							studios: [...this.running.values()]
+								.filter(({ isAsleep, isFrozen }) => !isAsleep && !isFrozen)
+								.map(({ studioId, placeId, file }) => ({
+									id: studioId,
+									placeId,
+									file,
+								})),
+						}),
+					);
+				}
+				const studio = [...this.running.values()].find(
+					({ studioId }) => studioId === input.studio_id,
+				);
+				if (!studio) return say("The studio_id is not connected", true);
+				if (studio.isFrozen || studio.isAsleep) {
+					await new Promise((resolve) => setTimeout(resolve, timeoutMs));
+					throw new TookTooLong("Studio didn’t answer.");
+				}
+				this.calls.push(name);
+				if (name === "open_place") {
+					Object.assign(studio, { placeId: input.place_id });
+					return say(JSON.stringify({ studio_id: studio.studioId }));
+				}
+				if (name === "start_stop_play") {
+					if (this.isStuck) return say("Start play hasn't finished yet", true);
+					if (input.is_start && Date.now() < this.closesAt) {
+						this.isStuck = true;
+						await pause(timeoutMs);
+						throw new TookTooLong("Studio didn’t answer.");
+					}
+					this.isPlaying = input.is_start === true;
+					if (!this.isPlaying) this.closesAt = Date.now() + 60;
+				}
+				if (name === "get_studio_state") {
+					return say(
+						this.isPlaying
+							? "Current Studio Mode: Play, Available DataModels: Client, Server"
+							: "Current Studio Mode: Edit",
+					);
+				}
+				if (
+					name === "execute_luau" &&
+					String(input.code).includes("ExecutePlayModeAsync")
+				) {
+					this.isPlaying = true;
+					this.isStuck = false;
+				}
+				if (name === "slow") {
+					await new Promise<void>((resolve) => this.slow.push(resolve));
+				}
+				return say("ok");
+			},
+		};
+	}
+}
+
+const place = (placeId: number): Target => ({
+	kind: "place",
+	placeId,
+	universeId: null,
+	name: `Place ${placeId}`,
+	projectId: "p",
+});
+const game = place(1);
+const dungeon = place(2);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let pc: FakePc;
+let studios: Studios;
+let saved: SavedStudio[];
+const times: Partial<StudioTimes> = {
+	betweenStarts: 0,
+	start: 300,
+	openPlace: 300,
+	sleepAfter: 100_000,
+	closeAfter: 100_000,
+	handOver: 100_000,
+	waitForRoom: 300,
+	signOfLife: 40,
+	startPlay: 100,
+	closeGame: 300,
+	poll: 5,
+	tick: 5,
+};
+const make = (change: Partial<StudioTimes> = {}) => {
+	studios?.end();
+	saved = [];
+	studios = new Studios(
+		pc.link,
+		pc.system,
+		{
+			changed: () => {},
+			save: (next) => {
+				saved = next;
+			},
+		},
+		{ ...times, ...change },
+	);
+	studios.begin([]);
+};
+const ping = (threadId: string, target = game) =>
+	studios.use(
+		threadId,
+		target,
+		async (studio) => (await studio.call("ping")).text,
+	);
+const only = () => {
+	const [window] = studios.list();
+	if (!window) throw new Error("no Studio");
+	return window;
+};
+const crash = () => pc.running.clear();
+
+beforeEach(() => {
+	pc = new FakePc();
+	make();
+});
+afterEach(() => studios.end());
+
+test("a place is opened once, hidden, and shared by turns", async () => {
+	expect(await ping("a")).toBe("ok");
+	expect(await ping("a")).toBe("ok");
+	expect(pc.starts).toHaveLength(1);
+	expect(only()).toMatchObject({
+		state: "ready",
+		isShown: false,
+		threadId: "a",
+	});
+
+	let isIn = false;
+	const second = ping("b").then(() => {
+		isIn = true;
+	});
+	await pause(20);
+	expect(isIn).toBe(false);
+	expect(only().waiting).toEqual(["b"]);
+	studios.release("a");
+	await second;
+	expect(only()).toMatchObject({ threadId: "b", waiting: [] });
+	expect(pc.starts).toHaveLength(1);
+});
+
+test("Studios never start at the same time, however many are needed", async () => {
+	make({ betweenStarts: 60 });
+	await Promise.all([ping("a", game), ping("b", dungeon), ping("c", place(3))]);
+	const [first = 0, second = 0, third = 0] = pc.starts;
+	expect(second - first).toBeGreaterThanOrEqual(55);
+	expect(third - second).toBeGreaterThanOrEqual(55);
+});
+
+test("a crash ends the running call at once, and the next one opens the place again", async () => {
+	const running = studios.use("a", game, async (studio) => {
+		studio.markUnsaved(true);
+		return studio.call("slow");
+	});
+	await pause(60);
+	crash();
+	const error = await running.catch((reason) => reason);
+	expect(error).toBeInstanceOf(StudioLost);
+	expect(error.message).toContain("weren’t saved");
+	expect(only()).toMatchObject({ state: "crashed", note: "Studio crashed." });
+	expect(await ping("a")).toBe("ok");
+	expect(only().state).toBe("ready");
+	expect(pc.starts).toHaveLength(2);
+});
+
+test("the next Play waits until the last game is closed", async () => {
+	await studios.use("a", game, async (studio) => {
+		await studio.play(true);
+		await studio.play(false);
+		const said: string[] = [];
+		await studio.play(true, (doing) => said.push(doing));
+		expect(said[0]).toContain("last playtest to close");
+		expect(said.at(-1)).toBe("Starting the game");
+		expect(studio.isPlaying).toBe(true);
+	});
+	expect(pc.isStuck).toBe(false);
+});
+
+test("a Play that Studio lost starts anyway", async () => {
+	await studios.use("a", game, async (studio) => {
+		pc.isStuck = true;
+		await studio.play(true);
+		expect(studio.isPlaying).toBe(true);
+	});
+	expect(pc.isPlaying).toBe(true);
+	expect(pc.running.size).toBe(1);
+});
+
+test("Studio's log says when Play is really over", () => {
+	const stop =
+		"stopPlaySoloImpl: PlaceStateTransitionStatus becomes StopPlaySolo";
+	const start =
+		"initiatePlaySolo: PlaceStateTransitionStatus becomes StartingPlayTest";
+	const over = "PlaceStateTransitionStatus reset in StopPlaySolo";
+	expect(isPlayChanging("")).toBe(false);
+	expect(isPlayChanging(start)).toBe(true);
+	expect(isPlayChanging([start, over, stop].join("\n"))).toBe(true);
+	expect(isPlayChanging([start, over, stop, over].join("\n"))).toBe(false);
+});
+
+test("a frozen Studio is closed instead of being waited for", async () => {
+	await ping("a");
+	for (const studio of pc.running.values()) studio.isFrozen = true;
+	const error = await studios
+		.use("a", game, (studio) => studio.call("ping", {}, 30))
+		.catch((reason) => reason);
+	expect(error).toBeInstanceOf(StudioLost);
+	expect(pc.running.size).toBe(0);
+	expect(await ping("a")).toBe("ok");
+});
+
+test("a place that keeps crashing isn't opened forever", async () => {
+	for (let count = 0; count < 3; count++) {
+		await ping("a");
+		crash();
+		await pause(20);
+	}
+	expect(ping("a")).rejects.toThrow("stopped working 3 times");
+});
+
+test("an unused Studio sleeps, wakes up when it's needed, and closes later", async () => {
+	make({ sleepAfter: 20, closeAfter: 120 });
+	await ping("a");
+	studios.release("a");
+	await pause(50);
+	expect(only().state).toBe("asleep");
+	expect(await ping("a")).toBe("ok");
+	expect(pc.starts).toHaveLength(1);
+	studios.release("a");
+	await pause(180);
+	expect(studios.list()).toEqual([]);
+	expect(pc.running.size).toBe(0);
+});
+
+test("changes that aren't saved keep a Studio from being closed", async () => {
+	make({ sleepAfter: 10, closeAfter: 30 });
+	await studios.use("a", game, async (studio) => studio.markUnsaved(true));
+	studios.release("a");
+	await pause(80);
+	expect(only()).toMatchObject({ state: "asleep", isUnsaved: true });
+	studios.end();
+	// The user can still save it.
+	expect([...pc.running.values()]).toMatchObject([
+		{ isShown: true, isAsleep: false },
+	]);
+});
+
+test("a Studio the user had open is never closed by itself", async () => {
+	make({ sleepAfter: 10, closeAfter: 30 });
+	await ping("a");
+	studios.release("a");
+	await studios.change(only().id, "show");
+	await studios.change(only().id, "hide");
+	await pause(80);
+	expect(only()).toMatchObject({ state: "asleep", wasShown: true });
+	expect(pc.archived).toEqual([]);
+	studios.end();
+	expect([...pc.running.values()]).toMatchObject([{ isShown: true }]);
+});
+
+test("recovery copies of the app's own Studios are put away, but not when something wasn't saved", async () => {
+	await ping("a", game);
+	await studios.use("a", dungeon, async (studio) => studio.markUnsaved(true));
+	crash();
+	await pause(30);
+	expect(pc.archived).toEqual(["1"]);
+	// The user knows what they close.
+	await studios.openFor(place(3));
+	const shown = studios.list().find(({ name }) => name === "Place 3");
+	await studios.change(shown?.id ?? "", "close");
+	expect(pc.archived).toEqual(["1", "3"]);
+});
+
+test("publishing happens in Studio, and not while an agent works or Studio asks something", async () => {
+	await ping("a");
+	const out = async () => 54;
+	expect(studios.publish(game, out)).rejects.toThrow("agent is working");
+	studios.release("a");
+	pc.isAsking = true;
+	const refused = await studios.publish(game, out).catch((e) => e.message);
+	expect(refused).toContain("asks something");
+	expect(only().isShown).toBe(true);
+	expect(pc.calls).not.toContain("publish");
+	pc.isAsking = false;
+	await studios.change(only().id, "hide");
+	expect(await studios.publish(game, out)).toBe(54);
+	expect(pc.calls).toContain("publish");
+	expect(only()).toMatchObject({ isShown: false, threadId: null });
+});
+
+test("Rojo is connected whenever a Studio opens, wakes up or is found again", async () => {
+	let problem: string | null = null;
+	const connected: string[] = [];
+	const on = {
+		changed: () => {},
+		save: (next: SavedStudio[]) => {
+			saved = next;
+		},
+		connect: async (_: unknown, { name }: Target) => {
+			connected.push(name);
+			return problem;
+		},
+	};
+	const synced: Target = { ...game, rojo: "default.project.json" };
+	const first = new Studios(pc.link, pc.system, on, times);
+	first.begin([]);
+	const run = async () => "ran";
+	await first.use("a", synced, run);
+	await first.use("a", synced, run);
+	expect(connected).toHaveLength(1);
+	first.release("a");
+	const { id } = first.list()[0] as { id: string };
+	await first.change(id, "sleep");
+	problem = "Rojo didn’t connect.";
+	await first.use("a", synced, run);
+	expect(connected).toHaveLength(2);
+	expect(first.list()[0]?.rojo).toEqual({ state: "failed", problem });
+	expect(first.change(id, "sync")).rejects.toThrow("didn’t connect");
+	problem = null;
+	const next = new Studios(pc.link, pc.system, on, times);
+	next.begin([...saved]);
+	await next.use("b", synced, run);
+	expect(next.list()[0]?.rojo?.state).toBe("connected");
+	expect(next.connectedTo("default.project.json")).toEqual(["Place 1"]);
+	next.rojoChanged("default.project.json", false);
+	expect(next.list()[0]?.rojo?.state).toBe("off");
+	// A file is only connected when the user asks for it.
+	const file: Target = {
+		kind: "file",
+		path: "C:/game.rbxl",
+		name: "game",
+		projectId: "p",
+		rojo: "file.project.json",
+	};
+	const count = connected.length;
+	await next.use("b", file, run);
+	expect(connected).toHaveLength(count);
+	const own = next.list().find(({ name }) => name === "game");
+	next.release("b");
+	await next.change(own?.id ?? "", "sync");
+	expect(next.connectedTo("file.project.json")).toEqual(["game"]);
+	// A place without a Rojo project has nothing to connect.
+	const before = connected.length;
+	await next.use("b", dungeon, run);
+	expect(connected).toHaveLength(before);
+	first.end();
+	next.end();
+});
+
+test("the user can save a Studio, also one that sleeps, and it may close afterwards", async () => {
+	const kept: string[] = [];
+	let problem = "";
+	const own = new Studios(
+		pc.link,
+		pc.system,
+		{
+			changed: () => {},
+			save: (next) => {
+				saved = next;
+			},
+			keep: async (studio, { name }) => {
+				if (problem) throw new Error(problem);
+				kept.push(name);
+				studio.markUnsaved(false);
+			},
+		},
+		times,
+	);
+	own.begin([]);
+	await own.use("a", game, async (studio) => studio.markUnsaved(true));
+	own.release("a");
+	const { id } = own.list()[0] as { id: string };
+	await own.change(id, "show");
+	await own.change(id, "hide");
+	await own.change(id, "sleep");
+	problem = "Roblox is down.";
+	expect(own.change(id, "save")).rejects.toThrow("Roblox is down.");
+	await pause(10);
+	expect(own.list()[0]).toMatchObject({ isUnsaved: true, wasShown: true });
+	problem = "";
+	await own.change(id, "save");
+	expect(kept).toEqual(["Place 1"]);
+	expect(own.list()[0]).toMatchObject({ isUnsaved: false, wasShown: false });
+	// The user may go on in one that's on the screen.
+	await own.change(id, "show");
+	await own.change(id, "save");
+	expect(own.list()[0]).toMatchObject({ wasShown: true });
+	// It's still on the screen when the app comes back.
+	const next = new Studios(
+		pc.link,
+		pc.system,
+		{ changed: () => {}, save: () => {} },
+		times,
+	);
+	next.begin([...saved]);
+	expect(next.list()[0]?.isShown).toBe(true);
+	own.end();
+	next.end();
+});
+
+test("when the app closes, everything is saved and closed, or nothing is", async () => {
+	const kept: string[] = [];
+	let problem = "";
+	const own = new Studios(
+		pc.link,
+		pc.system,
+		{
+			changed: () => {},
+			save: () => {},
+			keep: async (studio, { name }) => {
+				if (problem) throw new Error(problem);
+				kept.push(name);
+				studio.markUnsaved(false);
+			},
+		},
+		times,
+	);
+	own.begin([]);
+	const mine = pc.add({ placeId: 9 });
+	await own.use("a", game, async (studio) => studio.markUnsaved(true));
+	await own.use("a", dungeon, async () => {});
+	own.release("a");
+	problem = "Roblox is down.";
+	const refused = await own.closeAll(true).catch((error) => error.message);
+	expect(refused).toContain("“Place 1” wasn’t saved. Roblox is down.");
+	expect(pc.running.size).toBe(3);
+	problem = "";
+	await own.closeAll(true);
+	expect(kept).toEqual(["Place 1"]);
+	// The user's own Studio stays.
+	expect([...pc.running.keys()]).toEqual([mine]);
+	// Without saving, one that's still starting doesn't come back either.
+	const starting = own.use("b", place(3), async () => "opened");
+	starting.catch(() => {});
+	while (pc.running.size < 2) await pause(1);
+	own.release("b");
+	await own.closeAll(false);
+	expect(starting).rejects.toThrow();
+	expect(kept).toHaveLength(1);
+	expect([...pc.running.keys()]).toEqual([mine]);
+	own.end();
+});
+
+test("nothing is published while the scripts in Studio are different", async () => {
+	const synced: Target = { ...game, rojo: "default.project.json" };
+	const out = async () => 54;
+	const refused = await studios
+		.publish(synced, out, async () => "1 script isn’t the same.")
+		.catch((error) => error.message);
+	expect(refused).toBe("Nothing was published. 1 script isn’t the same.");
+	expect(pc.calls).not.toContain("publish");
+	expect(only()).toMatchObject({ isShown: false, threadId: null, note: null });
+	expect(await studios.publish(synced, out, async () => null)).toBe(54);
+	expect(pc.calls).toContain("publish");
+});
+
+test("Studio only updates while nobody needs one, and nothing opens meanwhile", async () => {
+	await ping("a");
+	let isUpdating = false;
+	const update = async () => {
+		isUpdating = true;
+		expect(pc.running.size).toBe(0);
+		await pause(30);
+		isUpdating = false;
+	};
+	expect(studios.whileClosed(update)).rejects.toThrow("“Place 1”");
+	studios.release("a");
+	const done = studios.whileClosed(update);
+	await studios.use("b", dungeon, async () => expect(isUpdating).toBe(false));
+	await done;
+	const own = pc.add({ placeId: 9 });
+	studios.release("b");
+	expect(studios.whileClosed(update)).rejects.toThrow("closed");
+	expect(pc.running.has(own)).toBe(true);
+});
+
+test("only so many are awake: an idle one sleeps for the next", async () => {
+	studios.setLimits({ maxStudios: 1, studiosSleep: true });
+	await ping("a", game);
+	studios.release("a");
+	expect(await ping("b", dungeon)).toBe("ok");
+	expect(studios.list().map(({ name, state }) => `${name} ${state}`)).toEqual([
+		"Place 1 asleep",
+		"Place 2 ready",
+	]);
+});
+
+test("without enough memory it gives up with a reason", async () => {
+	pc.free = 1;
+	expect(ping("a")).rejects.toThrow("only 1.0 GB of memory");
+	await pause(50);
+	expect(only().note).toContain("memory");
+	await pause(300);
+	expect(pc.starts).toEqual([]);
+});
+
+test("nothing starts while Studio is signed out", async () => {
+	pc.isSignedIn = false;
+	expect(ping("a")).rejects.toThrow("signed out");
+	await pause(20);
+	expect(pc.starts).toEqual([]);
+});
+
+test("a Studio the user opened is used, and never hidden, frozen or closed", async () => {
+	make({ sleepAfter: 5, closeAfter: 10 });
+	pc.add({ placeId: 1, age: 100_000 });
+	expect(await ping("a")).toBe("ok");
+	expect(pc.starts).toEqual([]);
+	expect(only()).toMatchObject({ isManaged: false, isShown: true });
+	studios.release("a");
+	await pause(60);
+	expect([...pc.running.values()][0]?.isAsleep).toBeUndefined();
+	studios.end();
+	expect(pc.running.size).toBe(1);
+});
+
+test("stopping an agent takes it out of the queue", async () => {
+	await ping("a");
+	const waiting = ping("b").catch((reason) => reason.message);
+	await pause(10);
+	studios.release("b");
+	expect(await waiting).toBe("Stopped.");
+	expect(only()).toMatchObject({ threadId: "a", waiting: [] });
+});
+
+test("a Thread that forgot its Studio passes it on", async () => {
+	make({ handOver: 30 });
+	await ping("a");
+	expect(await ping("b")).toBe("ok");
+	expect(only().threadId).toBe("b");
+});
+
+test("Studios that were open when the app closed are found again", async () => {
+	await ping("a");
+	const before = [...saved];
+	const [pid] = pc.running.keys();
+	const next = new Studios(
+		pc.link,
+		pc.system,
+		{ changed: () => {}, save: () => {} },
+		times,
+	);
+	next.begin([
+		...before,
+		// Another program has this process id by now.
+		...before.map((studio) => ({ ...studio, target: dungeon, startedAt: 5 })),
+	]);
+	expect(next.list().map(({ name }) => name)).toEqual(["Place 1"]);
+	expect(await next.use("b", game, async () => "used")).toBe("used");
+	expect(pc.starts).toHaveLength(1);
+	expect([...pc.running.keys()]).toEqual([pid as number]);
+	next.end();
+});

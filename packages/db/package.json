@@ -1,0 +1,29 @@
+{
+	"name": "@kubyx-studio/db",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"check-types": "tsc --noEmit",
+		"db:push": "drizzle-kit push",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate:deploy": "drizzle-kit migrate",
+		"db:studio": "drizzle-kit studio",
+		"db:migrate": "drizzle-kit migrate"
+	},
+	"dependencies": {
+		"@kubyx-studio/api": "workspace:*",
+		"@libsql/client": "0.18.0",
+		"drizzle-orm": "1.0.0-rc.6",
+		"libsql": "catalog:",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@kubyx-studio/config": "workspace:*",
+		"drizzle-kit": "1.0.0-rc.6",
+		"typescript": "catalog:",
+		"varlock": "catalog:"
+	}
+}

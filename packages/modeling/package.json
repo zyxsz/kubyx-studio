@@ -1,0 +1,25 @@
+{
+	"name": "@kubyx-studio/modeling",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./*": "./src/*.ts"
+	},
+	"scripts": {
+		"check-types": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"three": "^0.186.0",
+		"three-bvh-csg": "^0.0.19",
+		"three-mesh-bvh": "^0.9.10"
+	},
+	"devDependencies": {
+		"@kubyx-studio/config": "workspace:*",
+		"@types/bun": "catalog:",
+		"@types/three": "^0.186.0",
+		"typescript": "catalog:"
+	}
+}

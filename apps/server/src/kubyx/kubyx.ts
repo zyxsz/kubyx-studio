@@ -1,0 +1,309 @@
+import type { ModelWay, Skill, Usage } from "@kubyx-studio/api/contract";
+import { z } from "zod";
+import { type AgentMessage, type AgentTool, defineTool } from "../agents/agent";
+import checkIns from "./check-ins.md" with { type: "text" };
+import helper from "./helper.md" with { type: "text" };
+import prompt from "./prompt.md" with { type: "text" };
+import model3d from "./skills/3d.md" with { type: "text" };
+import model3dBlender from "./skills/3d-blender.md" with { type: "text" };
+import model3dCode from "./skills/3d-code.md" with { type: "text" };
+import animation from "./skills/animation.md" with { type: "text" };
+import animationBlender from "./skills/animation-blender.md" with {
+	type: "text",
+};
+import animationCode from "./skills/animation-code.md" with { type: "text" };
+import briefClaude from "./skills/brief-claude.md" with { type: "text" };
+import briefCodex from "./skills/brief-codex.md" with { type: "text" };
+import bring3d from "./skills/bring-3d.md" with { type: "text" };
+import bringDesigns from "./skills/bring-designs.md" with { type: "text" };
+import bringGame from "./skills/bring-game.md" with { type: "text" };
+import design from "./skills/design.md" with { type: "text" };
+import designKit from "./skills/design-kit.md" with { type: "text" };
+import ideas from "./skills/ideas.md" with { type: "text" };
+import issues from "./skills/issues.md" with { type: "text" };
+import orchestration from "./skills/orchestration.md" with { type: "text" };
+import studio from "./skills/studio.md" with { type: "text" };
+import worker from "./skills/worker.md" with { type: "text" };
+
+// Kubyx, the app's own agent. It's Claude or Codex with a character, and with skills that both of them can load. What it
+// says about briefing models comes from claude.dev/blog/getting-the-most-out-of-opus-5-6 and from
+// github.com/51bodila/101-percent-of-astra-6.3, which collects what OpenAI recommends.
+
+type KubyxSkill = {
+	/** What the user sees. */
+	title: string;
+	/** When to load it. This is always in the prompt, so it's short. */
+	when: string;
+	text: string;
+	/** What comes after it, for the way this Project makes its 3D models. */
+	ways?: Record<ModelWay, string>;
+	/** Only for agents that lead others. */
+	leads?: boolean;
+	/** For agents without Kubyx's character too. The user can tag it with $ in any message, and `about` is what they read there. */
+	about?: string;
+};
+
+export const kubyxSkills = {
+	ideas: {
+		title: "Ideas",
+		when: "The user wants ideas, or tells you one of theirs. Also when they only mention it on the way to something else and it would change the game.",
+		text: ideas,
+		leads: true,
+	},
+	orchestration: {
+		title: "Orchestration",
+		when: "Before you start the first Delegate, work through a whole plan, or work while the user is away.",
+		text: orchestration,
+		leads: true,
+	},
+	"brief-claude": {
+		title: "Briefs for Claude",
+		when: "Before you write the first task for a Claude model.",
+		text: briefClaude,
+		leads: true,
+	},
+	"brief-codex": {
+		title: "Briefs for Codex",
+		when: "Before you write the first task for a GPT model.",
+		text: briefCodex,
+		leads: true,
+	},
+	issues: {
+		title: "Issues",
+		when: "Before you create or rewrite plans and issues, or turn playtest comments into them.",
+		text: issues,
+	},
+	worker: {
+		title: "Building",
+		when: "Before you change the game yourself: a remark, a bug, a feature.",
+		text: worker,
+	},
+	design: {
+		title: "Design",
+		when: "Before you design, change or judge anything of the game's interface: a menu, a HUD, a shop, a popup, a button. Also when the user mentions the Designs page or a comment on a Design.",
+		text: design,
+		about:
+			"Design a menu or a screen of the game: ideas first, then the ones you choose",
+	},
+	"design-kit": {
+		title: "Design kit",
+		when: "Before you make, import or change the design kit, which holds the rules, colors, fonts and pieces of the game's interface.",
+		text: designKit,
+		about:
+			"Make, import or change the rules, colors and pieces all screens share",
+	},
+	"bring-game": {
+		title: "Bring a game",
+		when: "A game that was built in Roblox Studio should become a structured project with files, Rojo, Git, checks and tests, or an older Project should get that structure.",
+		text: bringGame,
+		about:
+			"Turn a game built in Studio into a structured project: files, checks, tests, safe remotes",
+	},
+	"bring-designs": {
+		title: "Bring designs",
+		when: "The user wants to see menus or screens that the game already has on the Designs page, or a Design's pictures are cut wrong.",
+		text: bringDesigns,
+		about:
+			"Bring the menus and screens your game already has to the Designs page",
+	},
+	"3d": {
+		title: "3D models",
+		when: "Before you make, change or judge a 3D model: a map, a prop, a weapon, a pet, an NPC or a player. Also when the user mentions the 3D page or a comment on a model.",
+		text: model3d,
+		ways: { blender: model3dBlender, code: model3dCode },
+		about:
+			"Make a map, an object or a character, with ideas first and variants to choose from",
+	},
+	"bring-3d": {
+		title: "Bring 3D models",
+		when: "The Project already has models or scripts that make them, and the user wants to go on with them in the app.",
+		text: bring3d,
+		about:
+			"Find out how models were made here until now, and go on with it in the app",
+	},
+	animation: {
+		title: "Animation",
+		when: "Before you give a 3D model bones, animate it, or make the effects of an attack.",
+		text: animation,
+		ways: { blender: animationBlender, code: animationCode },
+		about:
+			"Rig and animate a 3D model, and go through all its animations with you at once",
+	},
+	studio: {
+		title: "Studio",
+		when: "Before you build in the map, take pictures or run a playtest.",
+		text: studio,
+	},
+} satisfies Record<string, KubyxSkill>;
+
+/** A skill as an agent reads it. What depends on how the Project makes its 3D models is part of it. */
+export function skillText(name: SkillName, way: ModelWay | null) {
+	const { text, ways }: KubyxSkill = kubyxSkills[name];
+	if (!ways) return text.trim();
+	return `${text.trim()}\n\n${
+		way
+			? ways[way].trim()
+			: "# Not chosen yet\n\nNobody chose yet whether this Project makes its models in Blender or with native code. `model_start` says how to ask the user. Load this skill again after that, because the rest of it depends on the answer."
+	}`;
+}
+
+type SkillName = keyof typeof kubyxSkills;
+const names = Object.keys(kubyxSkills) as SkillName[];
+
+/** What a Kubyx does: talk with the user, lead one part of a big plan, or work on one task. */
+export type KubyxRole = "main" | "lead" | "helper";
+
+const skillsFor = (role: KubyxRole) =>
+	names.filter((name) => {
+		const skill: KubyxSkill = kubyxSkills[name];
+		return role !== "helper" || !skill.leads;
+	});
+
+const LEAD = `
+
+# You lead this part
+
+Your task is one part of a bigger plan, and you have Delegates of your own for it. The agent that gave it to you is your user for decisions: when you need one, write it in your report and end your turn. Stay within the number of agents your task allows.`;
+
+/** The character and the list of skills. It comes before what every agent in the app is told. */
+export const kubyxPrompt = (role: KubyxRole) =>
+	[
+		(role === "main" ? prompt : helper).trim(),
+		"\n\n",
+		skillsFor(role)
+			.map((name) => `- **${name}**: ${kubyxSkills[name].when}`)
+			.join("\n"),
+		role === "lead" ? LEAD : "",
+		"\n\n",
+		checkIns.trim(),
+	].join("");
+
+const shared = names.filter((name) => {
+	const skill: KubyxSkill = kubyxSkills[name];
+	return skill.about !== undefined;
+});
+
+/** What the user can tag with $, whichever agent reads it. */
+export const appSkills = shared.map((name): Skill => {
+	const { about = "" }: KubyxSkill = kubyxSkills[name];
+	return { kind: "skill", name, about, source: "app" };
+});
+
+/**
+ * The text of a tagged skill goes along with the message, because the agent's own Skill tool doesn't know it. Skills of
+ * the user's own setup stay as they are, also when one has the same name.
+ */
+export const withAppSkills = (
+	parts: AgentMessage["parts"],
+	own: string[] = [],
+	way: ModelWay | null = null,
+): AgentMessage["parts"] =>
+	parts.map((part) => {
+		if (part.type !== "skill" || own.includes(part.name)) return part;
+		const name = shared.find((one) => one === part.name);
+		return name
+			? {
+					type: "text",
+					text: `\n\n(I tagged the skill ${name} of Kubyx Studio with $. Follow it:)\n\n${skillText(name, way)}`,
+				}
+			: part;
+	});
+
+const forModel = z
+	.enum(["blender", "code"])
+	.optional()
+	.describe(
+		"Only for 3d and animation, when one model is made differently from the Project's others.",
+	);
+
+/** For agents without the character: only what every agent may need. */
+export const sharedSkillTool = (
+	wayOf: () => ModelWay | null = () => null,
+): AgentTool =>
+	defineTool({
+		name: "kubyx_skill",
+		rare: "loads the app's own skills for designing the game's interface, 3D models, animation, and bringing a game out of Studio",
+		description: `Loads a skill of this app:\n${shared.map((name) => `- ${name}: ${kubyxSkills[name].when}`).join("\n")}`,
+		input: {
+			name: z.enum(shared as [SkillName, ...SkillName[]]),
+			way: forModel,
+		},
+		run: async ({ name, way = wayOf() }) => skillText(name, way),
+	});
+
+export const skillTool = (
+	role: KubyxRole,
+	wayOf: () => ModelWay | null = () => null,
+): AgentTool => {
+	const own = skillsFor(role);
+	return defineTool({
+		name: "kubyx_skill",
+		description:
+			"Loads one of your skills: how to do a kind of work well in this app. Your instructions say which one is for what.",
+		input: { name: z.enum(own as [SkillName, ...SkillName[]]), way: forModel },
+		run: async ({ name, way = wayOf() }) => skillText(name, way),
+	});
+};
+
+export type AttentionHost = {
+	notify(title: string, text: string): void;
+	/** Turns working alone on or off, and says what could still stop it. */
+	workAlone(on: boolean): string;
+};
+
+/** How an agent reaches the user, or does without them. */
+export const attentionTools = (host: AttentionHost): AgentTool[] => [
+	defineTool({
+		name: "notify_user",
+		rare: "shows the user a notification, for what only they can do on this PC",
+		description:
+			"Shows the user a notification, also when they're in another program. For something only they can do on this PC, or for the end of long work they're waiting for. It doesn't wait for them. For a decision, use your question tool, which notifies them by itself.",
+		input: {
+			title: z
+				.string()
+				.trim()
+				.min(1)
+				.max(60)
+				.describe("What it's about, such as “The game is ready to publish”."),
+			text: z
+				.string()
+				.trim()
+				.min(1)
+				.max(300)
+				.describe(
+					"What to do and where, or what's done. One or two sentences.",
+				),
+		},
+		run: async ({ title, text }) => {
+			host.notify(title, text);
+			return "Shown.";
+		},
+	}),
+	defineTool({
+		name: "work_alone",
+		rare: "goes on without the user, when they said they're leaving",
+		description:
+			"Turns working without the user on or off, for you and every agent you start. Only when they said so. While it's on, questions are answered with “decide yourself” right away, and the PC stays awake. Gives back what could still stop you, and how much of the usage limits is left.",
+		input: { on: z.boolean() },
+		run: async ({ on }) => host.workAlone(on),
+	}),
+];
+
+/** What an agent hears instead of an answer while the user is away. */
+export const AWAY =
+	"The user is away and can't answer. Decide yourself where it can be undone later, and write what you chose into the issue. What can't be undone waits: set its issue to needs-info with the question, and go on with the rest.";
+
+/** "Claude 14% used, starts again at 22:00". */
+export function describeUsage(
+	usage: Partial<Record<"claude" | "codex", Usage | null>>,
+) {
+	const parts = Object.entries(usage).flatMap(([provider, one]) => {
+		if (!one) return [];
+		const name = provider === "claude" ? "Claude" : "Codex";
+		const reset = one.resetsAt
+			? `, starts again ${new Date(one.resetsAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+			: "";
+		return `${name}: ${Math.round(one.used * 100)}% of its limit is used${reset}.`;
+	});
+	return parts.join(" ");
+}

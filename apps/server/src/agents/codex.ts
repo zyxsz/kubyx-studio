@@ -1,0 +1,984 @@
+import { randomUUID } from "node:crypto";
+import {
+	type AccessMode,
+	type Answer,
+	type Approval,
+	type Effort,
+	efforts,
+	type McpServer,
+	type Skill,
+	type Usage,
+} from "@kubyx-studio/api/contract";
+import { z } from "zod";
+import { isInside, shortPath } from "../files";
+import {
+	type AgentMessage,
+	type AgentOptions,
+	type AgentProvider,
+	type AgentSession,
+	type AgentSettings,
+	type AgentTool,
+	BARE,
+	type Discovery,
+	instructionsFor,
+	type SubagentEvent,
+	type ToolResult,
+	type TurnEnd,
+} from "./agent";
+import { APP_NAME, APP_SERVER } from "./app-tools";
+import { codexHistory, codexTools, forkCodex } from "./codex-history";
+import { type CodexListener, CodexServer, hasCodex } from "./codex-server";
+import {
+	type CodexItem,
+	toAgentTitle,
+	toEdit,
+	toResult,
+	toSteps,
+} from "./codex-steps";
+import { planShells, relayCommand } from "./described-shell";
+import type { Cut } from "./history";
+import { studioServers } from "./studio-servers";
+import { Transcript } from "./transcript";
+
+type Json = Record<string, unknown>;
+
+type CodexTurn = {
+	id: string;
+	status: "completed" | "interrupted" | "failed" | "inProgress";
+	error: { message: string; codexErrorInfo: unknown } | null;
+};
+
+type RateLimits = {
+	limitId: string | null;
+	primary: { usedPercent: number; resetsAt: number | null } | null;
+};
+
+type CodexModel = {
+	id: string;
+	displayName: string;
+	hidden: boolean;
+	supportedReasoningEfforts: { reasoningEffort: string }[];
+	serviceTiers: { id: string; name: string }[];
+};
+
+type CodexSkill = {
+	name: string;
+	description: string;
+	shortDescription?: string;
+	interface?: { shortDescription?: string };
+	path: string;
+	scope: "user" | "repo" | "system" | "admin";
+	enabled: boolean;
+	pluginId: string | null;
+};
+
+/** What Codex calls Fast. */
+const FAST = "priority";
+
+/** What each Access Mode lets Codex do by itself. Its own sandbox enforces it. */
+function toAccess(mode: AccessMode, folder: string) {
+	if (mode === "full") {
+		return {
+			approvalPolicy: "never",
+			sandboxPolicy: { type: "dangerFullAccess" },
+		};
+	}
+	if (mode === "ask") {
+		return {
+			approvalPolicy: "untrusted",
+			sandboxPolicy: { type: "readOnly", networkAccess: false },
+		};
+	}
+	return {
+		approvalPolicy: "on-request",
+		sandboxPolicy: {
+			type: "workspaceWrite",
+			writableRoots: [folder],
+			networkAccess: false,
+			excludeTmpdirEnvVar: false,
+			excludeSlashTmp: false,
+		},
+	};
+}
+
+const toTool = ({ name, description, input, rare }: AgentTool) => ({
+	type: "function",
+	name,
+	description,
+	inputSchema: z.toJSONSchema(z.object(input)),
+	deferLoading: rare !== undefined,
+});
+
+/** Codex only waits with loading tools that are in a group. */
+function toTools(tools: AgentTool[]) {
+	const rare = tools.filter((one) => one.rare);
+	return [
+		...tools.filter((one) => !one.rare).map(toTool),
+		...(rare.length > 0
+			? [
+					{
+						type: "namespace",
+						name: APP_SERVER,
+						description: `More tools of ${APP_NAME}.`,
+						tools: rare.map(toTool),
+					},
+				]
+			: []),
+	];
+}
+
+const isEffort = (value: string): value is Effort =>
+	(efforts as readonly string[]).includes(value);
+
+/** OpenAI keeps a conversation ready for at least this long after each request, and often longer without saying so. */
+const CACHED = 30 * 60_000;
+
+/** Codex itself: one process for all its Threads, started when it's first needed. */
+class Codex implements AgentProvider {
+	readonly asksLater = true;
+	#server: Promise<CodexServer> | undefined;
+	#usage: Usage | null = null;
+	readonly #sessions = new Set<CodexSession>();
+	readonly #skills = new Map<string, CodexSkill[]>();
+
+	server() {
+		if (!this.#server) {
+			const starting = CodexServer.start(() => {
+				if (this.#server === starting) this.#server = undefined;
+			});
+			this.#server = starting;
+			starting.then(
+				(server) =>
+					server.watch((method, params) => this.#hear(method, params)),
+				() => {
+					if (this.#server === starting) this.#server = undefined;
+				},
+			);
+		}
+		return this.#server;
+	}
+
+	open(options: AgentOptions) {
+		const session = new CodexSession(this, options, () =>
+			this.#sessions.delete(session),
+		);
+		this.#sessions.add(session);
+		return session;
+	}
+
+	async discover(): Promise<Discovery> {
+		if (!hasCodex()) return { signedIn: false, models: [], usage: null };
+		const server = await this.server();
+		const [{ account }, { data }] = await Promise.all([
+			server.request<{ account: unknown }>("account/read", {}),
+			server.request<{ data: CodexModel[] }>("model/list", {}),
+		]);
+		const limits = await server
+			.request<{ rateLimits: RateLimits }>("account/rateLimits/read", {})
+			.catch(() => null);
+		if (limits) this.#setUsage(limits.rateLimits);
+		return {
+			signedIn: account !== null,
+			models: data
+				.filter(({ hidden }) => !hidden)
+				.map((model) => ({
+					id: model.id,
+					provider: "codex" as const,
+					// "GPT-6.3-Astra" as "GPT-6.3 Astra".
+					name: model.displayName.replace(/^(GPT-[\d.]+)-/, "$1 "),
+					efforts: model.supportedReasoningEfforts
+						.map(({ reasoningEffort }) => reasoningEffort)
+						.filter(isEffort),
+					hasFast: model.serviceTiers.some(({ id }) => id === FAST),
+				})),
+			usage: this.#usage,
+		};
+	}
+
+	async skills(folder: string): Promise<Skill[]> {
+		const found = await this.#findSkills(folder);
+		return found.map((skill) => ({
+			kind: "skill",
+			name: skill.name,
+			about:
+				skill.interface?.shortDescription ??
+				skill.shortDescription ??
+				skill.description,
+			source: skill.pluginId
+				? "plugin"
+				: ({
+						repo: "project",
+						user: "personal",
+						system: "built-in",
+						admin: "built-in",
+					}[skill.scope] as Skill["source"]),
+		}));
+	}
+
+	/** Only their names. Codex would wait long for the ones that never start. */
+	async servers(folder: string): Promise<McpServer[]> {
+		const server = await this.server();
+		const { config } = await server.request<{
+			config: { mcp_servers?: Record<string, { enabled?: boolean }> };
+		}>("config/read", { cwd: folder });
+		return (
+			Object.entries(config.mcp_servers ?? {})
+				// The user already turned those off in Codex.
+				.filter(([, { enabled }]) => enabled !== false)
+				.map(([name]) => ({ name, source: "personal" }))
+		);
+	}
+
+	/** Codex wants to know where a skill is, not only its name. */
+	async skillPath(folder: string, name: string) {
+		const known = this.#skills.get(folder) ?? (await this.#findSkills(folder));
+		return known.find((skill) => skill.name === name)?.path;
+	}
+
+	async history(_folder: string, sessionId: string) {
+		return codexHistory(await this.server(), sessionId);
+	}
+
+	async tools(_folder: string, sessionId: string) {
+		return codexTools(await this.server(), sessionId);
+	}
+
+	async fork(folder: string, sessionId: string, cut: Cut | null) {
+		return forkCodex(await this.server(), sessionId, folder, cut);
+	}
+
+	async reload(folder: string) {
+		const server = await this.server();
+		await server.request("config/mcpServer/reload", {});
+		await this.#findSkills(folder, true);
+	}
+
+	async #findSkills(folder: string, forceReload = false) {
+		const server = await this.server();
+		const { data } = await server.request<{ data: { skills: CodexSkill[] }[] }>(
+			"skills/list",
+			{ cwds: [folder], forceReload },
+		);
+		// The same skill can be in several folders. The first one counts.
+		const found = data
+			.flatMap((entry) => entry.skills)
+			.filter(({ enabled }) => enabled);
+		const skills = [
+			...new Map(
+				found.toReversed().map((skill) => [skill.name, skill]),
+			).values(),
+		];
+		this.#skills.set(folder, skills);
+		return skills;
+	}
+
+	get resetsAt() {
+		return this.#usage?.resetsAt ?? null;
+	}
+
+	close() {
+		this.#server?.then(
+			(server) => server.close(),
+			() => {},
+		);
+	}
+
+	#hear(method: string, params: Json) {
+		if (method !== "account/rateLimits/updated") return;
+		this.#setUsage(params.rateLimits as RateLimits);
+		const [session] = this.#sessions;
+		if (this.#usage) session?.tell({ type: "usage", usage: this.#usage });
+	}
+
+	#setUsage({ limitId, primary }: RateLimits) {
+		// Some models have a limit of their own.
+		if (!primary || (limitId && limitId !== "codex")) return;
+		this.#usage = {
+			used: primary.usedPercent / 100,
+			resetsAt: primary.resetsAt ? primary.resetsAt * 1000 : null,
+		};
+	}
+}
+
+type Pending = { approval: Approval; answer: (answer: Answer) => void };
+
+type Subagent = {
+	transcript: Transcript;
+	title: string;
+	isWorking: boolean;
+	turnId?: string;
+};
+
+class CodexSession implements AgentSession, CodexListener {
+	readonly #main: Transcript;
+	/** Codex's own subagents, by their Codex thread. */
+	readonly #subagents = new Map<string, Subagent>();
+	readonly #pending: Pending[] = [];
+	#settings: AgentSettings;
+	#thread: Promise<{ server: CodexServer; id: string }> | undefined;
+	#threadId: string | undefined;
+	/** Messages reach Codex in the order they were sent. */
+	#line: Promise<unknown> = Promise.resolve();
+	#turnId: string | undefined;
+	/** The app asked for a turn, so the next one that starts isn't a surprise. */
+	#isWorking = false;
+	#isStopping = false;
+	#isClosed = false;
+	/** Older messages are being summarized. */
+	#onShortened: ((end: TurnEnd) => void) | undefined;
+
+	constructor(
+		private readonly codex: Codex,
+		private readonly options: AgentOptions,
+		private readonly onClose: () => void,
+	) {
+		this.#settings = options;
+		this.#main = new Transcript((item, final) =>
+			options.onEvent({ type: "item", item, final }),
+		);
+	}
+
+	tell(event: Parameters<AgentOptions["onEvent"]>[0]) {
+		if (!this.#isClosed) this.options.onEvent(event);
+	}
+
+	send(message: AgentMessage) {
+		this.#isStopping = false;
+		this.#isWorking = true;
+		this.#next(async () => {
+			const { server, id: threadId } = await this.#open();
+			const input = await this.#toInput(message);
+			if (this.#turnId) {
+				try {
+					await server.request("turn/steer", {
+						threadId,
+						expectedTurnId: this.#turnId,
+						input,
+					});
+					return;
+				} catch {
+					// That turn just ended, so this starts a new one.
+				}
+			}
+			// The turn this was meant for may have ended just now.
+			if (!this.#isWorking) {
+				this.#isWorking = true;
+				this.tell({ type: "start" });
+			}
+			await this.#startTurn(input);
+		});
+	}
+
+	async #startTurn(input: Json[]) {
+		const { server, id: threadId } = await this.#open();
+		const { turn } = await server.request<{ turn: CodexTurn }>("turn/start", {
+			threadId,
+			input,
+			...this.#turnSettings(),
+		});
+		if (this.#isWorking) this.#turnId = turn.id;
+	}
+
+	/** Codex takes no messages until it's done with this, so they wait in line. */
+	shorten(next?: AgentMessage) {
+		this.#isStopping = false;
+		this.#isWorking = true;
+		this.#next(async () => {
+			const { server, id: threadId } = await this.#open();
+			const over = new Promise<TurnEnd>((resolve) => {
+				this.#onShortened = resolve;
+			});
+			await server.request("thread/compact/start", { threadId });
+			const end = await over;
+			if (next && end.type === "done" && !this.#isStopping) {
+				await this.#startTurn(await this.#toInput(next));
+			} else if (this.#isWorking) this.#end(end);
+		});
+	}
+
+	async stop() {
+		this.#isStopping = true;
+		if (this.#onShortened) {
+			await this.#interrupt();
+			return;
+		}
+		for (const { approval } of [...this.#pending]) {
+			this.answer(approval.id, "deny");
+		}
+		// The turn may still be starting.
+		await this.#line;
+		await this.#interrupt();
+	}
+
+	async #interrupt() {
+		const turns = [
+			{ threadId: this.#threadId, turnId: this.#turnId },
+			...[...this.#subagents].map(([threadId, { isWorking, turnId }]) => ({
+				threadId,
+				turnId: isWorking ? turnId : undefined,
+			})),
+		];
+		const thread = await this.#thread;
+		await Promise.allSettled(
+			turns.flatMap((turn) =>
+				turn.turnId ? thread?.server.request("turn/interrupt", turn) : [],
+			),
+		);
+	}
+
+	answer(approvalId: string, answer: Answer) {
+		const index = this.#pending.findIndex(
+			({ approval }) => approval.id === approvalId,
+		);
+		const [pending] = index < 0 ? [] : this.#pending.splice(index, 1);
+		pending?.answer(answer);
+		this.#sendApproval();
+	}
+
+	async configure(settings: AgentSettings) {
+		this.#settings = settings;
+		if (!this.#turnId || !this.#thread) return;
+		// The rest of this turn already uses them. Codex doesn't allow every change halfway, and the next turn has them all.
+		const { server, id: threadId } = await this.#thread;
+		await server
+			.request("turn/settings/update", {
+				threadId,
+				turnId: this.#turnId,
+				model: settings.model,
+				effort: settings.effort,
+				serviceTier: settings.fast ? FAST : null,
+			})
+			.catch(() => {});
+	}
+
+	close() {
+		if (this.#isClosed) return;
+		const interrupted = this.#interrupt();
+		for (const id of this.#subagents.keys()) this.#endSubagent(id, "stopped");
+		this.#isClosed = true;
+		this.#main.close();
+		this.onClose();
+		void interrupted
+			.then(async () => {
+				const thread = await this.#thread;
+				if (!thread) return;
+				const { server, id } = thread;
+				for (const child of this.#subagents.keys()) server.unfollow(child);
+				server.unfollow(id);
+				await server.request("thread/unsubscribe", { threadId: id });
+			})
+			.catch(() => {});
+	}
+
+	onExit(detail: string) {
+		this.#thread = undefined;
+		this.#end({ type: "failed", detail });
+	}
+
+	#next(run: () => Promise<void>) {
+		const start = () => (this.#isClosed ? undefined : run());
+		this.#line = this.#line.then(start).catch((error: Error) => {
+			this.#end(
+				/unauthorized|not logged in|log ?in/i.test(error.message)
+					? { type: "signed-out" }
+					: { type: "failed", detail: error.message },
+			);
+		});
+	}
+
+	#open() {
+		if (!this.#thread) {
+			const opening = this.#start();
+			this.#thread = opening;
+			opening.catch(() => {
+				if (this.#thread === opening) this.#thread = undefined;
+			});
+		}
+		return this.#thread;
+	}
+
+	async #start() {
+		const { folder, sessionId, tools, isBare } = this.options;
+		const { model, fast, accessMode } = this.#settings;
+		const server = await this.codex.server();
+		const known = this.#threadId ?? sessionId;
+		const shells = planShells("codex", folder, this.options.fastsh);
+		const settings = {
+			cwd: folder,
+			model,
+			serviceTier: fast ? FAST : null,
+			approvalPolicy: toAccess(accessMode, folder).approvalPolicy,
+			developerInstructions: instructionsFor(this.options, true),
+			config: {
+				...Object.fromEntries(
+					[
+						...studioServers("codex", folder, tools),
+						...(this.options.withoutServers ?? []),
+						...shells.off,
+					].map((name) => [`mcp_servers.${name}.enabled`, false]),
+				),
+				...Object.fromEntries(
+					Object.entries(this.options.servers ?? {}).flatMap(
+						([name, { command, args }]) => [
+							[`mcp_servers.${name}.command`, command],
+							[`mcp_servers.${name}.args`, args],
+							[`mcp_servers.${name}.enabled`, true],
+						],
+					),
+				),
+				...Object.fromEntries(
+					[...shells.launches].flatMap(([name, launch]) => {
+						const { command, args } = relayCommand(launch);
+						return [
+							[`mcp_servers.${name}.command`, command],
+							[`mcp_servers.${name}.args`, args],
+							[`mcp_servers.${name}.enabled`, true],
+						];
+					}),
+				),
+			},
+		};
+		const { thread } = await server.request<{ thread: { id: string } }>(
+			known ? "thread/resume" : "thread/start",
+			known
+				? { ...settings, threadId: known, excludeTurns: true }
+				: isBare
+					? {
+							cwd: folder,
+							model,
+							serviceTier: settings.serviceTier,
+							approvalPolicy: "never",
+							baseInstructions: BARE,
+							developerInstructions: BARE,
+							// Without the user's instructions, servers and tools, it answers in a moment.
+							isolatedDynamicTools: true,
+							ephemeral: true,
+							environments: [],
+							dynamicTools: [],
+						}
+					: { ...settings, dynamicTools: toTools(tools) },
+		);
+		this.#threadId = thread.id;
+		server.follow(thread.id, this);
+		this.tell({ type: "session", id: thread.id });
+		return { server, id: thread.id };
+	}
+
+	#turnSettings() {
+		const { model, effort, fast, accessMode } = this.#settings;
+		return {
+			model,
+			effort,
+			serviceTier: fast ? FAST : null,
+			...toAccess(accessMode, this.options.folder),
+		};
+	}
+
+	async #toInput({ parts }: AgentMessage) {
+		const input: Json[] = [];
+		for (const part of parts) {
+			if (part.type === "text") {
+				input.push({ type: "text", text: part.text, text_elements: [] });
+			} else if (part.type === "image") {
+				input.push({
+					type: "image",
+					url: `data:${part.mediaType};base64,${part.data}`,
+				});
+			} else {
+				const { name } = part;
+				const path = await this.codex.skillPath(this.options.folder, name);
+				if (path) input.push({ type: "skill", name, path });
+			}
+		}
+		return input;
+	}
+
+	onNotice(method: string, params: Json) {
+		const threadId = String(params.threadId);
+		const subagent = this.#subagents.get(threadId);
+		if (!subagent && threadId !== this.#threadId) return;
+		const transcript = subagent?.transcript ?? this.#main;
+		switch (method) {
+			case "turn/started": {
+				const { id } = params.turn as CodexTurn;
+				if (subagent) {
+					subagent.turnId = id;
+					// It was given something else to do.
+					if (!subagent.isWorking) {
+						subagent.isWorking = true;
+						this.#tellAbout(threadId, {
+							type: "started",
+							title: subagent.title,
+						});
+					}
+					return;
+				}
+				this.#turnId = id;
+				if (!this.#isWorking) {
+					this.#isWorking = true;
+					this.tell({ type: "start" });
+				}
+				return;
+			}
+			case "turn/completed": {
+				const turn = params.turn as CodexTurn;
+				if (subagent) {
+					this.#endSubagent(
+						threadId,
+						turn.status === "completed"
+							? "done"
+							: turn.status === "failed"
+								? "failed"
+								: "stopped",
+					);
+				} else if (this.#onShortened) {
+					this.#turnId = undefined;
+					this.#onShortened(this.#toEnd(turn));
+					this.#onShortened = undefined;
+				} else if (this.#isWorking) this.#end(this.#toEnd(turn));
+				return;
+			}
+			case "item/started":
+			case "item/completed":
+				this.#handleItem(
+					transcript,
+					params.item as CodexItem,
+					method === "item/completed",
+				);
+				return;
+			case "item/agentMessage/delta":
+				transcript.write(String(params.itemId), String(params.delta));
+				return;
+			case "item/fileChange/patchUpdated":
+				for (const change of params.changes as Parameters<typeof toEdit>[0][]) {
+					transcript.preview(
+						`${params.itemId}:${change.path}`,
+						toEdit(change, this.options.folder),
+					);
+				}
+				return;
+			case "turn/plan/updated": {
+				if (subagent) return;
+				const plan = (params.plan ?? []) as { step: string; status: string }[];
+				this.tell({
+					type: "trail",
+					steps: plan.map(({ step, status }) => ({
+						title: step,
+						state:
+							status === "completed"
+								? "done"
+								: status === "inProgress"
+									? "working"
+									: "todo",
+					})),
+				});
+				return;
+			}
+			case "thread/tokenUsage/updated": {
+				if (subagent) return;
+				const { last, modelContextWindow } = params.tokenUsage as {
+					last: { totalTokens: number };
+					modelContextWindow: number | null;
+				};
+				this.tell({
+					type: "tokens",
+					used: last.totalTokens,
+					limit: modelContextWindow ?? 272_000,
+					cacheUntil: Date.now() + CACHED,
+				});
+			}
+		}
+	}
+
+	#handleItem(transcript: Transcript, item: CodexItem, isOver: boolean) {
+		if (item.type === "agentMessage") {
+			if (item.questions?.length && transcript === this.#main) {
+				if (!isOver) return;
+				this.tell({
+					type: "question",
+					questions: item.questions.map(({ title, options }) => ({
+						question: title,
+						options: (options ?? []).map((label) => ({ label })),
+					})),
+				});
+				return;
+			}
+			if (isOver) transcript.finishText(item.id, item.text);
+			return;
+		}
+		if (item.type === "contextCompaction") {
+			if (!isOver) {
+				if (transcript === this.#main) this.tell({ type: "shortening" });
+				return;
+			}
+			transcript.add({
+				id: randomUUID(),
+				kind: "notice",
+				at: Date.now(),
+				notice: "shortened",
+			});
+			return;
+		}
+		if (item.type === "subAgentActivity") {
+			if (item.kind !== "started" || isOver) return;
+			this.#startSubagent(transcript, item.id, item.agentThreadId, {
+				title: toAgentTitle(item.agentPath),
+				model: item.model ?? undefined,
+				effort: item.reasoningEffort ?? undefined,
+			});
+			return;
+		}
+		if (item.type === "collabAgentToolCall") {
+			// Older models start their subagents this way.
+			const [threadId] = item.receiverThreadIds;
+			if (item.tool !== "spawnAgent" || !isOver || !threadId) return;
+			this.#startSubagent(transcript, item.id, threadId, {
+				title: item.prompt?.split("\n")[0]?.slice(0, 60) || "Subagent",
+				task: item.prompt ?? undefined,
+				model: item.model ?? undefined,
+				effort: item.reasoningEffort ?? undefined,
+			});
+			return;
+		}
+		for (const { id, action } of toSteps(item, this.options.folder)) {
+			if (!isOver || !transcript.has(id)) transcript.start(id, action);
+			if (!isOver) continue;
+			const { status, error } = toResult(item);
+			transcript.finish(id, {
+				status: this.#isStopping && status === "failed" ? "stopped" : status,
+				action,
+				error,
+			});
+		}
+	}
+
+	#startSubagent(
+		transcript: Transcript,
+		stepId: string,
+		threadId: string,
+		about: { title: string; task?: string; model?: string; effort?: string },
+	) {
+		if (this.#subagents.has(threadId)) return;
+		this.#subagents.set(threadId, {
+			transcript: new Transcript((item, final) =>
+				this.#tellAbout(threadId, { type: "item", item, final }),
+			),
+			title: about.title,
+			isWorking: true,
+		});
+		void this.#thread?.then(({ server }) => server.follow(threadId, this));
+		this.#tellAbout(threadId, {
+			type: "started",
+			...about,
+			effort: about.effort && isEffort(about.effort) ? about.effort : undefined,
+		});
+		transcript.start(stepId, {
+			type: "delegate",
+			about: about.title,
+			threadId,
+		});
+		transcript.finish(stepId, { status: "done" });
+	}
+
+	#endSubagent(id: string, result: "done" | "failed" | "stopped") {
+		const subagent = this.#subagents.get(id);
+		if (!subagent?.isWorking) return;
+		subagent.isWorking = false;
+		subagent.turnId = undefined;
+		subagent.transcript.end();
+		this.#tellAbout(id, { type: "ended", result });
+	}
+
+	#tellAbout(id: string, event: SubagentEvent) {
+		this.tell({ type: "subagent", id, event });
+	}
+
+	#toEnd({ status, error }: CodexTurn): TurnEnd {
+		if (status === "interrupted") return { type: "stopped" };
+		if (status !== "failed") return { type: "done" };
+		if (error?.codexErrorInfo === "usageLimitExceeded") {
+			return { type: "limit", resetsAt: this.codex.resetsAt };
+		}
+		if (error?.codexErrorInfo === "unauthorized") return { type: "signed-out" };
+		return { type: "failed", detail: error?.message ?? "Codex failed." };
+	}
+
+	#end(end: TurnEnd) {
+		this.#onShortened?.(end);
+		this.#onShortened = undefined;
+		this.#main.end();
+		if (end.type === "failed" || end.type === "signed-out") {
+			for (const id of this.#subagents.keys()) this.#endSubagent(id, "stopped");
+		}
+		for (const pending of this.#pending.splice(0)) pending.answer("deny");
+		this.#turnId = undefined;
+		this.#isWorking = false;
+		this.#isStopping = false;
+		this.tell({ type: "end", end });
+	}
+
+	async onRequest(method: string, params: Json): Promise<unknown> {
+		const itemId = String(params.itemId ?? randomUUID());
+		const reason = (params.reason as string | null) ?? undefined;
+		const { folder } = this.options;
+		switch (method) {
+			case "item/tool/call": {
+				const tool = this.options.tools.find(
+					({ name }) => name === params.tool,
+				);
+				const reply = (result: string | ToolResult, success: boolean) => {
+					const { text, pictures, isFailure } =
+						typeof result === "string"
+							? { text: result, pictures: [], isFailure: false }
+							: result;
+					return {
+						success: success && !isFailure,
+						contentItems: [
+							{ type: "inputText", text },
+							...pictures.map(({ mediaType, data }) => ({
+								type: "inputImage",
+								imageUrl: `data:${mediaType};base64,${data}`,
+							})),
+						],
+					};
+				};
+				if (!tool) return reply("This tool doesn't exist.", false);
+				const read = z.object(tool.input).safeParse(params.arguments);
+				if (!read.success) {
+					this.options.onMisuse?.(tool.name, read.error.message);
+					return reply(read.error.message, false);
+				}
+				try {
+					const result = await tool.run(read.data);
+					const reminder = this.options.remind?.();
+					if (!reminder) return reply(result, true);
+					return reply(
+						typeof result === "string"
+							? `${result}\n\n${reminder}`
+							: { ...result, text: `${result.text}\n\n${reminder}` },
+						true,
+					);
+				} catch (error) {
+					return reply(error instanceof Error ? error.message : "", false);
+				}
+			}
+			case "item/commandExecution/requestApproval": {
+				const actions = params.commandActions as { command: string }[] | null;
+				const [only] = actions ?? [];
+				const decisions = params.availableDecisions as unknown[] | null;
+				const answer = await this.#ask([itemId], {
+					request: {
+						type: "command",
+						command:
+							actions?.length === 1 && only
+								? only.command
+								: String(params.command ?? ""),
+					},
+					reason,
+					canAlwaysAllow: decisions?.includes("acceptForSession") ?? true,
+				});
+				return { decision: toDecision(answer) };
+			}
+			case "item/fileChange/requestApproval": {
+				const transcript =
+					this.#subagents.get(String(params.threadId))?.transcript ??
+					this.#main;
+				const edits = transcript.idsStartingWith(`${itemId}:`);
+				const [first] = edits;
+				const action = first ? transcript.action(first) : undefined;
+				const path = action?.type === "edit" ? action.path : "";
+				const answer = await this.#ask(edits, {
+					request: {
+						type: "edit",
+						path: shortPath(folder, path),
+						isOutside: !isInside(folder, path),
+						patch: action?.type === "edit" ? action.patch : undefined,
+						others: edits.length > 1 ? edits.length - 1 : undefined,
+					},
+					reason,
+					canAlwaysAllow: true,
+				});
+				return { decision: toDecision(answer) };
+			}
+			case "item/permissions/requestApproval": {
+				const { permissions } = params;
+				const answer = await this.#ask([itemId], {
+					request: {
+						type: "tool",
+						name: "more_access",
+						input: JSON.stringify(permissions, null, 2).slice(0, 4000),
+					},
+					reason,
+					canAlwaysAllow: true,
+				});
+				return {
+					permissions: answer === "deny" ? {} : permissions,
+					scope: answer === "always" ? "session" : "turn",
+				};
+			}
+			case "mcpServer/elicitation/request": {
+				const meta = params._meta as Json | null;
+				// Other forms can't be shown here.
+				if (meta?.codex_approval_kind !== "mcp_tool_call") {
+					return { action: "decline", content: null, _meta: null };
+				}
+				const answer = await this.#ask([], {
+					request: {
+						type: "tool",
+						name: String(meta.tool_title ?? params.message ?? "tool"),
+						server: String(params.serverName),
+						input: JSON.stringify(meta.tool_params ?? {}, null, 2).slice(
+							0,
+							4000,
+						),
+					},
+					canAlwaysAllow: false,
+				});
+				return {
+					action: answer === "deny" ? "decline" : "accept",
+					content: answer === "deny" ? null : {},
+					_meta: null,
+				};
+			}
+			case "item/tool/requestUserInput":
+				return { answers: {} };
+			default:
+				throw new Error("This isn't supported here.");
+		}
+	}
+
+	/** Waits for the user. `steps` show it too. */
+	#ask(steps: string[], approval: Omit<Approval, "id">): Promise<Answer> {
+		const setStatus = (status: "needs-you" | "running") => {
+			for (const id of steps) {
+				this.#main.setStatus(id, status);
+				for (const { transcript } of this.#subagents.values()) {
+					transcript.setStatus(id, status);
+				}
+			}
+		};
+		return new Promise((resolve) => {
+			this.#pending.push({
+				approval: { id: randomUUID(), ...approval },
+				answer: (answer) => {
+					if (answer !== "deny") setStatus("running");
+					resolve(answer);
+				},
+			});
+			setStatus("needs-you");
+			this.#sendApproval();
+		});
+	}
+
+	#sendApproval() {
+		this.tell({
+			type: "approval",
+			approval: this.#pending[0]?.approval ?? null,
+		});
+	}
+}
+
+const toDecision = (answer: Answer) =>
+	({ allow: "accept", always: "acceptForSession", deny: "decline" })[answer];
+
+export const codex: AgentProvider = new Codex();
