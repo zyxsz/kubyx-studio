@@ -92,6 +92,15 @@ const click = (text) => async () => {
 	return answer?.result?.value;
 };
 
+// The app only looks for a newer version once the welcome is over.
+await until("the welcome is over", 30, async () => {
+	const answer = await send("Runtime.evaluate", {
+		expression: `fetch(window.KUBYX_SERVER + "/trpc/settings.change", { method: "POST", headers: { "content-type": "application/json" }, body: '{"isWelcomed":true}' }).then((one) => one.ok, () => false)`,
+		awaitPromise: true,
+		returnByValue: true,
+	});
+	return answer?.result?.value;
+});
 await until("it tells about the new version", 60, click("See what’s new"));
 await wait(800);
 await picture("whats-new");

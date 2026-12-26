@@ -85,15 +85,16 @@ function tellOnce(version: string) {
 }
 
 /** Looks a little after the start, and then every few hours. */
-export function useUpdateLooks() {
+export function useUpdateLooks(isOn: boolean) {
 	React.useEffect(() => {
+		if (!isOn) return;
 		const first = setTimeout(() => void lookForUpdate(), FIRST_LOOK);
 		const every = setInterval(() => void lookForUpdate(), EVERY);
 		return () => {
 			clearTimeout(first);
 			clearInterval(every);
 		};
-	}, []);
+	}, [isOn]);
 }
 
 export async function loadNewVersion() {

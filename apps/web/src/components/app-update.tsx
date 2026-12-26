@@ -11,11 +11,12 @@ import {
 	useAppUpdate,
 	useUpdateLooks,
 } from "@/lib/app-update";
-import { useThreads } from "@/lib/overview";
+import { useOverview, useThreads } from "@/lib/overview";
 
 /** What's new in a newer version of the app, and the button that installs it. Never while an agent works. */
 export function AppUpdate() {
-	useUpdateLooks();
+	// The welcome covers everything, and nobody wants an update before they know the app.
+	useUpdateLooks(useOverview().settings.isWelcomed);
 	const { found, step, loaded, problem, isShown } = useAppUpdate();
 	const isBusy = useThreads().some(({ status }) => isActive(status));
 	if (!found) return null;
