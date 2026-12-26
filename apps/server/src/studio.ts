@@ -1217,9 +1217,16 @@ export class KubyxStudio implements Studio {
 		const room = this.#models3d();
 		const project = this.#project(input.id);
 		const before = await plainly(room.models.get(project, input.model));
-		const threadId = [before.review?.threadId, before.threadId].find(
+		const maker = [before.review?.threadId, before.threadId].find(
 			(id) => id && this.#threads.has(id),
 		);
+		const threadId = input.to ?? maker;
+		if (input.to) {
+			const { projectId, origin } = this.#get(input.to);
+			if (projectId !== project.id || origin === "subagent") {
+				throw refuse("This Thread can’t get the comments.");
+			}
+		}
 		if (!threadId) {
 			throw refuse(
 				"The Thread that made this model is gone. Start a new one for your comments.",
@@ -1273,6 +1280,19 @@ export class KubyxStudio implements Studio {
 				return `- ${text || "A picture"}${clip ? ` (${clip}${at})` : ""}`;
 			}),
 		].filter(Boolean);
+		// Whoever asked for the review doesn't wait for it anymore, also when somebody else gets the answer.
+		const asker = before.review?.threadId;
+		if (asker && asker !== threadId && this.#threads.has(asker)) {
+			const asking = await this.#open(asker);
+			if (this.#dropReview(asking, input.model)) {
+				if (asking.asking.length > 0) this.#showQuestion(asker, asking);
+				else {
+					// Without a message, so it doesn't read its whole conversation again for nothing.
+					asking.isAnswerDue = false;
+					this.#finish(asker, asking);
+				}
+			}
+		}
 		const live = await this.#open(threadId);
 		const now = Date.now();
 		this.#put(threadId, live, {
@@ -1293,12 +1313,34 @@ export class KubyxStudio implements Studio {
 			this.#setStatus(threadId, "working");
 			this.#showQuestion(threadId, live);
 		}
+		const target = this.#get(threadId);
+		if (target.origin === "delegate" && target.parentId) {
+			// The agent that leads it hears how it went, and that the user wrote to it.
+			this.#update(threadId, { owesReport: true });
+			live.fromUser.push(
+				`(about the 3D model “${before.title}”) ${forUser.join(" ")}`.slice(
+					0,
+					1000,
+				),
+			);
+		}
+		const about = this.#aboutMaker(threadId, maker);
 		await this.#tell(
 			threadId,
-			`The user looked at the 3D model “${before.title}” (\`${input.model}\`).\n\n${forAgent.join("\n\n") || "They have nothing to add."}`,
+			`The user looked at the 3D model “${before.title}” (\`${input.model}\`).\n\n${forAgent.join("\n\n") || "They have nothing to add."}${about && `\n\n${about}`}`,
 			pictures.found,
 		);
 		return { threadId };
+	}
+
+	/** Who made the model, for an agent that gets the comments instead of them. */
+	#aboutMaker(threadId: string, maker: string | null | undefined) {
+		if (!maker || maker === threadId) return "";
+		const { title, parentId } = this.#get(maker);
+		const words = `The model was made by “${title}”`;
+		return parentId === threadId
+			? `${words}, your Delegate with the id \`${maker}\`. Decide who works on this: the same one with message_delegate, which first reads its whole conversation again when it has been idle for a while, a new one, or you. Whoever does it finds the comments and their pictures with model_comments.`
+			: `${words}, which didn't get these comments. Work on them yourself, or hand them on. They're also in model_comments, with their pictures.`;
 	}
 
 	/** Its Thread no longer waits for a review of this model. Says whether that was what it showed. */
@@ -2092,6 +2134,7 @@ export class KubyxStudio implements Studio {
 			queued: null,
 			activity: null,
 			trail: null,
+			goal: null,
 			tokens: 0,
 			tokenLimit: 200_000,
 			cacheUntil: null,
@@ -2519,6 +2562,32 @@ export class KubyxStudio implements Studio {
 		this.#showQuestion(id, live);
 	}
 
+	/** What was refused while the user is away, so each kind is only told once. */
+	readonly #refused = new Map<string, Set<string>>();
+
+	/** The user may still be near, and one click now can save a whole night. */
+	#sayRefused(id: string, what: string) {
+		const root = this.#rootOf(id);
+		const known = this.#refused.get(root.id) ?? new Set();
+		this.#refused.set(root.id, known);
+		if (known.has(what)) return;
+		known.add(what);
+		const names: Record<string, string> = {
+			studio_upload: "Uploading pictures to Roblox",
+			studio_more: "Uploading to Roblox, or another tool that can’t be undone,",
+			command: "A command",
+			edit: "Changing a file",
+			web: "Opening a website",
+		};
+		this.#update(root.id, {
+			alert: {
+				id: newId(),
+				title: "Something needs your yes",
+				text: `${names[what] ?? `“${what.replace(/^studio_/, "")}”`} was refused in “${this.#get(id).title}”, because the agent works alone. Give the Thread Full Access, or say that you’re back.`,
+			},
+		});
+	}
+
 	/** Asks the user before one of the app's own tools does something. */
 	async #ask(
 		id: string,
@@ -2529,6 +2598,7 @@ export class KubyxStudio implements Studio {
 		const live = await this.#open(id);
 		if (live.allowed.has(tool)) return;
 		if (this.#rootOf(id).alone) {
+			this.#sayRefused(id, tool);
 			throw new Error(
 				"The user is away, so nobody can allow this now. Go on with everything else, and say at the end what you left out.",
 			);
@@ -2961,6 +3031,7 @@ export class KubyxStudio implements Studio {
 	}
 
 	setAlone(id: string, on: boolean) {
+		this.#refused.delete(this.#rootOf(id).id);
 		this.#update(this.#rootOf(id).id, { alone: on });
 		this.#stayAwake();
 	}
@@ -2989,7 +3060,7 @@ export class KubyxStudio implements Studio {
 				return [
 					"You're on your own now. Nothing waits for the user, and the PC stays awake.",
 					accessMode !== "full" &&
-						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away. Find another way then. If the user hasn't left yet, tell them that Full Access prevents it.`,
+						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away: every upload to Roblox, making meshes or textures, and commands that aren't clearly safe. If your work needs one of these, tell the user now, before they leave, and name it: they can give this Thread Full Access. Without it, find another way, or leave that part for them.`,
 					describeUsage(this.#usage),
 				]
 					.filter(Boolean)
@@ -3189,6 +3260,7 @@ export class KubyxStudio implements Studio {
 				if (event.approval && this.#rootOf(id).alone) {
 					// Nobody would answer until the morning, and the whole night would be lost.
 					live.session?.answer(event.approval.id, "deny", true);
+					this.#sayRefused(id, event.approval.request.type);
 					return;
 				}
 				live.approval = event.approval;
@@ -3214,6 +3286,9 @@ export class KubyxStudio implements Studio {
 				this.#follow(id, { title: thread.trail?.title ?? thread.title, steps });
 				return;
 			}
+			case "goal":
+				if (event.goal || thread.goal) this.#update(id, { goal: event.goal });
+				return;
 			case "usage":
 				this.#setUsage(thread.provider, event.usage);
 				return;
@@ -3586,9 +3661,9 @@ export class KubyxStudio implements Studio {
 				);
 				return child.id;
 			},
-			message: async (id, text) => {
+			message: async (id, text, title) => {
 				const child = own(id);
-				this.#update(id, { owesReport: true });
+				this.#update(id, { owesReport: true, ...(title && { title }) });
 				if (child.reason === "limit") {
 					this.#update(id, { queued: { text, images: [] } });
 				} else {
@@ -3599,6 +3674,7 @@ export class KubyxStudio implements Studio {
 				own(id);
 				this.#update(id, { owesReport: false });
 				await this.stop(id);
+				await this.#endWait(parentId);
 			},
 			list: () =>
 				Promise.all(
@@ -3624,7 +3700,7 @@ export class KubyxStudio implements Studio {
 			lastWordsOf(childLive),
 			childLive.fromUser.splice(0),
 		);
-		void this.#open(parentId).then((live) => {
+		void this.#open(parentId).then(async (live) => {
 			this.#put(parentId, live, {
 				id: newId(),
 				kind: "report",
@@ -3634,8 +3710,15 @@ export class KubyxStudio implements Studio {
 				result,
 				text: lastWordsOf(childLive).slice(0, MAX_REPORT),
 			});
-			return this.#tell(parentId, text);
+			await this.#tell(parentId, text);
+			await this.#endWait(parentId);
 		});
+	}
+
+	/** Its agent keeps a wait open while Delegates work, so a goal lets it be. After the last one there's nothing to wait for. */
+	async #endWait(id: string) {
+		if (!this.#threads.has(id) || this.#hasHelpers(id)) return;
+		(await this.#open(id)).session?.endWait?.();
 	}
 
 	/** A Provider's own helper gets a Thread too, but only to look at. */
@@ -3661,6 +3744,7 @@ export class KubyxStudio implements Studio {
 				leads: false,
 				alone: false,
 				alert: null,
+				goal: null,
 				owesReport: false,
 				sessionId: key,
 				title: event.title,

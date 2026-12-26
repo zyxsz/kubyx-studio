@@ -556,6 +556,8 @@ export class ModelRoom {
 				tab.run<{ file: string; plan: Plan }>(
 					`window.kubyx.pack(${JSON.stringify(url)}, ${JSON.stringify(loops)})`,
 				),
+			// A whole map has hundreds of meshes.
+			10 * 60_000,
 		);
 		const path = join(this.#cache, "jobs", `${randomUUID()}.glb`);
 		await mkdir(dirname(path), { recursive: true });

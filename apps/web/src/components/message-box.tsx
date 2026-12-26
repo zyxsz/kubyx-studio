@@ -66,6 +66,7 @@ export function MessageBox({
 	isAnswer = false,
 	above,
 	workflow,
+	goal,
 	queued,
 	onUnqueue,
 	preferences,
@@ -90,6 +91,8 @@ export function MessageBox({
 	above?: React.ReactNode;
 	/** The workflow the Thread goes through. */
 	workflow?: React.ReactNode;
+	/** What the agent works towards. */
+	goal?: React.ReactNode;
 	queued?: Message | null;
 	/** Takes the Queued Message back, or sends it now. */
 	onUnqueue?: (send: boolean) => void;
@@ -174,6 +177,7 @@ export function MessageBox({
 		<ComposerDock
 			ref={dock}
 			above={[
+				goal && <React.Fragment key="goal">{goal}</React.Fragment>,
 				workflow && <React.Fragment key="workflow">{workflow}</React.Fragment>,
 				above && <React.Fragment key="above">{above}</React.Fragment>,
 				queued && (

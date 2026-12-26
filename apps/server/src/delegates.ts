@@ -25,7 +25,7 @@ export type DelegateHost = {
 		fast?: boolean;
 		leads?: boolean;
 	}): Promise<string>;
-	message(id: string, text: string): Promise<void>;
+	message(id: string, text: string, title?: string): Promise<void>;
 	stop(id: string): Promise<void>;
 	/** Its Delegates, with the last thing each one said. */
 	list(): Promise<(Thread & { lastMessage: string })[]>;
@@ -133,9 +133,20 @@ ${describe(host.models())}`,
 			rare: "writes to one you started",
 			description:
 				"Sends a message to a Delegate you started. While it works, this redirects it. When it's done, it starts working again and reports back once more.",
-			input: { delegate_id: delegateId, message: z.string() },
-			run: async ({ delegate_id, message }) => {
-				await host.message(delegate_id, message);
+			input: {
+				delegate_id: delegateId,
+				message: z.string(),
+				title: z
+					.string()
+					.trim()
+					.max(80)
+					.optional()
+					.describe(
+						"When this is a new task: what it does now, in a few words. The user finds it by that.",
+					),
+			},
+			run: async ({ delegate_id, message, title }) => {
+				await host.message(delegate_id, message, title);
 				return JSON.stringify({ delegate_id, status: "working" });
 			},
 		}),
@@ -172,6 +183,10 @@ ${describe(host.models())}`,
 	];
 }
 
+/** Agents don't know what time it is, and guess it when they write a log. */
+export const clock = (at = new Date()) =>
+	`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+
 /** What the agent that started a Delegate reads once it's over. */
 export const toReport = (
 	{ id, title }: Thread,
@@ -180,7 +195,7 @@ export const toReport = (
 	/** What the user wrote to it directly. The agent that started it hasn't seen that. */
 	fromUser: string[] = [],
 ) =>
-	`[From Kubyx Studio, not the user] Your Delegate "${title}" (${id}) ${
+	`[From Kubyx Studio, not the user, at ${clock()}] Your Delegate "${title}" (${id}) ${
 		{
 			done: "is done",
 			failed: "ran into a problem and stopped",

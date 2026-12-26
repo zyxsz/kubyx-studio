@@ -73,6 +73,7 @@ import { WayCard } from "@/new-project/way-card";
 import { ApprovalView } from "./approval-view";
 import { BlockView } from "./conversation-items";
 import { Earlier, useNewest } from "./earlier";
+import { GoalStrip } from "./goal-strip";
 import { MessageBox } from "./message-box";
 import { QuoteSelection } from "./quote-selection";
 import { ReviewRequest } from "./review-request";
@@ -635,6 +636,23 @@ export function ThreadView({
 								) : (
 									trail &&
 									!hasRoom && <TrailStrip title={trail.title} marks={marks} />
+								)
+							}
+							goal={
+								thread?.goal && (
+									<GoalStrip
+										goal={thread.goal}
+										onEnd={() =>
+											void attempt(
+												api.thread.send.mutate({
+													id: thread.id,
+													text: "/goal clear",
+													images: [],
+													mode: "steer",
+												}),
+											)
+										}
+									/>
 								)
 							}
 							queued={thread?.queued}

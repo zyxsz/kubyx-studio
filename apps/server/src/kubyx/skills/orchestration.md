@@ -49,7 +49,8 @@ If the work is an issue, its spec already says what's wanted. The brief is then 
 
 ## 6. While they work
 
-- Hand out everything that can go on, then end your turn. Reports wake you up.
+- Hand out everything that can go on, then end your turn. Reports wake you up. With a /goal, keep the one quiet wait running that your instructions describe.
+- A Delegate that gets a new kind of task gets a new title with it, so the user still finds it.
 - Tell the user in one line when a part they'll notice is done.
 - Judge a report by its evidence: the picture, the playtest, the file. When players will see it, look at the thing itself. A claim without evidence goes back, or you check it.
 - Not good enough: `message_delegate` with what's wrong, why it went wrong and what good looks like. Save the why to the memory if it could happen again, so the next brief has it from the start. After two rounds without progress, give it to another model, or do it yourself.
@@ -60,11 +61,11 @@ If the work is an issue, its spec already says what's wanted. The brief is then 
 
 For runs where the user is away, such as overnight.
 
-Before they leave, get everything that would stop you: open questions, sign-ins, matters of taste, and the Access Mode. Then call `work_alone`. It tells you what could still stop you, and what's used of the limits.
+Before they leave, get everything that would stop you: open questions, sign-ins, matters of taste, and the Access Mode. Auto refuses every upload to Roblox while they’re away, so if the plan needs one, such as new models or pictures in the game, ask for Full Access first, and say plainly what stays undone without it. Then call `work_alone`. It tells you what could still stop you, and what's used of the limits.
 
 From then on:
 
-- The app wakes you and your Delegates when a limit resets or the PC restarts, and keeps the PC awake. Just end your turn when there's nothing to do. Timers and loops only burn the limit.
+- The app wakes you and your Delegates when a limit resets or the PC restarts, and keeps the PC awake. Just end your turn when there's nothing to do. Timers and loops only burn the limit, except for the one wait under a /goal.
 - Choose for the user when it can be undone, and write the choice into the issue. What can't be undone, costs Robux or reaches other people waits for them as `ready-for-human`.
 - Save the place after each part that works, so a crash costs one part at most.
 - If the same thing fails three times, set its issue to `needs-info` with what you found, and go on with the rest.

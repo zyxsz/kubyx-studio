@@ -6,6 +6,7 @@ import type {
 	StepStatus,
 } from "@kubyx-studio/api/contract";
 import { throttle } from "../channel";
+import { foundNothing } from "./search-miss";
 
 type AgentText = Extract<Item, { kind: "agent" }>;
 
@@ -184,11 +185,14 @@ export class Transcript {
 			status,
 			action,
 			error,
+			exitCode,
 		}: {
 			status: StepStatus;
 			/** With what came out of it. */
 			action?: StepAction;
 			error?: string;
+			/** Of a command, when the Provider says it. */
+			exitCode?: number | null;
 		},
 	) {
 		const step = this.#running.get(id);
@@ -205,13 +209,18 @@ export class Transcript {
 			this.#save(done);
 			return;
 		}
+		const what = action ?? step.action;
+		const isFine =
+			status === "failed" &&
+			what.type === "command" &&
+			foundNothing(what.command, what.output ?? "", exitCode);
 		this.#save({
 			...step,
-			status,
+			status: isFine ? "done" : status,
 			isQueued: undefined,
 			endedAt: step.endedAt ?? Date.now(),
-			action: action ?? step.action,
-			error: status === "failed" ? error?.slice(0, 2000) : undefined,
+			action: what,
+			error: status === "failed" && !isFine ? error?.slice(0, 2000) : undefined,
 		});
 	}
 

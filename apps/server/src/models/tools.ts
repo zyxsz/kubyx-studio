@@ -341,6 +341,30 @@ export type ModelHost = {
 };
 
 /** How agents make 3D models that the user sees in the app. The models themselves they build in Blender or as a script. */
+const MOST_VARIANTS = 12;
+const MOST_SHOTS = 8;
+
+const shorten = (text: string, most: number) =>
+	text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text;
+
+/** Actions are often called “Pet_Walk” in the file and “Walk” in the head. Either finds it, as long as only one fits. */
+export function findClip<Clip extends { name: string }>(
+	clips: Clip[],
+	wanted: string | undefined,
+): Clip | undefined {
+	if (!wanted) return undefined;
+	const exact = clips.find(({ name }) => name === wanted);
+	if (exact) return exact;
+	const end = (name: string) => (name.split("_").at(-1) ?? "").toLowerCase();
+	const same = clips.filter(
+		({ name }) =>
+			name.toLowerCase() === end(wanted) ||
+			end(name) === wanted.toLowerCase() ||
+			name.toLowerCase() === wanted.toLowerCase(),
+	);
+	return same.length === 1 ? same[0] : undefined;
+}
+
 export function modelTools(
 	room: ModelRoom,
 	project: Project,
@@ -454,9 +478,13 @@ export function modelTools(
 				"Says on the 3D page what you work on right now. Call it when you begin a new part, not after every action. With `preview`, the user sees the shape you have so far come together out of small cubes: do that once the rough shape stands, and after big changes. The file has to be saved, and a script has to run already. It doesn't hold you up.",
 			input: {
 				model,
-				step: line(90).describe(
-					"What you do now, in the user's words, such as “Shaping the head”.",
-				),
+				step: z
+					.string()
+					.trim()
+					.min(1)
+					.describe(
+						"What you do now, in the user's words, such as “Shaping the head”. Up to 90 letters are shown.",
+					),
 				share: z
 					.number()
 					.min(0)
@@ -466,9 +494,10 @@ export function modelTools(
 			},
 			run: async ({ model: id, step, share, preview }) => {
 				await models.change(project, id, (model) => {
-					model.steps = [...model.steps, { at: Date.now(), text: step }].slice(
-						-30,
-					);
+					model.steps = [
+						...model.steps,
+						{ at: Date.now(), text: shorten(step, 90) },
+					].slice(-30);
 					model.share = share;
 					model.threadId = host.threadId;
 					if (model.status === "ready") model.status = "working";
@@ -506,7 +535,7 @@ export function modelTools(
 						}),
 					)
 					.min(1)
-					.max(12),
+					.describe(`At most ${MOST_VARIANTS}.`),
 				animations: z
 					.array(
 						z.object({
@@ -535,6 +564,11 @@ export function modelTools(
 				remove: z.array(model).max(20).optional().describe("Variants to drop."),
 			},
 			run: async ({ model: id, variants, animations, remove }) => {
+				if (variants.length > MOST_VARIANTS) {
+					throw new Error(
+						`These are ${variants.length} variants, and one call takes ${MOST_VARIANTS}. Show the first ${MOST_VARIANTS} now and the rest in another call: they're added.`,
+					);
+				}
 				const { made, failed, before, after } = await room.show(
 					project,
 					id,
@@ -679,14 +713,19 @@ export function modelTools(
 						}),
 					)
 					.min(1)
-					.max(8)
-					.optional(),
+					.optional()
+					.describe(`At most ${MOST_SHOTS}.`),
 			},
 			run: async ({
 				model: id,
 				variant,
 				shots = [{}],
 			}): Promise<ToolResult> => {
+				if (shots.length > MOST_SHOTS) {
+					throw new Error(
+						`These are ${shots.length} pictures, and one call takes ${MOST_SHOTS}. Several frames of one animation fit in one picture, with \`frames\`. Take the rest in another call.`,
+					);
+				}
 				const known = await models.get(project, id);
 				const found = variant
 					? known.variants.find((one) => one.id === variant)
@@ -705,7 +744,7 @@ export function modelTools(
 						view,
 						...rest
 					}): Omit<LookShot, "url"> => {
-						const clip = found.clips.find(({ name }) => name === animation);
+						const clip = findClip(found.clips, animation);
 						if (animation && !clip) {
 							throw new Error(
 								`It has no animation “${animation}”. It has: ${found.clips.map(({ name }) => name).join(", ") || "none"}.`,

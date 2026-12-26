@@ -65,6 +65,11 @@ class FakeAgent {
 		this.read.add(id);
 		this.options.onEvent({ type: "read", id });
 	}
+	/** How often it was told that no Delegate works anymore. */
+	waitsEnded = 0;
+	endWait() {
+		this.waitsEnded += 1;
+	}
 	/** Uses one of the app's own tools. */
 	async use(name: string, input: Record<string, unknown>) {
 		const tool = this.options.tools.find(
@@ -1391,4 +1396,67 @@ test("a Thread waits for its commands in the background, and goes on when one is
 	expect(agent.heard.at(-1)).toBe("Export is done");
 	agent.end({ type: "done" });
 	expect((await thread(id)).status).toBe("done");
+});
+
+test("the wait for Delegates ends with the last one, and a new task brings a new title", async () => {
+	const { agent } = await start();
+	const delegate = async (title: string) => {
+		const said = await agent.use("delegate", {
+			title,
+			task: "b",
+			model: "opus",
+		});
+		return { id: JSON.parse(said).delegate_id as string, own: agents.at(-1) };
+	};
+	const first = await delegate("Snow mobs");
+	const second = await delegate("Lake");
+	first.own?.end({ type: "done" });
+	await settle();
+	expect(agent.waitsEnded).toBe(0);
+	second.own?.end({ type: "done" });
+	await settle();
+	expect(agent.waitsEnded).toBe(1);
+	expect(agent.heard.at(-1)).toMatch(
+		/not the user, at \d\d:\d\d\] Your Delegate "Lake"/,
+	);
+
+	await agent.use("message_delegate", {
+		delegate_id: first.id,
+		message: "Now the Volcano ones",
+		title: "Volcano mobs",
+	});
+	expect((await thread(first.id)).title).toBe("Volcano mobs");
+	await agent.use("stop_delegate", { delegate_id: first.id });
+	expect(agent.waitsEnded).toBe(2);
+});
+
+test("a goal is kept with its Thread until it's reached", async () => {
+	const { id, agent } = await start("/goal All done");
+	const goal = { text: "All done", setAt: 1, checks: 3, reason: "One is open" };
+	agent.options.onEvent({ type: "goal", goal });
+	expect((await thread(id)).goal).toEqual(goal);
+	await settle();
+	await studio.close();
+	studio = await open();
+	expect((await thread(id)).goal).toEqual(goal);
+	agents.at(-1)?.options.onEvent({ type: "goal", goal: null });
+});
+
+test("what's refused while the user is away is said at once, and only once", async () => {
+	const { id, agent } = await start();
+	await agent.use("work_alone", { on: true });
+	const ask = (approvalId: string) =>
+		agent.options.onEvent({
+			type: "approval",
+			approval: {
+				id: approvalId,
+				request: { type: "command", command: "x" },
+				canAlwaysAllow: false,
+			},
+		});
+	ask("1");
+	const { alert } = await thread(id);
+	expect(alert?.title).toBe("Something needs your yes");
+	ask("2");
+	expect((await thread(id)).alert?.id).toBe(alert?.id ?? "");
 });

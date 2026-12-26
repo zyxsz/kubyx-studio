@@ -58,6 +58,8 @@ export type StudioHost = {
 		place: string | undefined,
 		isDiscarding: boolean,
 	): Promise<string | null>;
+	/** Brings a place's Studio window to the user. */
+	reveal(place: string | undefined): Promise<string>;
 	upload(
 		files: string[],
 		group: number | undefined,
@@ -122,7 +124,7 @@ export function studioTools(host: StudioHost): AgentTool[] {
 	return [
 		defineTool({
 			name: toolName("look"),
-			description: `Looks at the game in Roblox Studio: a part of its tree, or a search. Every studio_ tool opens, wakes and restarts Studio by itself, and waits when another agent works in the same place. Studio is hidden, so never ask the user to open or focus it.
+			description: `Looks at the game in Roblox Studio: a part of its tree, or a search. Every studio_ tool opens, wakes and restarts Studio by itself, and waits when another agent works in the same place. Studio is hidden, so never ask the user to open or focus it. When they want to see it themselves, use studio_show.
 
 Scripts are files in the Project and sync into Studio by themselves. Read and change them as files, never in Studio.
 
@@ -513,6 +515,17 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				return problem
 					? `The place is open again. ${problem}`
 					: "The place is open again.";
+			},
+		}),
+		defineTool({
+			name: toolName("show"),
+			rare: "brings the Studio of a place to the user's screen, when they ask to see it",
+			description:
+				"Shows the user the Studio window of a place, in front of everything else, and opens the place first if it isn't open. Only when they ask to see or open it: it covers what they're doing. You can go on using it. They hide it again on the Studios page.",
+			input: { place },
+			run: async ({ place: wanted }) => {
+				const name = await host.reveal(wanted);
+				return `“${name}” is on the user's screen now.`;
 			},
 		}),
 		defineTool({

@@ -63,7 +63,7 @@ import type {
 	StageOptions,
 	StageView,
 } from "@kubyx-studio/viewer/stage";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
@@ -446,6 +446,7 @@ function Viewer({
 	place: Place;
 	onGone: () => void;
 }) {
+	const { threadId: openThreadId = null } = useParams({ strict: false });
 	const root = React.useRef<HTMLDivElement>(null);
 	const [isNarrow, setIsNarrow] = React.useState(place === "panel");
 	const [showsDetails, setShowsDetails] = React.useState(
@@ -1390,6 +1391,7 @@ function Viewer({
 				}}
 				isNarrow={isNarrow}
 				isBeside={place === "panel"}
+				openThreadId={place === "panel" ? openThreadId : null}
 				isOpen={showsDetails}
 				onOpenChange={(isOpen) => {
 					setShowsDetails(isOpen);

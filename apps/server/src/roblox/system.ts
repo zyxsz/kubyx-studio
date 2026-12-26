@@ -11,15 +11,17 @@ import {
 } from "node:fs";
 import { extname, join } from "node:path";
 import { isStudioOpenToPrograms, isStudioSignedIn } from "./login";
+import { letSound, mute } from "./sound";
 import { findStudio } from "./studio-mcp";
 import type { StudioSystem } from "./studios";
 import {
-	freeMemory,
 	hideWindow,
+	isAnswering,
 	pressAlt,
 	processesNamed,
 	processInfo,
 	questionsOf,
+	redrawWindow,
 	resume,
 	showQuestions,
 	showWindow,
@@ -180,11 +182,22 @@ export const studioSystem: StudioSystem = {
 	suspend,
 	resume,
 	kill: (pid) => {
+		letSound(pid);
 		try {
 			process.kill(pid);
 		} catch {
 			// It was gone already.
 		}
 	},
-	memory: freeMemory,
+	mute,
+	letSound,
+	redraw: (pid) => {
+		for (const window of windowsOf(pid)) {
+			if (window.visible) redrawWindow(window);
+		}
+	},
+	isAnswering: (pid) => {
+		const main = mainWindow(pid);
+		return main === undefined || isAnswering(main);
+	},
 };

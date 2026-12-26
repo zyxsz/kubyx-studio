@@ -350,13 +350,14 @@ async function runStep(
 	switch (step.do) {
 		case "walk": {
 			const to = need(step.to, "to");
-			await ask(
+			const said = await ask(
 				"character_navigation",
 				typeof to === "string"
 					? { instance_path: to.replace(/^workspace\b/i, "game.Workspace") }
 					: { x: to[0], y: to[1], z: to[2] },
 				120_000,
 			);
+			await arrive(ask, to, said, isStopped);
 			// What's near the character, such as a prompt, shows up a moment later.
 			await pause(300);
 			return `walked to ${typeof to === "string" ? to : to.join(", ")}`;
@@ -424,6 +425,85 @@ async function runStep(
 			return `took picture ${pictures.length}`;
 	}
 }
+
+type Where = { away: number; at: string };
+
+/** Close enough, from the character to the nearest side of what it walks to. In studs. */
+const THERE = 8;
+/** It stands still for this long, so it won't get any closer. */
+const STUCK = 2500;
+const LONGEST_WALK = 60_000;
+
+/**
+ * Studio says that it walked, also when the character never got there or is still on its way. So this waits until it stands
+ * there, and otherwise the playtest ends here instead of at a wait that can't come true.
+ */
+export async function arrive(
+	ask: (
+		name: string,
+		input: Record<string, unknown>,
+		timeoutMs?: number,
+	) => Promise<string>,
+	to: string | number[],
+	said: string,
+	isStopped: () => boolean,
+	stuck = STUCK,
+) {
+	const look = async (): Promise<Where | null> => {
+		const text = await ask("execute_luau", { code: whereLuau(to) }, 15_000);
+		const found = text.match(/away=(-?[\d.]+) at=([^\n"]+)/);
+		return found ? { away: Number(found[1]), at: found[2] ?? "" } : null;
+	};
+	const giveUp = Date.now() + LONGEST_WALK;
+	let best = Number.POSITIVE_INFINITY;
+	let closerAt = Date.now();
+	for (;;) {
+		const where = await look();
+		// The game may have no usual character, and then nobody can tell.
+		if (!where || where.away <= THERE) return;
+		if (where.away < best - 0.5) {
+			best = where.away;
+			closerAt = Date.now();
+		}
+		if (isStopped()) throw new Error("Stopped.");
+		if (Date.now() - closerAt > stuck || Date.now() > giveUp) {
+			throw new Error(
+				`the character didn't get there. It stands at ${where.at}, ${Math.round(where.away)} studs away. Something may be in the way, or there's no path. Walk in shorter parts, or move it with a run step.${said.trim() ? ` Studio said: ${cut(said.trim(), 300)}` : ""}`,
+			);
+		}
+		await pause(300);
+	}
+}
+
+/** How far the character is from a point, or from the nearest side of a thing. Height doesn't count much, as it floats a little. */
+const whereLuau = (to: string | number[]) => `
+local character = game:GetService("Players").LocalPlayer.Character
+local root = character and (character.PrimaryPart or character:FindFirstChild("HumanoidRootPart"))
+if not root then return "none" end
+local at = root.Position
+${
+	typeof to === "string"
+		? `local thing = game
+for _, name in string.split(${quote(to.replace(/^(game\.)?workspace\b\.?/i, ""))}, ".") do
+	if name ~= "" then
+		thing = (thing == game and workspace or thing):FindFirstChild(name)
+		if not thing then return "none" end
+	end
+end
+if thing == game then return "none" end
+local frame, size
+if thing:IsA("Model") then frame, size = thing:GetBoundingBox()
+elseif thing:IsA("BasePart") then frame, size = thing.CFrame, thing.Size
+elseif thing:IsA("Attachment") then frame, size = thing.WorldCFrame, Vector3.zero
+else return "none" end
+local inside = frame:PointToObjectSpace(at)
+local half = size / 2
+local near = Vector3.new(math.clamp(inside.X, -half.X, half.X), math.clamp(inside.Y, -half.Y, half.Y), math.clamp(inside.Z, -half.Z, half.Z))
+local gap = inside - near`
+		: `local gap = at - Vector3.new(${to.map(Number).join(", ")})`
+}
+local away = math.max(Vector3.new(gap.X, 0, gap.Z).Magnitude, math.abs(gap.Y) - 6)
+return string.format("away=%.1f at=%d, %d, %d", away, at.X, at.Y, at.Z)`;
 
 /** A script's own verdict counts, also when it ran without an error. */
 export const saysFailed = (said: string) =>

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { forkSession } from "@anthropic-ai/claude-agent-sdk";
 import type {
 	ContextUsage,
+	Goal,
 	HistoryEntry,
 	HistoryTurn,
 	ToolGroup,
@@ -44,6 +45,12 @@ export type Line = {
 		addedNames?: string[];
 		removedNames?: string[];
 		addedLines?: string[];
+		/** Of a `goal_status`. `sentinel` means that the user set it or took it back, and nothing was checked. */
+		met?: boolean;
+		sentinel?: boolean;
+		condition?: string;
+		reason?: string;
+		iterations?: number;
 	};
 };
 
@@ -51,7 +58,11 @@ const timeOf = ({ timestamp }: Line) =>
 	timestamp ? Date.parse(timestamp) : Number.NaN;
 
 /** Claude Code names the folder after the Project, but the conversation's own name is enough to find it. */
-async function readLines(sessionId: string): Promise<Line[] | null> {
+async function readLines(
+	sessionId: string,
+	/** Only lines with this in them. The files get large, and reading all of it takes a while. */
+	having = "",
+): Promise<Line[] | null> {
 	const root = join(
 		process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
 		"projects",
@@ -64,7 +75,7 @@ async function readLines(sessionId: string): Promise<Line[] | null> {
 		if (text === null) continue;
 		return text.split("\n").flatMap((line) => {
 			try {
-				return line ? [JSON.parse(line) as Line] : [];
+				return line?.includes(having) && line ? [JSON.parse(line) as Line] : [];
 			} catch {
 				// Still being written.
 				return [];
@@ -73,6 +84,46 @@ async function readLines(sessionId: string): Promise<Line[] | null> {
 	}
 	return null;
 }
+
+/** Where the goal of a conversation stands, by what Claude Code wrote down about it. */
+export function goalIn(
+	lines: Line[],
+): { goal: Goal | null; reached?: { text: string; reason: string } } | null {
+	let goal = null as Goal | null;
+	let found: ReturnType<typeof goalIn> = null;
+	for (const line of lines) {
+		const { attachment } = line;
+		if (attachment?.type !== "goal_status" || line.isSidechain) continue;
+		const { met, sentinel, condition = "", reason, iterations } = attachment;
+		if (met) {
+			goal = null;
+			found = {
+				goal,
+				...(!sentinel && {
+					reached: { text: condition, reason: reason ?? "" },
+				}),
+			};
+			continue;
+		}
+		const before = goal;
+		goal = {
+			text: condition,
+			setAt:
+				sentinel || !before || before.text !== condition
+					? timeOf(line) || Date.now()
+					: before.setAt,
+			checks: sentinel
+				? 0
+				: Math.max((before?.checks ?? 0) + 1, iterations ?? 0),
+			reason: reason ?? null,
+		};
+		found = { goal };
+	}
+	return found;
+}
+
+export const claudeGoal = async (sessionId: string) =>
+	goalIn((await readLines(sessionId, '"goal_status"')) ?? []);
 
 /** Tokens in the context after a reply. */
 const contextAfter = (usage: NonNullable<Line["message"]>["usage"]) =>

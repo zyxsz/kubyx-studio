@@ -189,8 +189,12 @@ export const sendReview = (
 	model: string,
 	variant: string | null,
 	draft: ReviewDraft,
+	/** The Thread that gets it. */
+	to: string,
 ) =>
-	attempt(api.model.answer.mutate({ id: projectId, model, variant, ...draft }));
+	attempt(
+		api.model.answer.mutate({ id: projectId, model, variant, to, ...draft }),
+	);
 
 export const kindNames = {
 	map: "Map",

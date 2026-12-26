@@ -9,12 +9,15 @@ Hidden Studios work like visible ones, pictures included. One that nobody uses i
 ## Rules
 
 - At least a minute lies between two starts, the user's own Studios included, and none starts while Studio is signed out.
-- The first Studio always opens, however little memory is left. One more needs 5 GB of free memory and 8 GB with the page file, or a quarter of the PC's memory if that's less. Sleeping ones that nobody holds are closed for it. The user sets how many may be awake.
+- How many Studios are awake at once is only limited by the number the user sets. Until 2026-12-26, one more also needed 5 GB of free memory. The user took that out: Windows makes room by itself, and the waiting cost agents more than it saved.
 - Every call has a time limit. After it, Studio gets 15 seconds to show a sign of life. A frozen one is closed. A crash ends the running call at once with an explanation, and the next call opens the place again. After three times in ten minutes, the app stops trying and says so.
 - A Studio that runs without its place, which it calls “Place is not open”, gets 20 seconds, because a slow PC may still be loading. Then the place is opened again, and the call is made once more.
 - A Studio that wakes up counts as used until it answers. Otherwise it falls asleep again on a slow PC.
 - A Studio the user opened is used when it has the right place open. It's never hidden, frozen or closed.
 - A Studio with changes that aren't saved is never closed without asking. Neither is one the user had open, because only they know what they changed.
+- A hidden Studio is muted, and a shown one isn't. Windows remembers a mute for the program and not for the process, so the app gives the sound back before it ends one, and to Studios the user opens.
+- A Studio that slept is shown once its window reacts, and draws itself again a few times. Otherwise Windows can leave it white.
+- When the user asks an agent to see the Studio, `studio_show` brings it up. Agents never do that by themselves.
 - Studio's own dialogs are hidden with its window. They don't stop agents, and "Show" brings them along. A hidden dialog that stays hidden makes the whole window dead.
 - Agents with these tools don't get Studio's own MCP server from the user's settings, because it would go around all of this. The settings themselves stay as they are.
 - Each Rojo project has its own Rojo on its own free port, so the user's `servePort` stays free for `npm run dev`. If the user already runs one there for the same project, that one is used and never stopped. When it ends, the app starts its own.

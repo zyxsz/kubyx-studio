@@ -381,7 +381,8 @@ function Choices({
 	);
 }
 
-function Choice({
+/** One Thread to choose. */
+export function Choice({
 	isChosen,
 	onPick,
 	onChoose,

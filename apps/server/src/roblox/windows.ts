@@ -23,6 +23,12 @@ const open = () => ({
 		GetWindowTextW: { args: [P, P, i32], returns: i32 },
 		ShowWindow: { args: [P, i32], returns: i32 },
 		SetForegroundWindow: { args: [P], returns: i32 },
+		SetWindowPos: { args: [P, P, i32, i32, i32, i32, u32], returns: i32 },
+		RedrawWindow: { args: [P, P, P, u32], returns: i32 },
+		SendMessageTimeoutW: {
+			args: [P, u32, P, P, u32, u32, P],
+			returns: P,
+		},
 	}).symbols,
 	kernel: dlopen("kernel32.dll", {
 		OpenProcess: { args: [u32, i32, u32], returns: P },
@@ -146,10 +152,44 @@ export function questionsOf(main: WindowHandle): WindowHandle[] {
 
 /** Shows them above their window, without taking the keyboard away from what the user does. */
 export const showQuestions = (main: WindowHandle) => {
-	for (const { handle, visible } of questionsOf(main)) {
-		if (!visible) api().user.ShowWindow(handle, SHOW_BEHIND);
+	for (const question of questionsOf(main)) {
+		if (question.visible) continue;
+		api().user.ShowWindow(question.handle, SHOW_BEHIND);
+		redrawWindow(question);
 	}
 };
+
+const NOTHING = 0;
+const IF_NOT_HUNG = 0x2;
+const SOON = 50;
+
+/** Whether a window reacts right now. Windows covers one that doesn't with a white picture. */
+export function isAnswering({ handle }: WindowHandle) {
+	const result = new BigUint64Array(1);
+	return Boolean(
+		api().user.SendMessageTimeoutW(
+			handle,
+			NOTHING,
+			null,
+			null,
+			IF_NOT_HUNG,
+			SOON,
+			ptr(result),
+		),
+	);
+}
+
+/** Everything of the window, its frame and what lies in it. The window does it once it gets to it. */
+const REDRAW = 0x1 | 0x4 | 0x80 | 0x400;
+/** Same place, same size and same order, without waiting for the window. Only its frame counts as new. */
+const FRAME_ONLY = 0x1 | 0x2 | 0x4 | 0x10 | 0x20 | 0x200 | 0x4000;
+
+/** Has a window draw itself again. One that was hidden or frozen may think that it's still on the screen. */
+export function redrawWindow({ handle }: WindowHandle) {
+	const { user } = api();
+	user.SetWindowPos(handle, null, 0, 0, 0, 0, FRAME_ONLY);
+	user.RedrawWindow(handle, null, null, REDRAW);
+}
 
 /** Presses Alt and a key, but only while this window really is in front. */
 export function pressAlt(window: WindowHandle, key: string) {
@@ -265,7 +305,6 @@ export const processInfo = (pid: number): ProcessInfo | undefined =>
 		};
 	});
 
-/** Free memory in GB, and how much Windows can still promise with its page file. At 0 of that, programs crash. */
 /** The version a program says it has, such as "0.751.0.7511598". */
 export function fileVersion(path: string): string | null {
 	const { GetFileVersionInfoSizeW, GetFileVersionInfoW } = api().version;
@@ -279,15 +318,12 @@ export function fileVersion(path: string): string | null {
 	return found?.replace(/[, ]+/g, ".").replace(/\.$/, "") ?? null;
 }
 
+/** Free memory, in GB. */
 export function freeMemory() {
 	const status = Buffer.alloc(64);
 	status.writeUInt32LE(64, 0);
 	api().kernel.GlobalMemoryStatusEx(ptr(status));
-	return {
-		total: Number(status.readBigUInt64LE(8)) / 2 ** 30,
-		free: Number(status.readBigUInt64LE(16)) / 2 ** 30,
-		promised: Number(status.readBigUInt64LE(32)) / 2 ** 30,
-	};
+	return Number(status.readBigUInt64LE(16)) / 2 ** 30;
 }
 
 const NO_UI = 0x1;

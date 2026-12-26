@@ -782,6 +782,7 @@ class CodexSession implements AgentSession, CodexListener {
 				status: this.#isStopping && status === "failed" ? "stopped" : status,
 				action,
 				error,
+				exitCode: item.type === "commandExecution" ? item.exitCode : undefined,
 			});
 		}
 	}

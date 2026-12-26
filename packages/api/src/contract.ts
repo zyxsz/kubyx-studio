@@ -556,6 +556,16 @@ export type TrailStep = {
 /** The way through what an agent does right now, as it laid it out itself. */
 export type Trail = { title: string; steps: TrailStep[]; changedAt: number };
 
+/** What the user wants to be true in the end. Claude checks it each time it wants to stop, and goes on until it is. */
+export type Goal = {
+	text: string;
+	setAt: number;
+	/** How many times it was checked and wasn’t reached. */
+	checks: number;
+	/** What the last check said is missing. */
+	reason: string | null;
+};
+
 export type Thread = {
 	id: string;
 	projectId: string;
@@ -590,6 +600,7 @@ export type Thread = {
 	/** What a sub-agent does and said. Other Threads don't have it. */
 	activity: Activity | null;
 	trail: Trail | null;
+	goal: Goal | null;
 	tokens: number;
 	tokenLimit: number;
 	/** Until when the Provider still has the conversation ready, if it says so. After that, all of it is read again. */
@@ -605,6 +616,7 @@ export const studioTools = [
 	"picture",
 	"save",
 	"reopen",
+	"show",
 	"upload",
 	"pull",
 	"copy",
@@ -1281,7 +1293,12 @@ export type Item =
 				/** Older messages are being summarized. */
 				| "shortening"
 				/** Older messages were summarized to make room. */
-				| "shortened";
+				| "shortened"
+				/** The user gave it a goal, and `detail` is what it is. */
+				| "goal-set"
+				/** `detail` says why it counts as reached. */
+				| "goal-reached"
+				| "goal-cleared";
 			detail?: string;
 	  }
 	| {
@@ -2058,6 +2075,8 @@ export const inputs = {
 	/** What the user thinks. It goes to the agent together with the comments that weren’t sent yet. */
 	answerReview: z.object({
 		id,
+		/** The Thread that gets it. Left out, the one that made the model. */
+		to: id.optional(),
 		model: modelId,
 		variant: modelId.nullable(),
 		/** Of the model itself. */

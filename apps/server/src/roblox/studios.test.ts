@@ -26,9 +26,8 @@ class FakePc {
 	>();
 	readonly calls: string[] = [];
 	readonly starts: number[] = [];
-	free = 20;
-	total = 32;
-	promised = 30;
+	readonly muted = new Set<number>();
+	readonly redrawn: number[] = [];
 	isOpenToPrograms: boolean | null = true;
 	/** Studio starts, but never says so. */
 	isSilent = false;
@@ -106,11 +105,13 @@ class FakePc {
 				return this.running.has(pid);
 			},
 			kill: (pid) => void this.running.delete(pid),
-			memory: () => ({
-				total: this.total,
-				free: this.free,
-				promised: this.promised,
-			}),
+			mute: (pid, on) => {
+				if (on) this.muted.add(pid);
+				else this.muted.delete(pid);
+			},
+			letSound: (pid) => void this.muted.delete(pid),
+			redraw: (pid) => void this.redrawn.push(pid),
+			isAnswering: (pid) => !this.running.get(pid)?.isAsleep,
 		};
 	}
 
@@ -360,28 +361,29 @@ test("a Studio that doesn't let the app in says which switch to turn on", async 
 	expect(pc.running.size).toBe(0);
 });
 
-test("the first Studio opens however little memory is left, and only more of them wait", async () => {
-	Object.assign(pc, { total: 16, free: 0.5, promised: 1 });
-	expect(await studios.withStartPage(async () => "ok")).toBe("ok");
-	expect(await ping("a")).toBe("ok");
-
-	await expect(ping("b", dungeon)).rejects.toThrow("only 0.5 GB of memory");
-	expect(pc.running.size).toBe(1);
-
-	// As on a real PC with 16 GB, where the app once waited without a word.
-	Object.assign(pc, { free: 7, promised: 6.3 });
-	expect(await ping("b", dungeon)).toBe("ok");
-	expect(pc.running.size).toBe(2);
+test("a hidden Studio makes no sound, and a shown one and the user's own do", async () => {
+	make({ tick: 5 });
+	const own = pc.add({ placeId: 9 });
+	pc.muted.add(own);
+	await ping("a");
+	const pid = [...pc.running.keys()].find((id) => id !== own) ?? 0;
+	await pause(30);
+	expect([...pc.muted]).toEqual([pid]);
+	await studios.change(studios.list()[0]?.id ?? "", "show");
+	await pause(30);
+	expect(pc.muted.size).toBe(0);
+	await studios.change(studios.list()[0]?.id ?? "", "hide");
+	expect([...pc.muted]).toEqual([pid]);
+	studios.end();
+	expect(pc.muted.size).toBe(0);
 });
 
-test("one that sleeps doesn't make the next one wait for memory", async () => {
-	make({ sleepAfter: 20 });
-	await ping("a");
-	studios.release("a");
-	await pause(50);
-	expect(only().state).toBe("asleep");
-	pc.free = 0.5;
-	expect(await ping("b", dungeon)).toBe("ok");
+test("an agent can show the user its Studio, and opens the place for it", async () => {
+	make({ tick: 5 });
+	await studios.showFor("a", game);
+	expect(only()).toMatchObject({ isShown: true, state: "ready" });
+	expect(pc.redrawn.length).toBeGreaterThan(0);
+	expect(await ping("a")).toBe("ok");
 });
 
 test("a sleeping Studio that wakes up slowly is shown, and doesn't fall asleep again", async () => {
@@ -719,21 +721,6 @@ test("only so many are awake: an idle one sleeps for the next", async () => {
 		"Place 1 asleep",
 		"Place 2 ready",
 	]);
-});
-
-test("without enough memory for one more it gives up with a reason", async () => {
-	await ping("a");
-	pc.free = 1;
-	expect(ping("b", dungeon)).rejects.toThrow("only 1.0 GB of memory");
-	await pause(50);
-	expect(
-		studios
-			.list()
-			.map(({ note }) => note)
-			.join(),
-	).toContain("memory");
-	await pause(300);
-	expect(pc.starts).toHaveLength(1);
 });
 
 test("nothing starts while Studio is signed out", async () => {

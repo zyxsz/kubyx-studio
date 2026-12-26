@@ -4,6 +4,7 @@ import type {
 	Approval,
 	ContextUsage,
 	Effort,
+	Goal,
 	Item,
 	Job,
 	Language,
@@ -280,6 +281,8 @@ export type AgentEvent =
 	| { type: "report"; text: string }
 	/** Asked without waiting. The answer is sent as a message. */
 	| { type: "question"; questions: Question[] }
+	/** The goal it works towards, or null once there's none or it's reached. */
+	| { type: "goal"; goal: Goal | null }
 	/** It wrote down its steps in the Provider's own way. */
 	| { type: "trail"; steps: { title: string; state: TrailState }[] }
 	| { type: "end"; end: TurnEnd };
@@ -361,6 +364,8 @@ export type AgentSession = {
 	/** Ends the turn, and what it runs in the background. */
 	stop(): Promise<void>;
 	stopJob?(id: string): void;
+	/** No Delegate works anymore, so it needn't wait for them. */
+	endWait?(): void;
 	/** Summarizes older messages. It counts as a turn, and `next` is answered in the same one. */
 	shorten(next?: AgentMessage): void;
 	/** What fills the context right now, if the Provider can say. */

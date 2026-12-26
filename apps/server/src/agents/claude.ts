@@ -41,7 +41,11 @@ import {
 	type TurnEnd,
 } from "./agent";
 import { APP_SERVER, withAppResult } from "./app-tools";
-import { type ClaudeContext, toContextUsage } from "./claude-history";
+import {
+	type ClaudeContext,
+	claudeGoal,
+	toContextUsage,
+} from "./claude-history";
 import { toAction, toLiveEdit, toProposal, withResult } from "./claude-steps";
 import { describedShells, planShells } from "./described-shell";
 import { studioServers } from "./studio-servers";
@@ -131,6 +135,28 @@ const shared = {
 	settingSources: ["user", "project", "local"],
 	allowDangerouslySkipPermissions: true,
 } satisfies Options;
+
+const WAIT = "Waiting for Delegates";
+/** The last line lets it through where the user's own fastsh takes over commands. */
+const WAIT_COMMAND = `sleep 1500\n# ${WAIT}\n# allow-shell`;
+const isWait = (text: string | undefined) => text?.includes(WAIT) ?? false;
+
+/**
+ * A goal wakes Claude up each time it ends its turn, also when it only waits for others. One night, that was two thirds of all
+ * it read. Claude leaves the goal alone while a command of its own runs in the background, and that's all it knows about.
+ */
+const WAITING = `
+
+# Waiting for Delegates while you have a goal
+
+When the user gave you a goal with /goal, its check starts you again each time you end your turn, also while there's nothing for you to do but wait for your Delegates. It stays quiet while a background command of your own runs. So with a goal, before you end your turn while at least one Delegate works:
+- Make sure exactly one wait is running. If there's none, call Bash with \`run_in_background: true\`, the description “${WAIT}” and exactly this command:
+
+${WAIT_COMMAND}
+
+- Then end your turn. Don't write that you're waiting, and don't look at the wait. Reports wake you up as always.
+- The app ends the wait when your last Delegate is done. If it ends by itself and Delegates still work, start it again and end your turn.
+Without a goal, just end your turn.`;
 
 /** Messages waiting for the agent to read them. */
 class Inbox implements AsyncIterable<SDKUserMessage> {
@@ -354,7 +380,9 @@ export class ClaudeSession implements AgentSession {
 				systemPrompt: {
 					type: "preset",
 					preset: "claude_code",
-					append: instructionsFor(options),
+					append:
+						instructionsFor(options) +
+						(tools.some(({ name }) => name === "delegate") ? WAITING : ""),
 				},
 				mcpServers: {
 					...options.servers,
@@ -363,7 +391,10 @@ export class ClaudeSession implements AgentSession {
 				},
 				...(tools.length > 0 && {
 					// A Delegate follows the Thread's Access Mode, so starting one needs no question of its own.
-					allowedTools: tools.map(({ name }) => `mcp__${APP_SERVER}__${name}`),
+					allowedTools: [
+						...tools.map(({ name }) => `mcp__${APP_SERVER}__${name}`),
+						`Bash(${WAIT_COMMAND.split("\n")[0]}:*)`,
+					],
 				}),
 				canUseTool: this.#canUseTool,
 				hooks: {
@@ -411,6 +442,58 @@ export class ClaudeSession implements AgentSession {
 		});
 	}
 
+	/** Its wait for Delegates, which the user doesn't have to see among the commands. */
+	#waits = new Set<string>();
+	endWait() {
+		for (const id of this.#waits) {
+			void this.#query.stopTask(id).catch(() => {});
+		}
+	}
+
+	/** Claude Code writes down how its goal stands a moment after a turn, and doesn't say it here. */
+	#hasGoal = false;
+	#sessionId = "";
+	async #checkGoal(isNew = true) {
+		await Bun.sleep(400);
+		if (this.#isClosed || !this.#sessionId) return;
+		const found = await claudeGoal(this.#sessionId).catch(() => null);
+		if (!found || this.#isClosed) return;
+		if (found.reached && this.#hasGoal && isNew) {
+			this.#note("goal-reached", found.reached.reason);
+		}
+		this.#hasGoal = found.goal !== null;
+		this.#options.onEvent({ type: "goal", goal: found.goal });
+	}
+
+	#note(
+		notice: "goal-set" | "goal-reached" | "goal-cleared",
+		detail: string | undefined,
+	) {
+		this.#main.add({
+			id: randomUUID(),
+			kind: "notice",
+			at: Date.now(),
+			notice,
+			...(detail && { detail: detail.slice(0, 2000) }),
+		});
+	}
+
+	/** What Claude Code answers to /goal, which would only repeat the user's own words. */
+	#tellGoal(text: string) {
+		const [, what, goal = ""] =
+			text.match(/^Goal (set|cleared):?\s*([\s\S]*)$/) ?? [];
+		if (!what) return false;
+		this.#hasGoal = what === "set";
+		this.#note(what === "set" ? "goal-set" : "goal-cleared", undefined);
+		this.#options.onEvent({
+			type: "goal",
+			goal: this.#hasGoal
+				? { text: goal.trim(), setAt: Date.now(), checks: 0, reason: null }
+				: null,
+		});
+		return true;
+	}
+
 	stopJob(id: string) {
 		if (this.#jobs.some((job) => job.id === id)) {
 			void this.#query.stopTask(id).catch(() => {});
@@ -434,6 +517,7 @@ export class ClaudeSession implements AgentSession {
 			this.#query.interrupt(),
 			...tasks.map((id) => this.#query.stopTask(id)),
 			...this.#jobs.map(({ id }) => this.#query.stopTask(id)),
+			...[...this.#waits].map((id) => this.#query.stopTask(id)),
 		]);
 		for (const id of [...this.#subagents.keys()]) {
 			this.#endSubagent(id, "stopped");
@@ -657,6 +741,7 @@ export class ClaudeSession implements AgentSession {
 					// The main agent's words already arrived one by one. What Claude answers to a command didn't.
 					const isWhole = subagent || message.message.model === "<synthetic>";
 					if (block.type === "text" && isWhole) {
+						if (!subagent && this.#tellGoal(block.text)) return;
 						transcript.finishText(
 							`${message.uuid}-${index}`,
 							subagent ? block.text : keepLines(block.text),
@@ -728,6 +813,7 @@ export class ClaudeSession implements AgentSession {
 				} else if (this.#subagents.size > 0) this.#end({ type: "done" });
 				else this.#endOnceIdle();
 				void this.#checkUsage();
+				if (this.#hasGoal) void this.#checkGoal();
 				return;
 			}
 		}
@@ -753,6 +839,11 @@ export class ClaudeSession implements AgentSession {
 				return;
 			case "init":
 				this.#options.onEvent({ type: "session", id: message.session_id });
+				if (this.#sessionId !== message.session_id) {
+					this.#sessionId = message.session_id;
+					// It may have one from before the app was closed.
+					void this.#checkGoal(false);
+				}
 				// Every turn begins with this, also the ones nobody asked for.
 				clearTimeout(this.#ending);
 				this.#ending = undefined;
@@ -774,6 +865,13 @@ export class ClaudeSession implements AgentSession {
 					.find(Boolean);
 				if (action?.type === "command") {
 					this.#commands.set(message.task_id, action.command);
+					if (isWait(action.command)) {
+						this.#waits.add(message.task_id);
+						this.#setJobs(
+							this.#jobs.filter(({ id }) => id !== message.task_id),
+						);
+						return;
+					}
 					// Its list may have come before.
 					if (this.#jobs.some(({ id }) => id === message.task_id)) {
 						this.#setJobs(
@@ -787,12 +885,19 @@ export class ClaudeSession implements AgentSession {
 				}
 				return;
 			}
-			case "background_tasks_changed":
+			case "background_tasks_changed": {
+				const isWaiting = (task: { task_id: string; description: string }) =>
+					isWait(task.description) || isWait(this.#commands.get(task.task_id));
+				this.#waits = new Set(
+					message.tasks.filter(isWaiting).map(({ task_id }) => task_id),
+				);
 				this.#setJobs(
 					message.tasks
 						.filter(
-							({ task_type, ambient }) =>
-								task_type !== "local_agent" && !ambient,
+							(task) =>
+								task.task_type !== "local_agent" &&
+								!task.ambient &&
+								!isWaiting(task),
 						)
 						.map(({ task_id: id, description }) => ({
 							startedAt: Date.now(),
@@ -803,6 +908,7 @@ export class ClaudeSession implements AgentSession {
 						})),
 				);
 				return;
+			}
 			case "task_notification":
 				if (message.tool_use_id) {
 					this.#endSubagent(

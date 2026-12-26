@@ -115,7 +115,7 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 - 2026-12-24: Settings has tabs: Look, Models and Threads. Models that are turned off can't be picked by the user or by agents. New models start turned on.
 - 2026-12-24: Places and Studios are pages beside the Thread, in the same calm column. Their rows sit together on one solid dark surface with thin lines between them, and there are no cards inside cards. Each row has one button and a menu. The user asked for both pages.
 - 2026-12-24: A Studio's state always has a word beside its sign: the comet while it opens or plays, the hourglass while it waits, a green dot when it's ready, a moon when it sleeps, and a red triangle when it stopped. A Thread shows the state of its Studio in the title bar.
-- 2026-12-24: While a Thread waits for Studio, the notice above the message box says why: who uses it, that it's opening, or that memory is low.
+- 2026-12-24: While a Thread waits for Studio, the notice above the message box says why: who uses it, or that it's opening.
 - 2026-12-24: Steps in Studio look like every other step. The last picture shows as a thumbnail in the row, and opens in full size inside.
 - 2026-12-24: A click on a place opens its own page, with its facts, versions and copies. "Publish" is the only bright button there and always asks first, because players get it at once. The question says whether the game is public or in private playtest. For a public game, or when Roblox didn't say, the user has to type "confirm". The user asked for all of this.
 - 2026-12-24: "Show" brings Studio in front of everything, with any question it asks, and the button turns into "Hide". The user's request.
@@ -185,3 +185,6 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 ## Open questions
 
 - The look of each kind of tool call will be settled in the real app, where all of them can be seen.
+- 2026-12-26: The goal a user gives with /goal stays in view: a strip above the message box says it, how often it was checked, and opens to all of it and what's still missing. The conversation says when it's set and reached.
+- 2026-12-26: Comments on a 3D model ask who gets them, like those on a Design. The agent that leads the work comes first, because sub-agents often have to read everything again. They're sent right away, with their pictures.
+- 2026-12-26: Every strip above the message box is 52 px high, of which the lowest 14 lie behind what comes next. Its words are centered in the rest, never pushed down to the edge.

@@ -196,7 +196,7 @@ export class Roblox {
 		return {
 			isInstalled: this.system.isInstalled(),
 			isSignedIn: this.system.isSignedIn(),
-			freeMemory: freeMemory().free,
+			freeMemory: freeMemory(),
 			studios: this.#studios.list(),
 			rojo: [...this.#rojoProjects()].map(([id, about]) => ({
 				id,
@@ -494,6 +494,11 @@ export class Roblox {
 				const problem = this.#warnings.get(target.name) ?? null;
 				this.#warnings.delete(target.name);
 				return problem;
+			},
+			reveal: async (wanted) => {
+				const target = this.#find(project, threadId, wanted);
+				await this.#studios.showFor(threadId, target);
+				return target.name;
 			},
 			save: (studio) => {
 				const [target] = this.#studios.heldBy(threadId);

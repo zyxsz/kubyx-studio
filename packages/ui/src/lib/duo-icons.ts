@@ -387,6 +387,14 @@ export const PlanIcon: DuoShape = {
 	],
 };
 
+/** A target, for what the user wants to be true in the end. */
+export const GoalIcon: DuoShape = {
+	duo: [
+		tone(dot(12, 12, 9.25)),
+		ink(dot(12, 12, 4), moves("pop", "12px 12px")),
+	],
+};
+
 export const FeatureIcon: DuoShape = {
 	duo: [
 		tone("M10 5l1.9 5.1L17 12l-5.1 1.9L10 19l-1.9-5.1L3 12l5.1-1.9z", soft(3)),

@@ -37,7 +37,7 @@ test("every skill a prompt names can be loaded, and the other way round", async 
 
 test("skills only name tools and skills that exist", () => {
 	const known =
-		/^(studio_(look|run|picture|playtest|entry|more|save|upload|pull|copy|setup)|issue_\w+|memory_\w+|design_(list|guide|kit|look|pictures|comments)|model_(list|way|publish|start|progress|show|look|review|comments|groups|paces)|blender_run|page_(check|show)|browser_(open|look|act|run)|delegate|message_delegate|notify_user|work_alone|kubyx_skill)$/;
+		/^(studio_(look|run|picture|playtest|entry|more|save|show|upload|pull|copy|setup)|issue_\w+|memory_\w+|design_(list|guide|kit|look|pictures|comments)|model_(list|way|publish|start|progress|show|look|review|comments|groups|paces)|blender_run|page_(check|show)|browser_(open|look|act|run)|delegate|message_delegate|notify_user|work_alone|kubyx_skill)$/;
 	const texts = Object.values(kubyxSkills).flatMap((skill) => [
 		skill.text,
 		...("ways" in skill ? Object.values(skill.ways) : []),
@@ -47,7 +47,7 @@ test("skills only name tools and skills that exist", () => {
 			if (!["blocked_by", "keep_playing", "execute_luau"].includes(name))
 				expect(name).toMatch(known);
 		}
-		for (const [, name = ""] of text.matchAll(/[Ll]oad (?:the )?([\w-]+)/g)) {
+		for (const [, name = ""] of text.matchAll(/\b[Ll]oad (?:the )?([\w-]+)/g)) {
 			expect(Object.keys(kubyxSkills)).toContain(name);
 		}
 	}

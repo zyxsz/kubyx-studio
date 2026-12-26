@@ -352,27 +352,26 @@ function TrailStrip({ title, marks }: { title: string; marks: TrailMark[] }) {
 			data-slot="trail-strip"
 			aria-label={title}
 			title={marks.map((one) => `${one.title}: ${one.says}`).join("\n")}
-			className="glass-tab text-2sm mx-2 -mb-3.5 flex min-h-11 items-center gap-3 rounded-t-[17px] px-3.5 pb-3.5"
+			// The lowest 14 px lie behind what comes next, so its words are centered in what is left.
+			className="glass-tab text-2sm mx-2 -mb-3.5 flex h-13 items-center gap-3 rounded-t-[17px] px-3.5 pb-3.5"
 		>
-			<span aria-hidden="true" className="flex shrink-0 gap-1 pt-3.5">
+			<span aria-hidden="true" className="flex shrink-0 gap-1">
 				{marks.map(({ look }, index) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: a place on the way stays the same place.
 					<Dot key={index} look={look} />
 				))}
 			</span>
-			<span className="min-w-0 flex-1 truncate pt-3.5 font-medium">
-				{mark.title}
-			</span>
+			<span className="min-w-0 flex-1 truncate font-medium">{mark.title}</span>
 			<span
 				className={cn(
-					"shrink-0 pt-3.5 text-xs",
+					"shrink-0 text-xs",
 					mark.look === "needs-you" ? "text-warning" : "text-muted-foreground",
 				)}
 			>
 				{mark.says}
 				<Took mark={mark} />
 			</span>
-			<span className="text-soft shrink-0 pt-3.5 text-xs tabular-nums">
+			<span className="text-soft shrink-0 text-xs tabular-nums">
 				{at + 1} of {marks.length}
 			</span>
 		</section>

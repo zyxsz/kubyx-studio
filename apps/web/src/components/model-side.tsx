@@ -34,9 +34,9 @@ import {
 	sendReview,
 	type Verdict,
 } from "@/lib/models-3d";
-import { useThreads } from "@/lib/overview";
 import { usePrepareThread } from "@/lib/work";
 import { PaceMark } from "./floor-control";
+import { ModelSend, useModelThreads } from "./model-send";
 
 function Section({
 	title,
@@ -124,6 +124,7 @@ export function ModelSide({
 	onSize,
 	isNarrow,
 	isBeside,
+	openThreadId,
 	isOpen,
 	onOpenChange,
 }: {
@@ -153,14 +154,18 @@ export function ModelSide({
 	isNarrow: boolean;
 	/** The panel around it already says what this is, and the Thread is right there. */
 	isBeside: boolean;
+	/** The Thread it lies beside. */
+	openThreadId: string | null;
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
 }) {
 	const { id, title, about, kind, variants, chosen, review, threadId } = model;
-	const threads = useThreads();
+	const makerId = review?.threadId ?? threadId;
+	const { lead, maker, others } = useModelThreads(projectId, makerId);
+	/** What waits until the user said who gets it. */
+	const [asking, setAsking] = React.useState<ReviewDraft | null>(null);
 	const navigate = useNavigate();
 	const prepare = usePrepareThread();
-	const [isSending, setIsSending] = React.useState(false);
 	const urls = modelUrls(files, id);
 	const { facts, clips, problems } = variant;
 	const open = comments.filter(({ isDone }) => !isDone);
@@ -174,26 +179,30 @@ export function ModelSide({
 		Object.keys(draft.clips).length === 0 &&
 		!draft.text.trim() &&
 		unsent === 0;
-	const hasThread = threads.some(
-		(thread) => thread.id === (review?.threadId ?? threadId),
-	);
+	const hasThread = Boolean(lead ?? maker ?? others[0]);
 
 	const send = async (next: ReviewDraft) => {
-		if (!hasThread) {
+		if (hasThread) setAsking(next);
+		else {
 			await prepare({
 				text: `Work on my comments on the 3D model “${title}”. ${next.text}`.trim(),
 			});
-			return;
 		}
-		setIsSending(true);
-		const sent = await sendReview(projectId, id, review?.variant ?? null, next);
-		setIsSending(false);
+	};
+	const sendTo = async (to: string) => {
+		if (!asking) return;
+		const variantId = review?.variant ?? null;
+		const sent = await sendReview(projectId, id, variantId, asking, to);
 		if (!sent) return;
+		setAsking(null);
 		onSent();
+		const { title: name } =
+			[lead, maker, ...others].find((one) => one?.id === to) ?? {};
 		notify({
 			kind: "success",
 			title: "The agent has it",
-			...(!isBeside && {
+			description: name,
+			...(!(isBeside && to === openThreadId) && {
 				action: {
 					label: "Open",
 					onClick: () =>
@@ -269,6 +278,21 @@ export function ModelSide({
 			)}
 		>
 			{toggle}
+			<ModelSend
+				open={asking !== null}
+				onOpenChange={(isOpen) => !isOpen && setAsking(null)}
+				title={
+					unsent === 0
+						? "Send your review"
+						: unsent === 1
+							? "Send the comment"
+							: `Send ${count(unsent, "comment")}`
+				}
+				projectId={projectId}
+				makerId={makerId}
+				openThreadId={openThreadId}
+				onSend={sendTo}
+			/>
 			<div
 				className={cn(
 					"flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto",
@@ -426,13 +450,11 @@ export function ModelSide({
 										`${marked} of ${asked.length} marked`}
 							</span>
 							{isEmpty ? (
-								<Button loading={isSending} onClick={() => void approveAll()}>
+								<Button onClick={() => void approveAll()}>
 									{asked.length > 1 ? "All good" : "Looks good"}
 								</Button>
 							) : (
-								<Button loading={isSending} onClick={() => void send(draft)}>
-									Send
-								</Button>
+								<Button onClick={() => void send(draft)}>Send</Button>
 							)}
 						</div>
 					</section>
@@ -612,7 +634,6 @@ export function ModelSide({
 						{!review && unsent > 0 && (
 							<Button
 								className="self-start"
-								loading={isSending}
 								onClick={() => void send({ clips: {}, text: "" })}
 							>
 								Send {count(unsent, "comment")}

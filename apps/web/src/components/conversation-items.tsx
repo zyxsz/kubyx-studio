@@ -21,6 +21,7 @@ import {
 	DesignIcon,
 	EditIcon,
 	ForkIcon,
+	GoalIcon,
 	IssueIcon,
 	PlaytestIcon,
 	ReplyIcon,
@@ -55,12 +56,18 @@ const notices = {
 	"signed-out": { title: "The agent isn’t signed in" },
 	shortening: { title: "Compacting the conversation" },
 	shortened: { title: "Older messages were summarized to make room" },
+	"goal-set": { title: "The agent goes on until your goal is reached" },
+	"goal-reached": { title: "Your goal is reached" },
+	"goal-cleared": { title: "The goal is gone" },
 } as const;
 
 const icons = {
 	stopped: StopIcon,
 	shortened: ShortenIcon,
 	resumed: RestoreIcon,
+	"goal-set": GoalIcon,
+	"goal-reached": GoalIcon,
+	"goal-cleared": GoalIcon,
 };
 
 function Notice({

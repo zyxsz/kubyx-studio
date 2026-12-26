@@ -64,7 +64,14 @@ export type StudioSystem = {
 	suspend(pid: number): boolean;
 	resume(pid: number): boolean;
 	kill(pid: number): void;
-	memory(): { total: number; free: number; promised: number };
+	/** Turns the sound of a Studio off or on. Does nothing while it makes none. */
+	mute(pid: number, on: boolean): void;
+	/** Gives a Studio its sound back for good, before the app lets go of it. */
+	letSound(pid: number): void;
+	/** Draws its windows anew. One that was hidden while it slept can stay white. */
+	redraw(pid: number): void;
+	/** Whether it reacts to Windows at all, which takes a moment after it slept. */
+	isAnswering(pid: number): boolean;
 };
 
 /** What the app remembers about its Studios, to find them again after it was closed. */
@@ -95,6 +102,8 @@ const defaultTimes = {
 	waitForRoom: 15 * MINUTE,
 	/** The user looks at an empty list meanwhile. */
 	waitForStartPage: 20 * SECOND,
+	/** After it slept, its window gets this long to react before it's shown anyway. */
+	answer: 5 * SECOND,
 	/** Studio is asked for a sign of life this long before it counts as frozen. */
 	signOfLife: 15 * SECOND,
 	startPlay: 2 * MINUTE,
@@ -107,19 +116,6 @@ const defaultTimes = {
 	poll: 500,
 	tick: SECOND,
 };
-
-/** In GB. Studio takes about 5, and without the page file's promise other programs crash. */
-const MIN_FREE = 5;
-const MIN_PROMISED = 8;
-
-/**
- * A PC with 8 GB never has 5 left, and one with 16 rarely has 8 promised, because Windows only makes its page file larger once
- * it has to. Studio still runs on both.
- */
-const memoryNeeded = (total: number) => ({
-	free: Math.min(MIN_FREE, total / 4),
-	promised: Math.min(MIN_PROMISED, total / 4),
-});
 
 const CRASHES = 3;
 const CRASH_TIME = 10 * MINUTE;
@@ -344,8 +340,10 @@ export class Studios {
 		for (const window of this.#windows.values()) {
 			if (!window.isManaged || !window.pid) continue;
 			this.system.resume(window.pid);
-			if (window.isUnsaved || window.wasShown) this.system.show(window.pid);
-			else this.#kill(window);
+			if (window.isUnsaved || window.wasShown) {
+				this.system.letSound(window.pid);
+				this.system.show(window.pid);
+			} else this.#kill(window);
 		}
 		this.link.close();
 	}
@@ -1071,7 +1069,7 @@ export class Studios {
 			text.match(/"studio_id":\s*"([^"]+)"/)?.[1] ?? window.studioId;
 	}
 
-	/** Waits until one more Studio may be awake. Others that nobody uses go to sleep or close for it. */
+	/** Waits until one more Studio may be awake. One that nobody uses goes to sleep for it. Memory is up to Windows. */
 	async #roomFor(window: Window) {
 		const giveUp =
 			Date.now() +
@@ -1124,27 +1122,7 @@ export class Studios {
 					: `${awake} Studios are already working`;
 			}
 		}
-		if (window.state === "asleep") return null;
-		// It only lives for a few seconds, and often it's the first thing someone does with the app.
-		if (window.isStartPage) return null;
-		// The first one always opens. Memory only decides whether there's room for one more.
-		if (others.every(({ state }) => state === "asleep")) return null;
-		const { total, free, promised } = this.system.memory();
-		const needed = memoryNeeded(total);
-		if (free >= needed.free && promised >= needed.promised) return null;
-		const spare = others.find(
-			(other) =>
-				!other.isUnsaved &&
-				!other.wasShown &&
-				!other.threadId &&
-				other.active === 0 &&
-				!other.isShown,
-		);
-		if (spare) {
-			this.#close(spare);
-			return "Making room in memory";
-		}
-		return `This PC has only ${Math.min(free, promised).toFixed(1)} GB of memory left`;
+		return null;
 	}
 
 	#sleep(window: Window) {
@@ -1320,6 +1298,7 @@ export class Studios {
 
 	#tick() {
 		const now = Date.now();
+		this.#keepOthersLoud();
 		const { sleepAfter, closeAfter, handOver } = this.#times;
 		for (const window of [...this.#windows.values()]) {
 			if (window.pid && !this.#isAlive(window) && window.state !== "waiting") {
@@ -1331,6 +1310,10 @@ export class Studios {
 				this.system.hide(window.pid);
 			} else if (window.pid && window.isShown) {
 				this.system.showQuestions(window.pid);
+			}
+			// Nobody wants to hear a game they can't see. Its sound only begins once something plays.
+			if (window.pid && window.isManaged && window.state !== "asleep") {
+				this.system.mute(window.pid, !window.isShown);
 			}
 			if (window.active > 0) continue;
 			const unusedFor = now - window.lastUsed;
@@ -1363,6 +1346,19 @@ export class Studios {
 				unusedFor > closeAfter
 			) {
 				this.#close(window);
+			}
+		}
+	}
+
+	/** Windows would start the user's own Studio without a sound, because it remembers that a hidden one is muted. */
+	#keepOthersLoud() {
+		const own = [...this.#windows.values()].filter(
+			({ isManaged }) => isManaged,
+		);
+		if (!own.some(({ pid, isShown }) => pid && !isShown)) return;
+		for (const pid of this.system.processes()) {
+			if (!own.some((window) => window.pid === pid)) {
+				this.system.mute(pid, false);
 			}
 		}
 	}
@@ -1474,18 +1470,25 @@ export class Studios {
 				if (window.state === "asleep") {
 					this.system.resume(pid);
 					this.setState(window, "ready");
+					await this.#untilAnswering(pid);
 				}
+				this.system.mute(pid, false);
 				this.system.show(pid);
+				this.#redrawSoon(window);
 				this.#save();
 				// The user sees it at once. Agents can use it as soon as it's connected again.
 				window.connecting = this.#findAgain(window)
-					.then((isThere) => (isThere ? this.#connect(window) : undefined))
+					.then((isThere) => {
+						if (window.pid === pid && window.isShown) this.system.redraw(pid);
+						return isThere ? this.#connect(window) : undefined;
+					})
 					.catch(() => {});
 				break;
 			case "hide":
 				window.isShown = false;
 				window.lastUsed = Date.now();
 				this.system.hide(pid);
+				this.system.mute(pid, true);
 				break;
 			case "sleep":
 				if (window.active === 0 && window.state === "ready") {
@@ -1518,6 +1521,38 @@ export class Studios {
 				);
 		}
 		this.on.changed();
+	}
+
+	/** Windows puts a white picture over a window that doesn't react, so it's only shown once it does. */
+	async #untilAnswering(pid: number) {
+		const giveUp = Date.now() + this.#times.answer;
+		while (!this.system.isAnswering(pid) && Date.now() < giveUp) {
+			await pause(50);
+		}
+	}
+
+	/** Studio may still be busy when it comes up, and misses that it has to draw itself. */
+	#redrawSoon(window: Window) {
+		const { pid } = window;
+		if (!pid) return;
+		this.system.redraw(pid);
+		for (const ms of [400, 1500, 4000]) {
+			setTimeout(() => {
+				if (window.pid === pid && window.isShown) this.system.redraw(pid);
+			}, ms).unref?.();
+		}
+	}
+
+	/** Shows the Studio of a place, because the user asked an agent to see it. */
+	async showFor(threadId: string, target: Target) {
+		await this.use(threadId, target, async () => {});
+		const opened = this.#windows.get(keyOf(target));
+		if (!opened?.isManaged) {
+			throw new Error(
+				"This place is open in a Studio the user opened themselves, so they have its window already.",
+			);
+		}
+		await this.change(opened.id, "show");
 	}
 
 	/** Saves because the user asked for it, also while an agent uses this Studio. */
