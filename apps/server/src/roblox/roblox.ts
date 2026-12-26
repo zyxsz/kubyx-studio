@@ -488,6 +488,13 @@ export class Roblox {
 				const before = stops();
 				return () => stops() !== before;
 			},
+			reopen: async (wanted, isDiscarding) => {
+				const target = this.#find(project, threadId, wanted);
+				await this.#studios.reopen(threadId, target, isDiscarding);
+				const problem = this.#warnings.get(target.name) ?? null;
+				this.#warnings.delete(target.name);
+				return problem;
+			},
 			save: (studio) => {
 				const [target] = this.#studios.heldBy(threadId);
 				return this.#save(studio, target);

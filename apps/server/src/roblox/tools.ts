@@ -53,6 +53,11 @@ export type StudioHost = {
 	/** Whether the user stopped the agent since this was asked for. */
 	watchStop(): () => boolean;
 	save(studio: OpenStudio): Promise<string>;
+	/** Closes a place's Studio and opens it again. Says what's wrong with Rojo, if anything is. */
+	reopen(
+		place: string | undefined,
+		isDiscarding: boolean,
+	): Promise<string | null>;
 	upload(
 		files: string[],
 		group: number | undefined,
@@ -488,6 +493,26 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					}
 					return host.save(studio);
 				});
+			},
+		}),
+		defineTool({
+			name: toolName("reopen"),
+			rare: "closes a place and opens it again, with its plugins and Rojo",
+			description:
+				"Closes the Studio of a place, opens the place again and connects Rojo. For a plugin you just installed, or when Studio behaves strangely. Local copies work too. Nothing else is needed after a crash or when Studio sleeps: the other tools open it by themselves. Never open or close places another way.",
+			input: {
+				place,
+				discard: z
+					.boolean()
+					.optional()
+					.describe("Give up changes that aren't saved."),
+			},
+			run: async ({ place: wanted, discard = false }) => {
+				await mayChange("reopen", wanted ?? "");
+				const problem = await host.reopen(wanted, discard);
+				return problem
+					? `The place is open again. ${problem}`
+					: "The place is open again.";
 			},
 		}),
 		defineTool({

@@ -604,6 +604,7 @@ export const studioTools = [
 	"entry",
 	"picture",
 	"save",
+	"reopen",
 	"upload",
 	"pull",
 	"copy",

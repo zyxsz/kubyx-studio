@@ -149,8 +149,6 @@ export type AgentMemory = {
 	rules: string[];
 	moreRules: number;
 	others: number;
-	/** The Provider's own memory is off, so nothing is remembered twice. */
-	isOnly: boolean;
 };
 
 const memoryText = ({ rules, moreRules, others }: AgentMemory) => `
@@ -324,6 +322,8 @@ export type AgentOptions = AgentSettings & {
 	tokenLimit?: number;
 	tools: AgentTool[];
 	memory?: AgentMemory;
+	/** The app keeps the memory of this Project, so the Provider's own one is off. */
+	hasMemory?: boolean;
 	/** Names of MCP servers from the user's setup that it doesn't get. */
 	withoutServers?: string[];
 	/** Servers the app brings along, because the user has none of that kind. */
@@ -358,7 +358,8 @@ export type AgentSession = {
 	shorten(next?: AgentMessage): void;
 	/** What fills the context right now, if the Provider can say. */
 	context?(): Promise<ContextUsage | null>;
-	answer(approvalId: string, answer: Answer): void;
+	/** With `isAway`, nobody was there to say yes. */
+	answer(approvalId: string, answer: Answer, isAway?: boolean): void;
 	configure(settings: AgentSettings): Promise<void>;
 	close(): void;
 };

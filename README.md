@@ -127,11 +127,11 @@ Plan the trading feature and split it into issues.
 
 ### 🔐 You decide how much agents may do
 
-| Access Mode        | What happens                                                                             |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| 🟢 **Ask**         | It checks with you before every change                                                   |
-| 🟡 **Auto**        | It works by itself in your game's folder, and asks when it needs something outside of it |
-| 🔴 **Full Access** | It never asks. Only use it when you trust the task                                       |
+| Access Mode        | What happens                                                               |
+| ------------------ | -------------------------------------------------------------------------- |
+| 🟢 **Ask**         | It checks with you before every change                                     |
+| 🟡 **Auto**        | It works by itself and judges what's safe. It only asks when it can't tell |
+| 🔴 **Full Access** | It never asks. Only use it when you trust the task                         |
 
 Putting a 3D model on Roblox with the app's own tool asks you first in every mode, because uploads can't be taken back.
 

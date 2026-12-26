@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -160,9 +160,18 @@ test("an agent saves, corrects, finds and removes a memory", async () => {
 	expect((await memory.search(project, "Alt"))[0]?.snippet).toBe("it's here");
 });
 
-test("agents hear the rules before they start, and Claude's own memory only stops once there's a shared one", async () => {
-	expect(memory.forAgent(project)?.isOnly).toBe(false);
-	expect(memory.forAgent(project, true)?.isOnly).toBe(true);
+test("memories in the Project's folder are noticed before the engine is set up", async () => {
+	const path = mkdtempSync(join(tmpdir(), "kubyx-shared-"));
+	expect(memory.isUsedIn({ path })).toBe(false);
+	const folder = join(path, ".kubyx-studio", "memories", "rules");
+	mkdirSync(folder, { recursive: true });
+	expect(memory.isUsedIn({ path })).toBe(false);
+	writeFileSync(join(folder, "never-publish.md"), "x");
+	expect(memory.isUsedIn({ path })).toBe(true);
+	rmSync(path, { recursive: true, force: true });
+});
+
+test("agents hear the rules before they start", async () => {
 	await memory.write(project, {
 		title: "Never publish",
 		kind: "rule",
@@ -174,7 +183,6 @@ test("agents hear the rules before they start, and Claude's own memory only stop
 		rules: ["Never publish"],
 		moreRules: 0,
 		others: 1,
-		isOnly: true,
 	});
 	expect(instructionsFor({ tools: [], memory: heard })).toContain(
 		"  - Never publish",

@@ -49,7 +49,8 @@ export async function rewrite(
 	const { result, said } = await once<Text>(provider, task(memory, wish), {
 		...options,
 		timeoutMs: PATIENCE,
-		memory: { rules: [], moreRules: 0, others: 0, isOnly: true },
+		memory: { rules: [], moreRules: 0, others: 0 },
+		hasMemory: true,
 		tools: (finish) => [
 			...tools,
 			defineTool({

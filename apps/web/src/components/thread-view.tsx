@@ -15,6 +15,7 @@ import {
 	type ConversationPosition,
 } from "@kubyx-studio/ui/components/conversation";
 import { KubyxMark } from "@kubyx-studio/ui/components/kubyx-mark";
+import { Loading } from "@kubyx-studio/ui/components/loading";
 import { ProviderIcon } from "@kubyx-studio/ui/components/provider-icon";
 import {
 	SegmentedControl,
@@ -404,6 +405,16 @@ const Items = React.memo(function Items({
 	);
 });
 
+/** It's there in a moment, so it only says something when it isn't. */
+function Opening() {
+	const [isLate, setIsLate] = React.useState(false);
+	React.useEffect(() => {
+		const timer = setTimeout(() => setIsLate(true), 1200);
+		return () => clearTimeout(timer);
+	}, []);
+	return isLate ? <Loading title="Opening the conversation" /> : null;
+}
+
 /** A Thread's conversation and its message box. Without a Thread yet, the box waits in the middle. */
 export function ThreadView({
 	threadId,
@@ -451,7 +462,7 @@ export function ThreadView({
 
 	const asked = useQuestions(threadId, approval);
 
-	if (!isLoaded && !wasNew) return null;
+	if (!isLoaded && !wasNew) return <Opening />;
 
 	const isLimited = thread?.reason === "limit";
 	const working =

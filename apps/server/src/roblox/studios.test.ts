@@ -34,8 +34,13 @@ class FakePc {
 	isSilent = false;
 	isAsking = false;
 	readonly archived: string[] = [];
+	readonly isSuspended = new Set<number>();
 	isSignedIn: boolean | null = true;
 	isPlaying = false;
+	/** Studio shows its start page, although its place was open. */
+	isPlaceGone = false;
+	/** After it slept, Studio needs this long to answer again. */
+	wakesIn = 0;
 	/** The game's server is gone then. */
 	closesAt = 0;
 	/** Studio waits for a Play that never begins. */
@@ -85,8 +90,21 @@ class FakePc {
 			},
 			archiveRecovery: (name) => void this.archived.push(name),
 			isChanging: () => Date.now() < this.closesAt,
-			suspend: (pid) => edit(pid, { isAsleep: true }),
-			resume: (pid) => edit(pid, { isAsleep: false }),
+			suspend: (pid) => {
+				this.isSuspended.add(pid);
+				return edit(pid, { isAsleep: true });
+			},
+			resume: (pid) => {
+				const { startedAt = 0 } = this.running.get(pid) ?? {};
+				setTimeout(() => {
+					// Only if it wasn't frozen again meanwhile.
+					if (this.running.get(pid)?.startedAt !== startedAt) return;
+					if (!this.isSuspended.has(pid)) edit(pid, { isAsleep: false });
+				}, this.wakesIn);
+				this.isSuspended.delete(pid);
+				if (this.wakesIn === 0) edit(pid, { isAsleep: false });
+				return this.running.has(pid);
+			},
 			kill: (pid) => void this.running.delete(pid),
 			memory: () => ({
 				total: this.total,
@@ -128,7 +146,11 @@ class FakePc {
 					throw new TookTooLong("Studio didn’t answer.");
 				}
 				this.calls.push(name);
+				if (this.isPlaceGone && name !== "open_place") {
+					return say("Place is not open", true);
+				}
 				if (name === "open_place") {
+					this.isPlaceGone = false;
 					Object.assign(studio, { placeId: input.place_id });
 					return say(JSON.stringify({ studio_id: studio.studioId }));
 				}
@@ -360,6 +382,67 @@ test("one that sleeps doesn't make the next one wait for memory", async () => {
 	expect(only().state).toBe("asleep");
 	pc.free = 0.5;
 	expect(await ping("b", dungeon)).toBe("ok");
+});
+
+test("a sleeping Studio that wakes up slowly is shown, and doesn't fall asleep again", async () => {
+	make({ sleepAfter: 20, tick: 5, signOfLife: 400 });
+	await ping("a");
+	studios.release("a");
+	await pause(60);
+	expect(only().state).toBe("asleep");
+	pc.wakesIn = 120;
+	await studios.change(only().id, "show");
+	// At once, before it answers.
+	expect(only()).toMatchObject({ state: "ready", isShown: true });
+	await pause(250);
+	expect(only()).toMatchObject({ state: "ready", isShown: true });
+	expect(pc.running.size).toBe(1);
+	expect(await ping("a")).toBe("ok");
+	expect(pc.starts).toHaveLength(1);
+});
+
+test("an agent can wake a slow one too", async () => {
+	make({ sleepAfter: 20, tick: 5, signOfLife: 400 });
+	await ping("a");
+	studios.release("a");
+	await pause(60);
+	pc.wakesIn = 120;
+	expect(await ping("a")).toBe("ok");
+	expect(pc.starts).toHaveLength(1);
+});
+
+test("a place that's gone from its Studio is opened again, and the call goes on", async () => {
+	make({ loadPlace: 30 });
+	await ping("a");
+	pc.isPlaceGone = true;
+	expect(await Promise.all([ping("a"), ping("a")])).toEqual(["ok", "ok"]);
+	expect(pc.calls.filter((name) => name === "open_place")).toHaveLength(2);
+	expect(pc.starts).toHaveLength(1);
+
+	// Only slow: nothing is opened twice.
+	make({ loadPlace: 400 });
+	pc.isPlaceGone = false;
+	await ping("a");
+	const opened = pc.calls.filter((name) => name === "open_place").length;
+	pc.isPlaceGone = true;
+	setTimeout(() => {
+		pc.isPlaceGone = false;
+	}, 40);
+	expect(await ping("a")).toBe("ok");
+	expect(pc.calls.filter((name) => name === "open_place")).toHaveLength(opened);
+});
+
+test("an agent can open a place again, but not over what the user or a change needs", async () => {
+	await ping("a");
+	await studios.reopen("a", game, false);
+	expect(pc.starts).toHaveLength(2);
+	expect(pc.running.size).toBe(1);
+	expect(await ping("a")).toBe("ok");
+	await studios.use("a", game, async (studio) => studio.markUnsaved(true));
+	await expect(studios.reopen("a", game, false)).rejects.toThrow("discard");
+	await studios.change(only().id, "show");
+	await expect(studios.reopen("a", game, true)).rejects.toThrow("screen");
+	expect(pc.starts).toHaveLength(2);
 });
 
 test("a place that keeps crashing isn't opened forever", async () => {

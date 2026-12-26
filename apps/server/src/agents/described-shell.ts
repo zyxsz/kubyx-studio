@@ -140,6 +140,45 @@ export function describe<One extends Tool>(tool: One): One {
 	};
 }
 
+/** When an agent doesn't say how long a command may take. fastsh would wait forever, and ends it at this limit instead. */
+const USUAL = 2 * 60_000;
+/** Whatever takes longer belongs into a session, which doesn't hold the agent up. */
+const MOST = 10 * 60_000;
+/** If fastsh itself doesn't answer that long after the limit, it hangs. */
+const PATIENCE = 30_000;
+
+const numberIn = (input: Record<string, unknown>, name: string) =>
+	typeof input[name] === "number" && input[name] > 0 ? input[name] : undefined;
+
+/** The same input with a limit, and how long an answer may take at most. */
+export function limit(input: Record<string, unknown>) {
+	if ("action" in input) {
+		const wait =
+			numberIn(input, "timeout_ms") ?? numberIn(input, "wait_ms") ?? 10_000;
+		return { input, wait: Math.min(wait, MOST) };
+	}
+	const timeout = Math.min(numberIn(input, "timeout_ms") ?? USUAL, MOST);
+	const jobs = Array.isArray(input.jobs) ? input.jobs : [];
+	const limited = jobs.map((job) => {
+		const own = numberIn(job ?? {}, "timeout_ms");
+		return own && own > MOST ? { ...job, timeout_ms: MOST } : job;
+	});
+	const several = Array.isArray(input.cmds) ? input.cmds.length : jobs.length;
+	const longest = Math.max(
+		timeout,
+		...limited.map((job) => numberIn(job ?? {}, "timeout_ms") ?? 0),
+	);
+	return {
+		input: {
+			...input,
+			timeout_ms: timeout,
+			...(jobs.length > 0 && { jobs: limited }),
+		},
+		// They may run one after the other.
+		wait: Math.min(longest * Math.max(1, several), 3 * MOST),
+	};
+}
+
 type Id = string | number;
 type Message = {
 	jsonrpc: "2.0";
@@ -170,12 +209,16 @@ export class DescribedShell {
 	#isClosed = false;
 	/** What Claude still waits for. */
 	readonly #asked = new Map<Id, string>();
+	readonly #timers = new Map<Id, ReturnType<typeof setTimeout>>();
+	/** The tools that run a command, and know a time limit. */
+	readonly #limited = new Set<string>();
 	/** The tools that got a description here. A tool with one of its own keeps it. */
 	readonly #described = new Set<string>();
 
 	constructor(
 		private readonly launch: Launch,
 		private readonly folder: string,
+		private readonly patience = PATIENCE,
 	) {}
 
 	async connect(transport: Transport) {
@@ -188,7 +231,34 @@ export class DescribedShell {
 
 	close() {
 		this.#isClosed = true;
+		for (const id of [...this.#timers.keys()]) this.#stopWaiting(id);
 		this.#child?.kill();
+	}
+
+	#stopWaiting(id: Id) {
+		clearTimeout(this.#timers.get(id));
+		this.#timers.delete(id);
+	}
+
+	/** fastsh ends a command at its limit. When not even that works, it's started again, so the agent goes on. */
+	#waitAtMost(id: Id, wait: number) {
+		const timer = setTimeout(() => {
+			this.#timers.delete(id);
+			if (!this.#asked.delete(id)) return;
+			this.#toClaude({
+				jsonrpc: "2.0",
+				id,
+				error: {
+					code: -32000,
+					message: `fastsh didn't answer for ${Math.round((wait + this.patience) / 1000)} seconds, so it was started again. Sessions it had are gone. Do it in smaller steps or another way, and don't just repeat it.`,
+				},
+			});
+			const child = this.#child;
+			if (!child) return;
+			this.#lose(child);
+			child.kill();
+		}, wait + this.patience);
+		this.#timers.set(id, timer);
 	}
 
 	#start() {
@@ -200,20 +270,7 @@ export class DescribedShell {
 		});
 		this.#child = child;
 		this.#rest = "";
-		const lose = () => {
-			if (this.#child !== child) return;
-			this.#child = undefined;
-			if (this.#isClosed) return;
-			// Otherwise the agent would wait forever.
-			for (const id of this.#asked.keys()) {
-				this.#toClaude({
-					jsonrpc: "2.0",
-					id,
-					error: { code: -32000, message: "fastsh stopped. Try it again." },
-				});
-			}
-			this.#asked.clear();
-		};
+		const lose = () => this.#lose(child);
 		child.on("error", lose);
 		child.on("exit", lose);
 		child.stdin.on("error", () => {});
@@ -224,6 +281,23 @@ export class DescribedShell {
 			this.#rest = lines.pop() ?? "";
 			for (const line of lines) this.#fromShell(line);
 		});
+	}
+
+	/** Whatever it still had to answer is over. The next call starts another one. */
+	#lose(child: ChildProcessWithoutNullStreams) {
+		if (this.#child !== child) return;
+		this.#child = undefined;
+		if (this.#isClosed) return;
+		// Otherwise the agent would wait forever.
+		for (const id of this.#asked.keys()) {
+			this.#stopWaiting(id);
+			this.#toClaude({
+				jsonrpc: "2.0",
+				id,
+				error: { code: -32000, message: "fastsh stopped. Try it again." },
+			});
+		}
+		this.#asked.clear();
 	}
 
 	#toShell(message: Message) {
@@ -251,7 +325,13 @@ export class DescribedShell {
 				string,
 				unknown
 			>;
-			this.#toShell({ ...message, params: { ...params, arguments: input } });
+			const name = String(params?.name);
+			const limited = this.#limited.has(name) ? limit(input) : undefined;
+			if (limited && id !== undefined) this.#waitAtMost(id, limited.wait);
+			this.#toShell({
+				...message,
+				params: { ...params, arguments: limited?.input ?? input },
+			});
 			return;
 		}
 		this.#toShell(message);
@@ -267,12 +347,19 @@ export class DescribedShell {
 		if (message.id === AGAIN) return;
 		const isAnswer = message.id !== undefined && !message.method;
 		const method = isAnswer ? this.#asked.get(message.id as Id) : undefined;
-		if (isAnswer) this.#asked.delete(message.id as Id);
+		if (isAnswer) {
+			this.#stopWaiting(message.id as Id);
+			// It was given up already.
+			if (!this.#asked.delete(message.id as Id)) return;
+		}
 		const tools = message.result?.tools;
 		if (method === "tools/list" && Array.isArray(tools)) {
 			const described = (tools as Tool[]).map((tool) => {
 				const next = describe(tool);
 				if (next !== tool) this.#described.add(tool.name);
+				if ("timeout_ms" in (tool.inputSchema?.properties ?? {})) {
+					this.#limited.add(tool.name);
+				}
 				return next;
 			});
 			this.#toClaude({
@@ -295,6 +382,8 @@ export function describedShells(launches: Map<string, Launch>, folder: string) {
 		servers[name] = {
 			type: "sdk",
 			name,
+			// Its own limits come first.
+			timeout: 4 * MOST,
 			// Claude only ever connects to it. Everything else is between the two ends.
 			instance: shell as unknown as McpSdkServerConfigWithInstance["instance"],
 		};

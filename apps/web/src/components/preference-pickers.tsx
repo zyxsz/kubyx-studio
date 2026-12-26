@@ -42,7 +42,7 @@ export const accessLooks: PickerOption<AccessMode>[] = [
 		value: "auto",
 		label: "Auto",
 		icon: AutoIcon,
-		detail: "Works in the Project, asks outside it",
+		detail: "Decides by itself what’s safe, and rarely asks",
 	},
 	{
 		value: "full",

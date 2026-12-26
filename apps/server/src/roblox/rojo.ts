@@ -367,7 +367,7 @@ export async function connectRojo(
 		now = await luau(check(port));
 	}
 	if (now === "no plugin") {
-		return "The Rojo plugin isn’t installed in Studio, so scripts from the Project’s files don’t come in.";
+		return "The Rojo plugin isn’t installed in Studio, so scripts from the Project’s files don’t come in. “rojo plugin install” installs it, and Studio loads it once the place is opened again.";
 	}
 	if (now === "connected" && !isAnew) return null;
 	try {

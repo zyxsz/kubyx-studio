@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { basename } from "node:path";
+import { readdirSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
 	type MemoryDraft,
 	type MemoryKind,
@@ -97,6 +98,20 @@ export class Memory {
 		return this.engine.isInstalled();
 	}
 
+	/** Somebody keeps memories in this Project's folder, maybe on another PC or in another copy of the app. */
+	isUsedIn({ path }: Pick<Project, "path">) {
+		const folder = join(path, ".kubyx-studio", "memories");
+		return Object.values(folders).some((name) => {
+			try {
+				return readdirSync(join(folder, name)).some((file) =>
+					file.endsWith(".md"),
+				);
+			} catch {
+				return false;
+			}
+		});
+	}
+
 	// What the user sees
 
 	async state(project: Project): Promise<MemoryState> {
@@ -133,8 +148,18 @@ export class Memory {
 		}
 	}
 
-	async setUp() {
-		if (this.isOn || this.#install.isRunning) return;
+	#settingUp: Promise<void> | undefined;
+
+	/** Whoever asks while it's being set up waits for the same one. */
+	setUp() {
+		this.#settingUp ??= this.#setUp().finally(() => {
+			this.#settingUp = undefined;
+		});
+		return this.#settingUp;
+	}
+
+	async #setUp() {
+		if (this.isOn) return;
 		this.#install = { part: 0, problem: null, isRunning: true };
 		this.#changed.request();
 		try {
@@ -355,7 +380,7 @@ export class Memory {
 	// Agents
 
 	/** What an agent hears about the memory before it starts, or undefined without one. */
-	forAgent(project: Project, isSync = false) {
+	forAgent(project: Project) {
 		if (!this.isOn) return undefined;
 		const pages = this.#pages.get(keyOf(project)) ?? [];
 		const rules = pages.filter(({ kind }) => kind === "rule");
@@ -363,9 +388,6 @@ export class Memory {
 			rules: rules.slice(0, MAX_RULES).map(({ title }) => title),
 			moreRules: Math.max(0, rules.length - MAX_RULES),
 			others: pages.length - rules.length,
-			// Until the user brought Claude's own notes over, Claude still needs them. The agent that goes through them gets
-			// them from the app, and would otherwise change their index.
-			isOnly: isSync || pages.length > 0,
 		};
 	}
 

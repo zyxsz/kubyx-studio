@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toAction } from "./claude-steps";
-import { DescribedShell, describe, planShells } from "./described-shell";
+import { DescribedShell, describe, limit, planShells } from "./described-shell";
 
 const home = mkdtempSync(join(tmpdir(), "kubyx-shell-"));
 // Windows can hold on to the folder for a moment after a shell has ended.
@@ -122,6 +122,65 @@ test("fastsh never sees the description, and starts again after it stopped", asy
 	expect((await call({ cmd: "die" })).error?.message).toContain("stopped");
 	const again = await call({ cmd: "pwd", description: "See where it is" });
 	expect(again.result?.arguments).toEqual({ cmd: "pwd" });
+	shell.close();
+});
+
+test("every command gets a time limit, and none is longer than ten minutes", () => {
+	expect(limit({ cmd: "find ." })).toEqual({
+		input: { cmd: "find .", timeout_ms: 120_000 },
+		wait: 120_000,
+	});
+	expect(limit({ cmd: "build", timeout_ms: 300_000 }).wait).toBe(300_000);
+	expect(limit({ cmd: "build", timeout_ms: 0 }).input.timeout_ms).toBe(120_000);
+	expect(limit({ cmd: "build", timeout_ms: 9e9 }).wait).toBe(600_000);
+	expect(limit({ cmds: ["a", "b", "c"] }).wait).toBe(360_000);
+	expect(
+		limit({ jobs: [{ cmd: "a", timeout_ms: 9e9 }, { cmd: "b" }] }),
+	).toMatchObject({
+		input: {
+			timeout_ms: 120_000,
+			jobs: [{ timeout_ms: 600_000 }, { cmd: "b" }],
+		},
+		wait: 1_200_000,
+	});
+	// Waiting for a session has a limit of its own already.
+	const read = { action: "read", id: "s1", timeout_ms: 170_000 };
+	expect(limit(read)).toEqual({ input: read, wait: 170_000 });
+});
+
+test("an agent goes on when fastsh itself hangs", async () => {
+	const script = join(home, "hangs.js");
+	writeFileSync(
+		script,
+		FAKE.replace("{ cmd: {} }", "{ cmd: {}, timeout_ms: {} }").replace(
+			"say({ id, result: params });",
+			'if (params.arguments.cmd !== "hang") say({ id, result: params });',
+		),
+	);
+	const shell = new DescribedShell(
+		{ command: process.execPath, args: [script], env: {} },
+		home,
+		100,
+	);
+	const waiting = new Map<number, (answer: unknown) => void>();
+	const transport: Parameters<DescribedShell["connect"]>[0] = {
+		start: async () => {},
+		send: async (answer) => waiting.get(Number(answer.id))?.(answer),
+	};
+	await shell.connect(transport);
+	let last = 0;
+	const ask = (method: string, params?: Record<string, unknown>) =>
+		new Promise<unknown>((resolve) => {
+			last += 1;
+			waiting.set(last, resolve);
+			transport.onmessage?.({ jsonrpc: "2.0", id: last, method, params });
+		});
+	const call = (cmd: string) =>
+		ask("tools/call", { name: "run", arguments: { cmd, timeout_ms: 100 } });
+	await ask("initialize", {});
+	await ask("tools/list");
+	expect(JSON.stringify(await call("hang"))).toContain("another way");
+	expect(JSON.stringify(await call("pwd"))).toContain('"cmd":"pwd"');
 	shell.close();
 });
 

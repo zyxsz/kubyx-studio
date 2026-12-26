@@ -103,6 +103,8 @@ export function claudeEnvironment(
 		CLAUDE_CODE_ARTIFACT: "0",
 		// Credits for the API are only for names Anthropic knows, and there's no 5-hour limit with a key.
 		...(!env.ANTHROPIC_API_KEY && { CLAUDE_CODE_ENTRYPOINT: NAME }),
+		// Without it, a call to somebody's MCP server may hang for a day, and the agent with it.
+		MCP_TOOL_TIMEOUT: String(5 * 60_000),
 		...env,
 		// Makes Claude say when it's really idle, see `#endOnceIdle`.
 		CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
@@ -199,6 +201,8 @@ function toServer(tools: AgentTool[]) {
 	return createSdkMcpServer({
 		name: APP_SERVER,
 		alwaysLoad: true,
+		// A question may wait for the user until tomorrow. The tools that can hang have limits of their own.
+		timeout: 7 * 24 * 60 * MINUTE,
 		tools: tools.map(({ name, description, input, rare, run }) =>
 			tool(
 				name,
@@ -318,7 +322,7 @@ export class ClaudeSession implements AgentSession {
 					fastMode: options.fast,
 					// The user decides about that, in the message box.
 					idleCompaction: false,
-					...(options.memory?.isOnly && { autoMemoryEnabled: false }),
+					...(options.hasMemory && { autoMemoryEnabled: false }),
 					// These don't even start, so what they'd tell the agent takes no room either.
 					deniedMcpServers: [
 						...studioServers("claude", options.folder, tools),
@@ -326,6 +330,7 @@ export class ClaudeSession implements AgentSession {
 						...off,
 					].map((serverName) => ({ serverName })),
 				},
+				// In Auto, Claude itself judges what's safe, also outside of the Project. The app doesn't ask on top of that.
 				permissionMode: modes[options.accessMode],
 				includePartialMessages: true,
 				forwardSubagentText: true,
@@ -353,7 +358,7 @@ export class ClaudeSession implements AgentSession {
 				}),
 				canUseTool: this.#canUseTool,
 				hooks: {
-					PreToolUse: [{ hooks: [this.#onToolStart, this.#askOutsideProject] }],
+					PreToolUse: [{ hooks: [this.#onToolStart] }],
 					PostToolUse: [{ hooks: [this.#onToolEnd] }],
 				},
 			},
@@ -418,7 +423,7 @@ export class ClaudeSession implements AgentSession {
 		}
 	}
 
-	answer(approvalId: string, answer: Answer) {
+	answer(approvalId: string, answer: Answer, isAway = false) {
 		const index = this.#pending.findIndex(
 			({ approval }) => approval.id === approvalId,
 		);
@@ -428,8 +433,9 @@ export class ClaudeSession implements AgentSession {
 			this.#denied.add(approvalId);
 			pending.resolve({
 				behavior: "deny",
-				message:
-					"The user didn't allow this. Don't try it another way. If they sent a message, follow it. Otherwise continue without it, or explain what you need.",
+				message: isAway
+					? "The user is away, so nobody can allow this now. Reach the goal in a way that needs no yes, or go on with everything else and say at the end what you left out."
+					: "The user didn't allow this. Don't try it another way. If they sent a message, follow it. Otherwise continue without it, or explain what you need.",
 			});
 		} else {
 			pending.resolve({
@@ -507,30 +513,6 @@ export class ClaudeSession implements AgentSession {
 					},
 				}
 			: {};
-	};
-
-	/** In Auto, the agent works freely in the Project, and asks before it changes files anywhere else. */
-	#askOutsideProject: HookCallback = async (input) => {
-		if (
-			this.#accessMode !== "auto" ||
-			input.hook_event_name !== "PreToolUse" ||
-			!writers.has(input.tool_name)
-		) {
-			return {};
-		}
-		const { file_path, notebook_path } = input.tool_input as Record<
-			string,
-			string | undefined
-		>;
-		const path = file_path ?? notebook_path;
-		if (!path || isInside(this.#options.folder, path)) return {};
-		return {
-			hookSpecificOutput: {
-				hookEventName: "PreToolUse",
-				permissionDecision: "ask",
-				permissionDecisionReason: "This file is outside the Project.",
-			},
-		};
 	};
 
 	#canUseTool: CanUseTool = (name, input, options) =>

@@ -12,20 +12,27 @@ import { serverUrl } from "./server-url";
 const server = serverUrl;
 const url = `${server}/trpc`;
 
+/**
+ * The web view only opens six connections to one address, for all of its windows together, and everything that's watched holds
+ * one. The seventh would wait forever without a word. So each gets an address of its own: every name that ends in
+ * ".localhost" is this PC.
+ */
+const own = Math.random().toString(36).slice(2, 8);
+let count = 0;
+const ownUrl = () => {
+	count += 1;
+	return url.replace(
+		/\/\/(localhost|127\.0\.0\.1):/,
+		`//${own}-${count}.localhost:`,
+	);
+};
+
 export const api = createTRPCClient<AppRouter>({
 	links: [
 		splitLink({
 			condition: ({ type }) => type === "subscription",
-			true: splitLink({
-				// One more would take the last connection of that name.
-				condition: ({ path }) => path === "browser.watch",
-				true: httpSubscriptionLink({
-					url: url.replace("//localhost:", "//127.0.0.1:"),
-				}),
-				false: httpSubscriptionLink({ url }),
-			}),
-			// Each answer comes as soon as it's there. The web view only opens six connections to one address, and
-			// everything that's watched holds one, so the rest uses another name for the same server.
+			true: httpSubscriptionLink({ url: ownUrl }),
+			// Each answer comes as soon as it's there.
 			false: httpBatchStreamLink({
 				url: url.replace("//localhost:", "//127.0.0.1:"),
 			}),

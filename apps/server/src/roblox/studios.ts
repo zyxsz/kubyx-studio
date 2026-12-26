@@ -100,6 +100,8 @@ const defaultTimes = {
 	startPlay: 2 * MINUTE,
 	/** A game may take 30 seconds to close, and a little more. */
 	closeGame: 45 * SECOND,
+	/** A place that isn't open may still be loading for this long. */
+	loadPlace: 20 * SECOND,
 	/** So long the app waits for that when it closes. */
 	endGame: 6 * SECOND,
 	poll: 500,
@@ -178,6 +180,8 @@ type Window = {
 	known: Set<string>;
 	/** Rojo is being connected again in a Studio that was open already. */
 	connecting?: Promise<void>;
+	/** Its place is being opened again. */
+	reopening?: Promise<void>;
 };
 
 type Listed = {
@@ -205,6 +209,9 @@ const isNotThere = (text: string) =>
 	/is not connected|No Roblox Studio instances/i.test(text);
 /** Play is just starting or stopping. The call never reached Studio, so it can be made again. */
 const isBetween = (text: string) => /Target is not reachable/i.test(text);
+
+/** Studio runs, but shows its start page. The place was closed, or it's still on its way on a slow PC. */
+const isPlaceGone = (text: string) => /^\W*Place is not open/i.test(text);
 
 /** Plays the way a test does. Studio's own tool for it stays stuck once a start got lost. */
 const START_PLAY = `task.spawn(function()
@@ -463,6 +470,24 @@ export class Studios {
 				text: answer.text.replace(/^sabuiltin_\S*?:\d+: /gm, ""),
 			};
 		}
+		if (
+			answer.failed &&
+			isPlaceGone(answer.text) &&
+			name !== "open_place" &&
+			!window.isStartPage
+		) {
+			// The call never ran, so it can be made again.
+			if (!window.reopening && tries < 4) {
+				window.reopening = this.#openAgain(window).finally(() => {
+					window.reopening = undefined;
+				});
+			}
+			if (window.reopening) {
+				await window.reopening;
+				return this.call(window, name, input, timeoutMs, 4);
+			}
+			throw this.#lost(window, "Studio lost its place, so the app closed it.");
+		}
 		if (!answer.failed || tries >= 4) return answer;
 		if (isBetween(answer.text)) {
 			await pause(this.#times.poll);
@@ -475,6 +500,78 @@ export class Studios {
 			throw this.#froze(window);
 		}
 		return answer;
+	}
+
+	/** Gets the place back into a Studio that runs without it. */
+	async #openAgain(window: Window) {
+		const { target, isManaged } = window;
+		if (!isManaged) {
+			throw new Error(
+				`“${target.name}” isn't open anymore in the user's own Studio. Ask them to open it, or to close that Studio.`,
+			);
+		}
+		if (await this.#isPlaceThere(window)) return;
+		this.#tell(window, "Opening the place again");
+		await this.#openPlace(window);
+		await this.#isPlaceThere(window);
+		window.isUnsaved = false;
+		this.setState(window, "ready");
+		this.#save();
+	}
+
+	/** Gives a place that's still loading some time. */
+	async #isPlaceThere(window: Window) {
+		const giveUp = Date.now() + this.#times.loadPlace;
+		do {
+			const { text } = await Promise.race([
+				this.link.call(
+					"execute_luau",
+					{
+						studio_id: window.studioId,
+						datamodel_type: "Edit",
+						code: "return true",
+					},
+					this.#times.signOfLife,
+				),
+				window.gone,
+			]);
+			if (!isPlaceGone(text)) return true;
+			await Promise.race([pause(this.#times.poll), window.gone]);
+		} while (Date.now() < giveUp);
+		return false;
+	}
+
+	/** Closes the Studio of a place and opens it again, such as for a plugin that's new. The agent keeps it. */
+	async reopen(threadId: string, target: Target, isDiscarding: boolean) {
+		await this.use(threadId, target, async () => {
+			const window = this.#windows.get(keyOf(target));
+			if (!window?.isManaged) {
+				throw new Error(
+					"The user opened this Studio, so only they can close it.",
+				);
+			}
+			if (window.isShown) {
+				throw new Error(
+					"The user has this Studio on their screen right now. Ask them first.",
+				);
+			}
+			if ((window.isUnsaved || window.wasShown) && !isDiscarding) {
+				throw new Error(
+					"The place may have changes that aren't saved. Save it with studio_save first, or say `discard` if they aren't needed.",
+				);
+			}
+			await this.#restart(window, "This Studio was opened again.");
+		});
+	}
+
+	async #restart(window: Window, why: string) {
+		this.#kill(window, true);
+		window.isUnsaved = false;
+		window.wasShown = false;
+		window.lose(new StudioLost(why));
+		Object.assign(window, newLife());
+		this.setState(window, "crashed");
+		await this.#prepare(window);
 	}
 
 	/** The game's server may still save and close, although Studio shows the place again. */
@@ -1061,7 +1158,14 @@ export class Studios {
 		if (!window.pid) return;
 		this.system.resume(window.pid);
 		this.setState(window, "ready");
-		if (await this.#findAgain(window)) return;
+		// Unused ones fall asleep, and this one was unused until now.
+		window.active += 1;
+		try {
+			if (await this.#findAgain(window)) return;
+		} finally {
+			window.active -= 1;
+			window.lastUsed = Date.now();
+		}
 		this.#froze(window);
 	}
 
@@ -1363,12 +1467,20 @@ export class Studios {
 		if (!pid || !isManaged) return;
 		switch (action) {
 			case "show":
-				if (window.state === "asleep") await this.#wake(window);
+				window.lastUsed = Date.now();
+				// Before anything else, so it doesn't fall asleep again while it wakes up.
 				window.isShown = true;
 				window.wasShown = true;
+				if (window.state === "asleep") {
+					this.system.resume(pid);
+					this.setState(window, "ready");
+				}
 				this.system.show(pid);
 				this.#save();
-				this.#connectSoon(window);
+				// The user sees it at once. Agents can use it as soon as it's connected again.
+				window.connecting = this.#findAgain(window)
+					.then((isThere) => (isThere ? this.#connect(window) : undefined))
+					.catch(() => {});
 				break;
 			case "hide":
 				window.isShown = false;
@@ -1400,17 +1512,10 @@ export class Studios {
 				this.#close(window, true);
 				break;
 			case "restart":
-				this.#kill(window, true);
-				window.isUnsaved = false;
-				window.wasShown = false;
-				window.lose(
-					new StudioLost(
-						"The user restarted this Studio. It opens again the next time you use it.",
-					),
+				await this.#restart(
+					window,
+					"The user restarted this Studio. It opens again the next time you use it.",
 				);
-				Object.assign(window, newLife());
-				this.setState(window, "crashed");
-				await this.#prepare(window);
 		}
 		this.on.changed();
 	}

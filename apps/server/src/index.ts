@@ -19,7 +19,10 @@ import {
 initLogger({ env: { service: "kubyx-studio-server" } });
 
 const origins = [...(devOrigin ? [devOrigin] : []), ...desktopOrigins];
-const hosts = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
+/** The window gives everything it watches a name of its own, such as "a1b2c3-4.localhost". They all are this PC. */
+const isOwnHost = (host: string) =>
+	host === `127.0.0.1:${PORT}` ||
+	(/^([\w-]+\.)?localhost:\d+$/.test(host) && host.endsWith(`:${PORT}`));
 
 const app = new Hono();
 
@@ -36,7 +39,7 @@ app.use(
 // host too keeps out websites that point their own domain at this computer.
 const isOwn = ({ headers }: Request) =>
 	origins.includes(headers.get("origin") ?? "") &&
-	hosts.includes(headers.get("host") ?? "");
+	isOwnHost(headers.get("host") ?? "");
 
 app.use("/trpc/*", async (c, next) => {
 	if (!isOwn(c.req.raw)) {

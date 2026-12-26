@@ -68,11 +68,27 @@ export function useConversationStore(threadId: string | null) {
 	const store = React.useMemo(() => new ConversationStore(), [threadId]);
 	React.useEffect(() => {
 		if (!threadId) return;
-		const { unsubscribe } = api.thread.watch.subscribe(
-			{ id: threadId },
-			{ onData: (event) => store.apply(event) },
-		);
-		return unsubscribe;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let stop = () => {};
+		const watch = () => {
+			const { unsubscribe } = api.thread.watch.subscribe(
+				{ id: threadId },
+				{
+					onData: (event) => store.apply(event),
+					// It would stay as it is forever otherwise, or never show at all.
+					onError: (error) => {
+						console.warn(`A Thread couldn't be watched: ${error.message}`);
+						timer = setTimeout(watch, 2000);
+					},
+				},
+			);
+			stop = unsubscribe;
+		};
+		watch();
+		return () => {
+			clearTimeout(timer);
+			stop();
+		};
 	}, [threadId, store]);
 	return store;
 }

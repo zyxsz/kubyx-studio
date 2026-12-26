@@ -148,6 +148,8 @@ import { workflowTools } from "./workflows/tools";
 import { Workflows } from "./workflows/workflows";
 
 const MINUTE = 60_000;
+/** The engine is 120 MB. On a slow connection it goes on in the background, and the next Thread has it. */
+const MEMORY_PATIENCE = MINUTE;
 const DAY = 24 * 60 * MINUTE;
 /** An agent that's done stays ready this long, so the next message starts right away. */
 const KEEP_READY = 10 * MINUTE;
@@ -1563,6 +1565,23 @@ export class KubyxStudio implements Studio {
 		for (const { id } of this.#projects) this.#folders.request(id);
 	}
 
+	/**
+	 * Makes sure an agent knows the memories before it starts. A Project that has some brings them along in its folder, so then
+	 * the engine is set up without asking. An agent without its memory is still better than one that never starts.
+	 */
+	async #prepareMemory(project: Project) {
+		const { memory } = this;
+		if (!memory) return;
+		const get = async () => {
+			if (!memory.isOn && memory.isUsedIn(project)) await this.setUpMemory();
+			await memory.ready(project);
+		};
+		await Promise.race([
+			get().catch(() => {}),
+			new Promise((resolve) => setTimeout(resolve, MEMORY_PATIENCE)),
+		]);
+	}
+
 	/** Claude's best model goes through Claude's own notes, in a Thread the user can follow. */
 	async syncMemory(projectId: string, bestPractices: boolean) {
 		const memory = this.#memory();
@@ -2500,6 +2519,11 @@ export class KubyxStudio implements Studio {
 	) {
 		const live = await this.#open(id);
 		if (live.allowed.has(tool)) return;
+		if (this.#rootOf(id).alone) {
+			throw new Error(
+				"The user is away, so nobody can allow this now. Go on with everything else, and say at the end what you left out.",
+			);
+		}
 		const answer = await this.#waitForUser(id, live, {
 			request: {
 				type: "tool",
@@ -2784,10 +2808,7 @@ export class KubyxStudio implements Studio {
 			: [];
 		const designs = await this.#designParts(id, message.designs ?? []);
 		await this.#passComments(id, message, true);
-		// An agent without its memory is better than one that never starts.
-		await this.memory
-			?.ready(this.#project(this.#get(id).projectId))
-			.catch(() => {});
+		await this.#prepareMemory(this.#project(this.#get(id).projectId));
 		const thread = this.#get(id);
 		const steered = isBusy(thread);
 		if (!fromAgent) this.#roblox?.heardFromUser(id);
@@ -2873,7 +2894,8 @@ export class KubyxStudio implements Studio {
 			...(this.#modelRoom && !isSync && { modelWay: wayOf(project) }),
 			character: role && kubyxPrompt(role),
 			...this.#serversFor(thread.provider, project),
-			memory: memory?.forAgent(project, isSync),
+			memory: memory?.forAgent(project),
+			hasMemory: memory && (memory.isOn || memory.isUsedIn(project)),
 			suggests: this.#settings.suggestPrompts && thread.origin === "user",
 			remind: () => this.#remind(id),
 			onMisuse: (tool, error) => {
@@ -2956,7 +2978,7 @@ export class KubyxStudio implements Studio {
 				return [
 					"You're on your own now. Nothing waits for the user, and the PC stays awake.",
 					accessMode !== "full" &&
-						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so some actions still wait for a yes. If the user hasn't left yet, tell them that Full Access prevents it.`,
+						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away. Find another way then. If the user hasn't left yet, tell them that Full Access prevents it.`,
 					describeUsage(this.#usage),
 				]
 					.filter(Boolean)
@@ -3147,6 +3169,11 @@ export class KubyxStudio implements Studio {
 				this.#handleSubagent(thread, live, event.id, event.event);
 				return;
 			case "approval":
+				if (event.approval && this.#rootOf(id).alone) {
+					// Nobody would answer until the morning, and the whole night would be lost.
+					live.session?.answer(event.approval.id, "deny", true);
+					return;
+				}
 				live.approval = event.approval;
 				live.channel.send(event);
 				if (event.approval) this.#setStatus(id, "needs-you");
@@ -3375,7 +3402,7 @@ export class KubyxStudio implements Studio {
 		this.#setStatus(id, "working");
 		try {
 			const project = this.#project(this.#get(id).projectId);
-			await this.memory?.ready(project).catch(() => {});
+			await this.#prepareMemory(project);
 			this.#speak(id, live, {
 				isReport: true,
 				parts: [{ type: "text", text: CONTINUE }],

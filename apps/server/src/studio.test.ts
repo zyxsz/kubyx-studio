@@ -261,6 +261,7 @@ test("the Thread that went through Claude's notes settles once every note is cov
 	studio = await open({
 		ready: async () => {},
 		setUp: async () => {},
+		isUsedIn: () => false,
 		freshNotes: async () => [{ name: "shop", about: "", text: "", sum: "" }],
 		beginSync: async (_: unknown, id: string) => {
 			syncing = id;
@@ -1359,4 +1360,19 @@ test("a Project keeps the picture the user chose, and only the newest one", asyn
 	await studio.setProjectPicture({ id, image: null });
 	expect(await pictures()).toEqual({});
 	expect(fileOf(second)).toBe(false);
+});
+
+test("while the user is away, nothing waits for a yes", async () => {
+	const { id, agent } = await start();
+	studio.setAlone(id, true);
+	agent.options.onEvent({
+		type: "approval",
+		approval: {
+			id: "a",
+			request: { type: "command", command: "rm x" },
+			canAlwaysAllow: false,
+		},
+	});
+	expect(agent.answers).toEqual(["deny"]);
+	expect((await thread(id)).status).toBe("working");
 });
