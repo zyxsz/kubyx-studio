@@ -1,14 +1,37 @@
 import { CloseDialog } from "@kubyx-studio/ui/components/close-dialog";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
-import { closeNow, onClosing } from "@/lib/desktop";
+import { useTray } from "@/lib/background";
+import {
+	hideWindow,
+	notifyUser,
+	onClosing,
+	quitNow,
+	showWindow,
+} from "@/lib/desktop";
 import { useOverview } from "@/lib/overview";
 import { useStudios } from "@/lib/studios";
 
-/** The window always closes in the end, also when the server doesn't answer. */
+/** The app always ends, also when the server doesn't answer. */
 const PATIENCE = 8000;
 
-/** Closes the Studios the app opened together with the app, and asks first if something would be lost. */
+const TOLD = "told-background";
+
+/** The first time, it isn't clear that the app is still there. */
+function tellOnce() {
+	if (localStorage.getItem(TOLD)) return;
+	localStorage.setItem(TOLD, "yes");
+	void notifyUser({
+		title: "Kubyx Studio is still running",
+		line: "Your agents go on. Click its icon beside the clock to open it again, or right-click it for more.",
+		thread: null,
+	});
+}
+
+/**
+ * Closing the window leaves the app running beside the clock, unless the user doesn't want that. When it really ends, the
+ * Studios it opened close too, and it asks first if something would be lost.
+ */
 export function Closing() {
 	const [isAsking, setIsAsking] = React.useState(false);
 	const [closing, setClosing] = React.useState<"save" | "discard" | null>(null);
@@ -21,6 +44,7 @@ export function Closing() {
 			hasChanges: isUnsaved || wasShown || isShown,
 			isUsed: threadId !== null,
 		}));
+	const { background, continueWork } = useOverview().settings;
 	const mustAsk = studios.some(
 		({ hasChanges, isUsed }) => hasChanges || isUsed,
 	);
@@ -30,24 +54,30 @@ export function Closing() {
 			api.roblox.leave.mutate({ save: false }).catch(() => {}),
 			new Promise((resolve) => setTimeout(resolve, PATIENCE)),
 		]);
-		await closeNow();
+		await quitNow();
 	};
-	const begin = () => {
+	const quit = () => {
 		if (closing) return;
-		if (mustAsk) setIsAsking(true);
-		else if (studios.length > 0) void leave();
-		else void closeNow();
+		if (mustAsk) {
+			setIsAsking(true);
+			void showWindow();
+		} else if (studios.length > 0) void leave();
+		else void quitNow();
 	};
-	const latest = React.useRef(begin);
-	latest.current = begin;
-	React.useEffect(() => onClosing(() => latest.current()), []);
+	const close = React.useEffectEvent(() => {
+		if (!background) return quit();
+		void hideWindow();
+		tellOnce();
+	});
+	React.useEffect(() => onClosing(() => close()), []);
+	useTray(quit);
 
 	return (
 		<CloseDialog
 			open={isAsking}
 			onCancel={() => setIsAsking(false)}
 			studios={studios}
-			continues={useOverview().settings.continueWork}
+			continues={continueWork}
 			closing={closing}
 			onClose={async (how) => {
 				setClosing(how);
@@ -56,7 +86,7 @@ export function Closing() {
 					const isSaved = await attempt(
 						api.roblox.leave.mutate({ save: true }).then(() => true),
 					);
-					if (isSaved) await closeNow();
+					if (isSaved) await quitNow();
 				}
 				// Still here, so something couldn't be saved.
 				setClosing(null);

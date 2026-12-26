@@ -127,7 +127,7 @@ export class DesignRoom {
 
 	close() {
 		this.designs.close();
-		this.stills.close();
+		return this.stills.close();
 	}
 
 	/** What a running Design asks for, below `/design`. */

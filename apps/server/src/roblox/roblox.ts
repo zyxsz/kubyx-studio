@@ -255,7 +255,7 @@ export class Roblox {
 			latestRojo(),
 			this.store.projects(),
 		]);
-		const folders = new Map(projects.map(({ id, path }) => [id, path]));
+		const folders = new Map(projects.shown.map(({ id, path }) => [id, path]));
 		this.#folders = folders;
 		const wanted = new Map<string, Versions["rojo"][number]>();
 		for (const { projectId, rojo: file } of this.#places) {
@@ -1033,8 +1033,20 @@ export class Roblox {
 		);
 	}
 
-	forgetProject(projectId: string) {
-		this.#setPlaces(projectId, []);
+	/** Its places are kept, for when the Project comes back. Studios stay open, because something may be unsaved in them. */
+	hideProject(projectId: string) {
+		for (const [id, about] of this.#rojoProjects()) {
+			if (about.projectId !== projectId) continue;
+			this.#rojo.stop(id);
+			this.#studios.rojoChanged(id, false);
+		}
+		this.#folders.delete(projectId);
+		this.#send.request();
+	}
+
+	showProject({ id, path }: Project) {
+		this.#folders.set(id, path);
+		this.#send.request();
 	}
 
 	#place(project: Project, id: string) {

@@ -1405,10 +1405,43 @@ export type Approval = {
 	canAlwaysAllow: boolean;
 };
 
-export type Usage = {
+/** One of a plan's limits. All of them count at the same time. */
+export type UsageWindow = {
+	/** Stays the same whenever it's read again. */
+	id: string;
+	kind: "session" | "weekly" | "monthly";
+	/** Only this model counts here. */
+	model?: string;
 	/** From 0 to 1. */
 	used: number;
 	resetsAt: number | null;
+	/** How long it lasts from one reset to the next. */
+	minutes: number;
+};
+
+/** Resets the Provider gave away, to use whenever a limit is in the way. */
+export type BankedResets = {
+	count: number;
+	kinds: {
+		/** What it refills. `model` is the limit that only one model has. */
+		clears: "session" | "weekly" | "all" | "model";
+		count: number;
+		/** When the first of them is gone. */
+		expiresAt: number | null;
+	}[];
+};
+
+export type Usage = {
+	/** From 0 to 1, of the limit that matters most right now. */
+	used: number;
+	resetsAt: number | null;
+	/** The shortest first, and those of one model last. */
+	windows: UsageWindow[];
+	/** Such as "Pro". */
+	plan: string | null;
+	/** Null when nobody could say. */
+	resets: BankedResets | null;
+	readAt: number;
 };
 
 export const threadWidths = ["comfortable", "wide", "full"] as const;
@@ -1516,6 +1549,12 @@ export type Settings = {
 	suggestPrompts: boolean;
 	/** Agents that were working when the app closed go on when it opens again. */
 	continueWork: boolean;
+	/** Closing the window leaves the app running, with its icon beside the clock. */
+	background: boolean;
+	/** Windows shows a notification when an agent asks something. */
+	notifiesAsks: boolean;
+	/** And when a Thread is over. */
+	notifiesDone: boolean;
 	/** Agents write down what could be better about the app, and it counts what goes wrong with its tools. */
 	autoFeedback: boolean;
 };
@@ -1598,6 +1637,9 @@ export const defaultSettings: Settings = {
 	titleInstructions: "",
 	suggestPrompts: true,
 	continueWork: true,
+	background: true,
+	notifiesAsks: true,
+	notifiesDone: true,
 	autoFeedback: true,
 };
 
@@ -1666,6 +1708,8 @@ export type Overview = {
 	threads: Thread[];
 	models: Model[];
 	usage: Partial<Record<Provider, Usage>>;
+	/** Pictures the user chose for their Projects, by the Project's id. */
+	projectPictures: Record<string, string>;
 	settings: Settings;
 	/** Whether each Provider can be used. Missing while it's being checked. */
 	signedIn: Partial<Record<Provider, boolean>>;
@@ -1769,6 +1813,8 @@ export const inputs = {
 	}),
 	id: z.object({ id }),
 	openProject: z.object({ path: z.string().min(1).max(1000) }),
+	/** Without an image, it has the picture of its game again. */
+	projectPicture: z.object({ id: z.uuid(), image: upload.nullable() }),
 	createProject: z.object({
 		name: z.string().trim().min(1).max(60),
 		/** Where its folder goes. Left out, it's next to the other games. */
@@ -2086,6 +2132,9 @@ export const inputs = {
 			titleInstructions: z.string().trim().max(2000),
 			suggestPrompts: z.boolean(),
 			continueWork: z.boolean(),
+			background: z.boolean(),
+			notifiesAsks: z.boolean(),
+			notifiesDone: z.boolean(),
 			autoFeedback: z.boolean(),
 			blender: z.string().trim().max(1000),
 			font,

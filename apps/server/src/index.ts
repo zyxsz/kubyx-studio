@@ -1,10 +1,11 @@
 import { trpcServer } from "@hono/trpc-server";
 import { appRouter } from "@kubyx-studio/api/routers/index";
+import { installed } from "@kubyx-studio/db/installed";
 import { initLogger } from "evlog";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { LanguageLink } from "./editor/editor";
-import { desktopOrigins, ENV } from "./env.server";
+import { desktopOrigins, devOrigin } from "./env.server";
 import {
 	attachments,
 	designs,
@@ -17,7 +18,7 @@ import {
 
 initLogger({ env: { service: "kubyx-studio-server" } });
 
-const origins = [ENV.CORS_ORIGIN, ...desktopOrigins];
+const origins = [...(devOrigin ? [devOrigin] : []), ...desktopOrigins];
 const hosts = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 
 const app = new Hono();
@@ -81,8 +82,11 @@ if (models) app.route("/model", models.routes());
 
 app.get("/", (c) => c.text("OK"));
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-	process.on(signal, () => studio.close().finally(() => process.exit(0)));
+const close = () => void studio.close().finally(() => process.exit(0));
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, close);
+// The window of the installed app closed. Windows has no signal for that.
+if (installed) {
+	process.stdin.on("end", close).on("close", close).resume();
 }
 
 export default {

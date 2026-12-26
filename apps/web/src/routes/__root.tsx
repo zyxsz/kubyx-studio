@@ -22,8 +22,10 @@ import { ModelsProvider } from "@/lib/models-3d";
 import { OverviewProvider } from "@/lib/overview";
 import { PlaytestOverlay } from "@/lib/playtest-overlay";
 import { StudiosProvider } from "@/lib/studios";
+import { useThreadAlerts } from "@/lib/thread-alerts";
 import { WorkProvider } from "@/lib/work";
 import { WorkflowsProvider } from "@/lib/workflows";
+import { NewProjectPage } from "@/new-project/page";
 import { Welcome } from "@/welcome/welcome";
 
 /** The first part of an address, for everything that isn't a Thread. */
@@ -74,24 +76,27 @@ function Root() {
 							<WorkflowsProvider>
 								<ModelsProvider>
 									<Welcome>
-										<Shell
-											threadId={threadId ?? null}
-											page={page}
-											placeId={placeId}
-											playtestId={playtestId}
-											issueId={issueId}
-											planId={planId}
-											designId={designId}
-											modelId={modelId}
-											groupId={groupId}
-											workflowId={workflowId}
-										/>
+										<NewProjectPage isOpen={first === "new"}>
+											<Shell
+												threadId={threadId ?? null}
+												page={page}
+												placeId={placeId}
+												playtestId={playtestId}
+												issueId={issueId}
+												planId={planId}
+												designId={designId}
+												modelId={modelId}
+												groupId={groupId}
+												workflowId={workflowId}
+											/>
+										</NewProjectPage>
 									</Welcome>
 								</ModelsProvider>
 							</WorkflowsProvider>
 						</MemoryProvider>
 					</WorkProvider>
 					<Closing />
+					<ThreadAlerts />
 					<PlaytestOverlay />
 				</StudiosProvider>
 			</OverviewProvider>
@@ -99,6 +104,11 @@ function Root() {
 			<Toaster />
 		</UiProvider>
 	);
+}
+
+function ThreadAlerts() {
+	useThreadAlerts();
+	return null;
 }
 
 function Starting() {

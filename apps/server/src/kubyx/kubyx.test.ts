@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
+import { claudeWindows, mergeUsage } from "../agents/usage";
 import {
 	appSkills,
 	describeUsage,
@@ -71,8 +72,16 @@ test("a skill the user tags reaches every agent, unless it's the user's own", as
 test("usage reads like a sentence", () => {
 	expect(describeUsage({})).toBe("");
 	expect(
-		describeUsage({ claude: { used: 0.137, resetsAt: null }, codex: null }),
-	).toBe("Claude: 14% of its limit is used.");
+		describeUsage({
+			claude: mergeUsage(undefined, {
+				windows: claudeWindows({
+					five_hour: { utilization: 13.7, resets_at: null },
+					seven_day: { utilization: 21, resets_at: null },
+				}),
+			}),
+			codex: null,
+		}),
+	).toBe("Claude used 14% of its 5-hour limit, 21% of its weekly limit.");
 });
 
 test("the 3D skill has the part for how this Project makes its models", async () => {

@@ -25,7 +25,6 @@ import type {
 	McpServer,
 	Skill,
 	StepStatus,
-	Usage,
 } from "@kubyx-studio/api/contract";
 import { isInside, shortPath } from "../files";
 import { TRAIL } from "../trail/trail";
@@ -46,6 +45,13 @@ import { toAction, toLiveEdit, toProposal, withResult } from "./claude-steps";
 import { describedShells, planShells } from "./described-shell";
 import { studioServers } from "./studio-servers";
 import { Transcript } from "./transcript";
+import {
+	claudePlan,
+	claudeWindow,
+	claudeWindows,
+	readClaudeResets,
+	type UsageNews,
+} from "./usage";
 
 const modes: Record<AccessMode, PermissionMode> = {
 	ask: "default",
@@ -65,16 +71,42 @@ const ANSWER = "SubagentHandback";
 /** Claude's own way to start a subagent. */
 const starters = new Set(["Agent", "Task"]);
 
-/** Without what this app's own parent may have left behind, when it was started from inside Claude Code. */
-function environment() {
-	const {
-		CLAUDECODE: _,
-		CLAUDE_CODE_ENTRYPOINT: __,
-		CLAUDE_CODE_SESSION_ID: ___,
-		...rest
-	} = process.env;
-	// Makes Claude say when it's really idle, see `#endOnceIdle`.
-	return { ...rest, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" };
+/** What Claude Code hands down to everything it starts. It's about that one session, and would confuse another. */
+const HANDED_DOWN = [
+	"CLAUDECODE",
+	"CLAUDE_CODE_ENTRYPOINT",
+	"CLAUDE_CODE_SESSION_ID",
+	"CLAUDE_CODE_CHILD_NOTES_DIR",
+	"CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS",
+	"CLAUDE_CODE_MESSAGING_SOCKET",
+	"CLAUDE_CODE_MESSAGING_TOKEN",
+	"CLAUDE_CODE_TASK_LIST_ID",
+	"CLAUDE_AGENT_SDK_VERSION",
+	"CLAUDE_PROJECT_DIR",
+];
+
+/**
+ * What this app calls itself to Claude. Under the SDK's own name, `sdk-ts`, the same work takes up to three times as much
+ * of the 5-hour limit: github.com/pingdotgg/t3code/issues/24649
+ */
+const NAME = "kubyx-studio";
+
+/** The variables Claude starts with. What the user set on purpose stays. */
+export function claudeEnvironment(
+	from: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+	const env = { ...from };
+	// Only when this app was started from inside Claude Code. Otherwise the user set them on purpose.
+	if (env.CLAUDECODE) for (const name of HANDED_DOWN) delete env[name];
+	return {
+		// Under any name but the SDK's, Claude loads its tools for artifacts: 13,000 tokens nobody needs here.
+		CLAUDE_CODE_ARTIFACT: "0",
+		// Credits for the API are only for names Anthropic knows, and there's no 5-hour limit with a key.
+		...(!env.ANTHROPIC_API_KEY && { CLAUDE_CODE_ENTRYPOINT: NAME }),
+		...env,
+		// Makes Claude say when it's really idle, see `#endOnceIdle`.
+		CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+	};
 }
 
 /** The SDK can take a message back, but doesn't list it among its types yet. */
@@ -86,7 +118,7 @@ const IDLE = 2000;
 const MINUTE = 60_000;
 
 const shared = {
-	env: environment(),
+	env: claudeEnvironment(),
 	// The user's own Claude settings, skills and CLAUDE.md files keep working.
 	settingSources: ["user", "project", "local"],
 	allowDangerouslySkipPermissions: true,
@@ -643,11 +675,9 @@ export class ClaudeSession implements AgentSession {
 					message.rate_limit_info;
 				const resets = resetsAt ? resetsAt * 1000 : null;
 				if (status === "rejected") this.#limitResetsAt = resets;
-				if (rateLimitType === "five_hour" && utilization !== undefined) {
-					this.#options.onEvent({
-						type: "usage",
-						usage: { used: utilization, resetsAt: resets },
-					});
+				const windows = claudeWindow(rateLimitType, utilization, resets);
+				if (windows.length > 0) {
+					this.#options.onEvent({ type: "usage", usage: { windows } });
 				}
 				return;
 			}
@@ -992,21 +1022,33 @@ function toRequest(
 	};
 }
 
-/** The five-hour limit. Not every account has one, and this part of the SDK may change without notice. */
-async function readUsage(source: Query): Promise<Usage | null> {
+/** The plan's limits. Not every account has them, and this part of the SDK may change without notice. */
+async function readUsage(source: Query): Promise<UsageNews | null> {
 	try {
-		const { rate_limits } =
-			await source.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET();
-		const limit = rate_limits?.five_hour;
-		if (!limit || limit.utilization === null) return null;
-		return {
-			used: limit.utilization / 100,
-			resetsAt: limit.resets_at ? Date.parse(limit.resets_at) : null,
-		};
+		const { rate_limits, subscription_type } =
+			await source.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+				skipBehaviors: true,
+			});
+		const windows = claudeWindows(rate_limits ?? {});
+		return windows.length > 0
+			? { windows, isAll: true, plan: claudePlan(subscription_type) }
+			: null;
 	} catch {
 		return null;
 	}
 }
+
+/** With the banked resets, which take a request of their own. */
+async function readAllUsage(source: Query): Promise<UsageNews | null> {
+	const [usage, resets] = await Promise.all([
+		readUsage(source),
+		readClaudeResets(),
+	]);
+	return usage && { ...usage, resets };
+}
+
+export const claudeUsage = (folder: string) =>
+	ask(folder, { settingSources: [] }, readAllUsage);
 
 /** Opus 5.5 is here because it can run in Fast, and the newest Opus can't. */
 const favorites = ["opus", "claude-opus-5-5", "sonnet", "haiku", "fable"];
@@ -1064,7 +1106,7 @@ export const discoverClaude = (folder: string): Promise<Discovery> =>
 						hasFast: canBeFast && (model.supportsFastMode ?? false),
 					};
 				}),
-				usage: await readUsage(source),
+				usage: await readAllUsage(source),
 			};
 		},
 	);

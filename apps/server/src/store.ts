@@ -41,8 +41,21 @@ export class Store {
 		return next;
 	}
 
-	projects(): Promise<Project[]> {
-		return this.db.select().from(projects);
+	/** The ones the user removed are apart. Nothing of them is lost, so they can come back. */
+	async projects(): Promise<{ shown: Project[]; removed: Project[] }> {
+		const all = await this.db.select().from(projects);
+		const gone = new Set(await this.value<string[]>("removedProjects"));
+		return {
+			shown: all.filter(({ id }) => !gone.has(id)),
+			removed: all.filter(({ id }) => gone.has(id)),
+		};
+	}
+
+	saveRemoved(all: Project[]) {
+		return this.saveValue(
+			"removedProjects",
+			all.map(({ id }) => id),
+		);
 	}
 
 	saveProject(project: Project) {
@@ -51,12 +64,6 @@ export class Store {
 				.insert(projects)
 				.values(project)
 				.onConflictDoUpdate({ target: projects.id, set: project }),
-		);
-	}
-
-	deleteProject(id: string) {
-		return this.#write(() =>
-			this.db.delete(projects).where(eq(projects.id, id)),
 		);
 	}
 

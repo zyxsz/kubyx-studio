@@ -55,7 +55,6 @@ import {
 	type ThreadEvent,
 	type ToolGroup,
 	type Upload,
-	type Usage,
 	type WorkRef,
 } from "@kubyx-studio/api/contract";
 import type { AgentEdit } from "@kubyx-studio/api/editor";
@@ -79,6 +78,7 @@ import { toParts, toPlainText } from "./agents/message";
 import { cleanSuggestion, suggestNext, writeTitle } from "./agents/short-texts";
 import { studioServers } from "./agents/studio-servers";
 import { toStopped } from "./agents/transcript";
+import { mergeUsage, type UsageNews } from "./agents/usage";
 import type { Attachments } from "./attachments";
 import { lookAtFolder } from "./bring/old-folder";
 import { BrowserLink } from "./browser/link";
@@ -211,6 +211,9 @@ const noRoblox = () => refuse("Roblox isn’t available here.");
 
 const isBusy = ({ status }: SavedThread) =>
 	status === "working" || status === "needs-you";
+
+/** How long agents get to stop before their Project is removed. */
+const STOPS_WITHIN = 4000;
 
 const missing = (what: string) =>
 	new TRPCError({
@@ -394,6 +397,9 @@ export class KubyxStudio implements Studio {
 	readonly edits = new Channel<AgentEdit>();
 	readonly #changed = throttle(() => this.#overview.send(this.#state()), 40);
 	#projects: Overview["projects"] = [];
+	/** Out of sight until their folder is opened again. Their Threads, issues, places and playtests are kept. */
+	#removed: Overview["projects"] = [];
+	#pictures: Overview["projectPictures"] = {};
 	#models: Overview["models"] = [];
 	#usage: Overview["usage"] = {};
 	#isAwake = false;
@@ -460,9 +466,12 @@ export class KubyxStudio implements Studio {
 		);
 		studio.#settings = await store.settings();
 		useBlender(studio.#settings.blender);
-		studio.#projects = await store.projects();
+		const { shown, removed } = await store.projects();
+		studio.#projects = shown;
+		studio.#removed = removed;
+		studio.#pictures = (await store.value("projectPictures")) ?? {};
 		studio.#feedback = await FeedbackBox.open(store, VERSION, () => [
-			...studio.#projects.map(({ name }) => name),
+			...[...studio.#projects, ...studio.#removed].map(({ name }) => name),
 			...(studio.#roblox?.places ?? []).map(({ name }) => name),
 		]);
 		studio.#roblox = await openRoblox?.(() => studio.#changed.request());
@@ -470,7 +479,7 @@ export class KubyxStudio implements Studio {
 		studio.#room = openRoom?.({
 			changed: () => studio.#changed.request(),
 			projects: () => studio.#projects,
-			places: () => studio.#roblox?.places ?? [],
+			places: () => studio.#places(),
 		});
 		studio.#modelRoom = openModels?.({
 			changed: () => studio.#changed.request(),
@@ -503,7 +512,7 @@ export class KubyxStudio implements Studio {
 			attachments,
 			{
 				changed: () => studio.#changed.request(),
-				places: () => studio.#roblox?.places ?? [],
+				places: () => studio.#places(),
 				about: (place) => studio.#aboutPlaytest(place),
 				title: (projectId, text) => studio.#titleFor(projectId, text),
 			},
@@ -523,14 +532,17 @@ export class KubyxStudio implements Studio {
 		const usage = (await store.value<Overview["usage"]>("usage")) ?? {};
 		for (const provider of providers) {
 			const last = usage[provider];
-			// A limit that was reset since then says nothing anymore.
-			if ((last?.resetsAt ?? 0) > Date.now()) studio.#usage[provider] = last;
+			// A limit that was reset since then says nothing anymore. An earlier version only kept one of them.
+			if (last?.windows && (last.resetsAt ?? 0) > Date.now()) {
+				studio.#usage[provider] = last;
+			}
 		}
 		for (const thread of await store.threads()) {
 			studio.#threads.set(thread.id, thread);
 		}
 		const going: string[] = [];
 		for (const thread of [...studio.#threads.values()]) {
+			if (studio.#isRemoved(thread)) continue;
 			if (isBusy(thread) || isPaused(thread)) {
 				if (await studio.#recover(thread)) going.push(thread.id);
 			}
@@ -562,11 +574,13 @@ export class KubyxStudio implements Studio {
 		for (const live of this.#live.values()) (await live).session?.close();
 		for (const agent of Object.values(this.agents)) agent.close?.();
 		this.#playtests.close();
-		this.#room?.close();
-		this.#modelRoom?.close();
-		this.pages?.close();
 		this.#roblox?.close();
 		this.memory?.close();
+		await Promise.all([
+			this.#room?.close(),
+			this.#modelRoom?.close(),
+			this.pages?.close(),
+		]);
 	}
 
 	watchBrowser(signal: AbortSignal) {
@@ -613,15 +627,19 @@ export class KubyxStudio implements Studio {
 		return {
 			projects: this.#projects.toSorted((a, b) => b.openedAt - a.openedAt),
 			threads: [...this.#threads.values()]
+				.filter((thread) => !this.#isRemoved(thread))
 				.map(({ sessionId: _, owesReport: __, ...thread }) => thread)
 				.sort((a, b) => b.statusSince - a.statusSince),
 			models: this.#models,
 			usage: this.#usage,
+			projectPictures: this.#pictures,
 			settings: this.#settings,
 			signedIn: this.#signedIn,
-			places: this.#roblox?.places ?? [],
+			places: this.#places(),
 			robloxKey: this.#roblox?.key ?? null,
-			playtests: this.#playtests.list(),
+			playtests: this.#playtests
+				.list()
+				.filter((playtest) => !this.#isRemoved(playtest)),
 			workRevision: this.#issues.revision,
 			designRevision: this.#room?.designs.revision ?? 0,
 			modelRevision: this.#modelRoom?.models.revision ?? 0,
@@ -630,6 +648,16 @@ export class KubyxStudio implements Studio {
 	}
 
 	// Projects
+
+	#isRemoved({ projectId }: { projectId: string }) {
+		return this.#removed.some(({ id }) => id === projectId);
+	}
+
+	#places() {
+		return (this.#roblox?.places ?? []).filter(
+			(place) => !this.#isRemoved(place),
+		);
+	}
 
 	projectsFolder() {
 		return join(dirname(dataFolder), "projects");
@@ -704,9 +732,10 @@ export class KubyxStudio implements Studio {
 		const folder = resolve(path);
 		const info = await stat(folder).catch(() => null);
 		if (!info?.isDirectory()) throw refuse("This folder doesn’t exist.");
-		const known = this.#projects.find(
-			(project) => project.path.toLowerCase() === folder.toLowerCase(),
-		);
+		const isIt = ({ path }: Project) =>
+			resolve(path).toLowerCase() === folder.toLowerCase();
+		const removed = this.#removed.find(isIt);
+		const known = this.#projects.find(isIt) ?? removed;
 		const project = {
 			id: known?.id ?? newId(),
 			name: known?.name ?? basename(folder),
@@ -717,7 +746,12 @@ export class KubyxStudio implements Studio {
 			project,
 			...this.#projects.filter(({ id }) => id !== project.id),
 		];
+		if (removed) this.#removed = this.#removed.filter((one) => one !== removed);
 		await this.store.saveProject(project);
+		if (removed) {
+			await this.store.saveRemoved(this.#removed);
+			this.#roblox?.showProject(project);
+		}
 		this.#changed.request();
 		// What others found out about it comes first.
 		void this.#folders.open(project).then(() => this.#lookForPlaces(project));
@@ -726,6 +760,7 @@ export class KubyxStudio implements Studio {
 		const files = await readdir(folder).catch(() => []);
 		return {
 			...project,
+			isBack: removed !== undefined,
 			newNotes: notes?.length ?? 0,
 			asksModelWay:
 				!known && this.#modelRoom !== undefined && wayOf(project) === null,
@@ -1655,22 +1690,50 @@ export class KubyxStudio implements Studio {
 		return this.#roblox?.servedFile(token);
 	}
 
-	async forgetProject(id: string) {
+	async setProjectPicture({ id, image }: { id: string; image: Upload | null }) {
+		this.#project(id);
+		const { [id]: before, ...others } = this.#pictures;
+		if (image) await this.attachments.save([image]);
+		this.#pictures = image ? { ...others, [id]: image.id } : others;
+		await this.store.saveValue("projectPictures", this.#pictures);
+		this.#changed.request();
+		if (before && before !== image?.id) await this.attachments.remove([before]);
+	}
+
+	/** Takes a Project out of the app. Nothing is deleted: opening its folder again brings everything back. */
+	async removeProject(id: string) {
+		const project = this.#project(id);
+		const own = () =>
+			[...this.#threads.values()].filter(({ projectId }) => projectId === id);
+		const isActive = (thread: SavedThread) =>
+			isBusy(thread) || thread.status === "waiting";
+		for (const thread of own()) {
+			if (isActive(this.#get(thread.id))) {
+				await this.stop(thread.id).catch(() => {});
+			}
+		}
+		// What they did last is still written down.
+		const since = Date.now();
+		while (own().some(isActive) && Date.now() - since < STOPS_WITHIN) {
+			await Bun.sleep(50);
+		}
+		for (const { id } of own()) {
+			clearTimeout(this.#timers.get(id));
+			const live = await this.#live.get(id);
+			if (live) {
+				clearTimeout(live.closing);
+				live.session?.close();
+				live.session = undefined;
+			}
+			if (isActive(this.#get(id))) this.#setStatus(id, "idle");
+		}
+		this.#projects = this.#projects.filter((one) => one.id !== id);
+		this.#removed = [...this.#removed, project];
+		await this.store.saveRemoved(this.#removed);
 		this.#folders.forget(id);
 		this.#room?.forget(id);
 		this.#designUse.delete(id);
-		for (const thread of [...this.#threads.values()]) {
-			if (thread.projectId !== id) continue;
-			(await this.#live.get(thread.id))?.session?.close();
-			clearTimeout(this.#timers.get(thread.id));
-			this.#live.delete(thread.id);
-			this.#threads.delete(thread.id);
-		}
-		this.#projects = this.#projects.filter((project) => project.id !== id);
-		this.#roblox?.forgetProject(id);
-		this.#playtests.forgetProject(id);
-		this.#issues.forgetProject(id);
-		await this.store.deleteProject(id);
+		this.#roblox?.hideProject(id);
 		this.#changed.request();
 	}
 
@@ -3745,7 +3808,38 @@ export class KubyxStudio implements Studio {
 		}
 	}
 
-	#setUsage(provider: Provider, usage: Usage) {
+	/** One question at a time for each Provider. */
+	readonly #askingUsage = new Map<Provider, Promise<void>>();
+
+	async refreshUsage() {
+		await Promise.all(
+			providers.map((provider) => {
+				const agent = this.agents[provider];
+				if (!agent.usage || !this.#signedIn[provider]) return undefined;
+				const known = this.#askingUsage.get(provider);
+				if (known) return known;
+				const readAt = this.#usageReadAt.get(provider) ?? 0;
+				if (Date.now() - readAt < MINUTE) return undefined;
+				const asking = agent
+					.usage(homedir())
+					.then((news) => {
+						this.#usageReadAt.set(provider, Date.now());
+						if (news) this.#setUsage(provider, news);
+					})
+					.catch(() => {})
+					.finally(() => this.#askingUsage.delete(provider));
+				this.#askingUsage.set(provider, asking);
+				return asking;
+			}),
+		);
+	}
+
+	/** When all of it was read, and not only what an agent mentioned. */
+	readonly #usageReadAt = new Map<Provider, number>();
+
+	#setUsage(provider: Provider, news: UsageNews) {
+		const usage = mergeUsage(this.#usage[provider], news);
+		if (!usage) return;
 		this.#usage = { ...this.#usage, [provider]: usage };
 		void this.store.saveValue("usage", this.#usage);
 		this.#changed.request();
@@ -3756,7 +3850,10 @@ export class KubyxStudio implements Studio {
 			const { signedIn, models, usage } =
 				await this.agents[provider].discover(home);
 			this.#signedIn = { ...this.#signedIn, [provider]: signedIn };
-			if (usage) this.#setUsage(provider, usage);
+			if (usage) {
+				this.#usageReadAt.set(provider, Date.now());
+				this.#setUsage(provider, usage);
+			}
 			const isGone = !signedIn && provider === "codex";
 			if (models.length > 0 || isGone) {
 				const all = { claude: [], codex: [] } as Record<Provider, Model[]>;

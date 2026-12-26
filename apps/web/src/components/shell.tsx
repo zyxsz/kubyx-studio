@@ -23,6 +23,7 @@ import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import type { Asked } from "@/editor/thread-choices";
 import { api, attempt } from "@/lib/api";
+import { useAskedSettings } from "@/lib/background";
 import { carryPage } from "@/lib/browser";
 import { useBrowserAgent } from "@/lib/browser-agent";
 import { AppActionsContext } from "@/lib/contexts";
@@ -48,7 +49,6 @@ import { useThreadNews } from "@/lib/thread-news";
 import { startTour, Tours } from "@/welcome/tour";
 import { AppRail } from "./app-rail";
 import { AppSidebar, type PageName } from "./app-sidebar";
-import { BringGameDialog } from "./bring-game";
 import { Commands } from "./commands";
 import { DesignKitPage, DesignPage, DesignsPage } from "./designs-page";
 import { FileViewer } from "./file-viewer";
@@ -334,6 +334,7 @@ export function Shell({
 	});
 	appActions.current.newThread = () => void goToNew();
 	appActions.current.openSettings = () => setIsInSettings(true);
+	useAskedSettings(() => setIsInSettings(true));
 
 	return (
 		<PanelProvider value={panel}>
@@ -578,7 +579,6 @@ export function Shell({
 							</React.Suspense>
 						)}
 						<ModelWayDialog />
-						<BringGameDialog />
 						<SettingsDialog
 							open={isInSettings}
 							onOpenChange={setIsInSettings}

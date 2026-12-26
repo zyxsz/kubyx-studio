@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 const IDLE = 3 * 60_000;
 const SLOWEST_START = 20_000;
+const CLOSES_WITHIN = 2000;
 
 const places = [
 	["ProgramFiles(x86)", "Microsoft/Edge/Application/msedge.exe"],
@@ -273,9 +274,16 @@ export class HiddenBrowser {
 		}
 	}
 
-	close() {
+	/** Lets it close by itself. Ended from outside, it can leave empty windows behind in Alt+Tab. */
+	async close() {
 		clearTimeout(this.#idle);
-		void this.#running?.then(({ process }) => process.kill()).catch(() => {});
+		const starting = this.#running;
 		this.#running = undefined;
+		const running = await starting?.catch(() => undefined);
+		if (!running) return;
+		const { process, connection } = running;
+		void connection.send("Browser.close").catch(() => {});
+		await Promise.race([process.exited, Bun.sleep(CLOSES_WITHIN)]);
+		process.kill();
 	}
 }

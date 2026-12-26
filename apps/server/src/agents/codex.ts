@@ -7,7 +7,7 @@ import {
 	efforts,
 	type McpServer,
 	type Skill,
-	type Usage,
+	type UsageWindow,
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { isInside, shortPath } from "../files";
@@ -39,6 +39,13 @@ import { planShells, relayCommand } from "./described-shell";
 import type { Cut } from "./history";
 import { studioServers } from "./studio-servers";
 import { Transcript } from "./transcript";
+import {
+	type CodexLimits,
+	type CodexResets,
+	codexUsage,
+	freeAt,
+	type UsageNews,
+} from "./usage";
 
 type Json = Record<string, unknown>;
 
@@ -46,11 +53,6 @@ type CodexTurn = {
 	id: string;
 	status: "completed" | "interrupted" | "failed" | "inProgress";
 	error: { message: string; codexErrorInfo: unknown } | null;
-};
-
-type RateLimits = {
-	limitId: string | null;
-	primary: { usedPercent: number; resetsAt: number | null } | null;
 };
 
 type CodexModel = {
@@ -137,7 +139,7 @@ const CACHED = 30 * 60_000;
 class Codex implements AgentProvider {
 	readonly asksLater = true;
 	#server: Promise<CodexServer> | undefined;
-	#usage: Usage | null = null;
+	#windows: UsageWindow[] = [];
 	readonly #sessions = new Set<CodexSession>();
 	readonly #skills = new Map<string, CodexSkill[]>();
 
@@ -173,10 +175,7 @@ class Codex implements AgentProvider {
 			server.request<{ account: unknown }>("account/read", {}),
 			server.request<{ data: CodexModel[] }>("model/list", {}),
 		]);
-		const limits = await server
-			.request<{ rateLimits: RateLimits }>("account/rateLimits/read", {})
-			.catch(() => null);
-		if (limits) this.#setUsage(limits.rateLimits);
+		const usage = await this.usage();
 		return {
 			signedIn: account !== null,
 			models: data
@@ -191,7 +190,7 @@ class Codex implements AgentProvider {
 						.filter(isEffort),
 					hasFast: model.serviceTiers.some(({ id }) => id === FAST),
 				})),
-			usage: this.#usage,
+			usage,
 		};
 	}
 
@@ -272,8 +271,29 @@ class Codex implements AgentProvider {
 		return skills;
 	}
 
+	async usage(): Promise<UsageNews | null> {
+		if (!hasCodex()) return null;
+		const server = await this.server();
+		const found = await server
+			.request<{
+				rateLimits: CodexLimits;
+				rateLimitsByLimitId?: Record<string, CodexLimits>;
+				rateLimitResetCredits?: CodexResets;
+			}>("account/rateLimits/read", {})
+			.catch(() => null);
+		if (!found) return null;
+		const usage = codexUsage(
+			found.rateLimitsByLimitId?.codex ?? found.rateLimits,
+			found.rateLimitResetCredits,
+		);
+		if (usage.windows.length === 0) return null;
+		this.#windows = usage.windows;
+		return { ...usage, isAll: true };
+	}
+
+	/** When a limit that was reached is over. */
 	get resetsAt() {
-		return this.#usage?.resetsAt ?? null;
+		return freeAt(this.#windows);
 	}
 
 	close() {
@@ -285,18 +305,17 @@ class Codex implements AgentProvider {
 
 	#hear(method: string, params: Json) {
 		if (method !== "account/rateLimits/updated") return;
-		this.#setUsage(params.rateLimits as RateLimits);
+		// Only what changed.
+		const usage = codexUsage(params.rateLimits as CodexLimits);
+		if (usage.windows.length === 0) return;
+		const isNew = ({ id }: UsageWindow) =>
+			usage.windows.some((window) => window.id === id);
+		this.#windows = [
+			...usage.windows,
+			...this.#windows.filter((window) => !isNew(window)),
+		];
 		const [session] = this.#sessions;
-		if (this.#usage) session?.tell({ type: "usage", usage: this.#usage });
-	}
-
-	#setUsage({ limitId, primary }: RateLimits) {
-		// Some models have a limit of their own.
-		if (!primary || (limitId && limitId !== "codex")) return;
-		this.#usage = {
-			used: primary.usedPercent / 100,
-			resetsAt: primary.resetsAt ? primary.resetsAt * 1000 : null,
-		};
+		session?.tell({ type: "usage", usage });
 	}
 }
 

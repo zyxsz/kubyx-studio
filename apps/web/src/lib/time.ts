@@ -1,4 +1,5 @@
-import { locale } from "@kubyx-studio/ui/lib/language";
+import { locale, t } from "@kubyx-studio/ui/lib/language";
+
 /** When something was said: "17:53", "yesterday at 17:53", or "12 Dec at 17:53". */
 export function formatWhen(at: number, now = Date.now()) {
 	const date = new Date(at);
@@ -13,7 +14,7 @@ export function formatWhen(at: number, now = Date.now()) {
 	yesterday.setDate(yesterday.getDate() - 1);
 	const day =
 		dayOf(at) === yesterday.toDateString()
-			? "yesterday"
+			? t("yesterday")
 			: date.toLocaleDateString(locale(), { day: "numeric", month: "short" });
 	return `${day} at ${time}`;
 }

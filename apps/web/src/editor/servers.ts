@@ -14,7 +14,7 @@ import {
 import type { Extension, Text } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { EditorTool } from "@kubyx-studio/api/editor";
-import { ENV } from "../env";
+import { serverUrl } from "../lib/server-url";
 import { codeIn, luauSupport } from "./languages";
 
 // Language servers are heavy, so one only runs while it's needed: from the moment a file of its language is in front of
@@ -283,10 +283,7 @@ export class LanguageServers {
 
 	#wake(link: Link) {
 		link.state = "starting";
-		const address = ENV.VITE_SERVER_URL.replace(/\/$/, "").replace(
-			/^http/,
-			"ws",
-		);
+		const address = serverUrl.replace(/^http/, "ws");
 		const socket = new WebSocket(
 			`${address}/language/${this.host.projectId}/${link.tool}`,
 		);

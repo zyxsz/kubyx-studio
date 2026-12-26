@@ -11,8 +11,8 @@ import {
 	FolderIcon,
 	IssueIcon,
 	MemoryIcon,
+	NewProjectIcon,
 	NewThreadIcon,
-	OpenFolderIcon,
 	PlaceIcon,
 	PlaytestIcon,
 	SendIcon,
@@ -23,11 +23,11 @@ import {
 } from "@kubyx-studio/ui/lib/icons";
 import { useNavigate } from "@tanstack/react-router";
 import * as React from "react";
-import { askBringGame } from "@/lib/bring-game";
 import { isReady, useMemory } from "@/lib/memory";
 import { useOverview, useProject, useThreads } from "@/lib/overview";
 import { useOpenProject } from "@/lib/use-open-project";
 import { useWork } from "@/lib/work";
+import { beginNewProject } from "@/new-project/draft";
 
 /** Ctrl+K: finds Threads and Projects, and runs actions. */
 export function Commands({
@@ -146,17 +146,23 @@ export function Commands({
 						},
 						{
 							id: "open",
-							label: "Open a folder",
-							icon: OpenFolderIcon,
-							keywords: "project game switch",
-							onSelect: () => void openProject(),
+							label: "Add a game",
+							icon: NewProjectIcon,
+							keywords: "project folder open new switch",
+							onSelect: () => {
+								beginNewProject();
+								void navigate({ to: "/new" });
+							},
 						},
 						{
 							id: "bring",
 							label: "Bring a game from Roblox",
 							icon: PlaytestIcon,
 							keywords: "import port studio rojo project new structure",
-							onSelect: () => askBringGame(),
+							onSelect: () => {
+								beginNewProject({ kind: "game", step: "game" });
+								void navigate({ to: "/new" });
+							},
 						},
 						{
 							id: "issues",

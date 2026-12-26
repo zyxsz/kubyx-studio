@@ -458,13 +458,45 @@ function ThreadSettings() {
 					}
 				/>
 				<SettingRow
-					title="Continue after closing"
-					detail="Agents that were working when the app closed go on when you open it again."
+					title="Keep running in the background"
+					detail="When you close the window, agents go on and the app stays beside the clock. Right-click its icon there to quit."
 				>
 					<Switch
-						aria-label="Continue after closing"
+						aria-label="Keep running in the background"
+						checked={settings.background}
+						onCheckedChange={(background) => change({ background })}
+					/>
+				</SettingRow>
+				<SettingRow
+					title="Continue after quitting"
+					detail="Agents that were working when the app ended go on when you open it again."
+				>
+					<Switch
+						aria-label="Continue after quitting"
 						checked={settings.continueWork}
 						onCheckedChange={(continueWork) => change({ continueWork })}
+					/>
+				</SettingRow>
+			</SettingGroup>
+			<SettingGroup title="Windows notifications">
+				<SettingRow
+					title="When an agent needs you"
+					detail="It has a question, or wants to do something that needs your OK."
+				>
+					<Switch
+						aria-label="Notify when an agent needs you"
+						checked={settings.notifiesAsks}
+						onCheckedChange={(notifiesAsks) => change({ notifiesAsks })}
+					/>
+				</SettingRow>
+				<SettingRow
+					title="When a Thread finishes"
+					detail="Only once its sub-agents are done too, and while you’re not in the app."
+				>
+					<Switch
+						aria-label="Notify when a Thread finishes"
+						checked={settings.notifiesDone}
+						onCheckedChange={(notifiesDone) => change({ notifiesDone })}
 					/>
 				</SettingRow>
 			</SettingGroup>

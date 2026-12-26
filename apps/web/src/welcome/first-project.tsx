@@ -8,29 +8,34 @@ import {
 	OpenFolderIcon,
 	PlaytestIcon,
 } from "@kubyx-studio/ui/lib/icons";
+import { type Shape, shapes } from "@kubyx-studio/viewer/world/shapes";
 import * as React from "react";
 import { ChooseGame } from "@/components/choose-game";
 import { api, attempt } from "@/lib/api";
 import { pickFolder } from "@/lib/desktop";
-import { askModelWay } from "@/lib/model-way";
 import { useProject } from "@/lib/overview";
 import { useStudios } from "@/lib/studios";
 import { Choice, Lead, MainButton, Title } from "./parts";
 
-type Opened = Awaited<ReturnType<typeof api.project.open.mutate>>;
-/** How its 3D models are made is the first question in the app, once the welcome is over. */
-function askLater({ id: projectId, name, hasFiles, asksModelWay }: Opened) {
-	if (asksModelWay) askModelWay({ projectId, name, way: null, hasFiles });
-}
+export type Opened = Awaited<ReturnType<typeof api.project.open.mutate>>;
 
-/** Opens a game the user has, or makes the folder for a new one. */
+/** Opens a game the user has, makes the folder for a new one, or brings one from Roblox. */
 export function FirstProject({
+	title,
+	canStay = false,
 	onDone,
 	onBring,
+	onPoint,
 }: {
-	onDone: (isNew: boolean) => void;
-	/** The app opens, and asks which game. */
+	title: string;
+	/** Going on with the one that's open is an answer too. */
+	canStay?: boolean;
+	/** Null when it's the one that was open already. */
+	onDone: (opened: Opened | null, isNew: boolean) => void;
+	/** One from Roblox needs a few more answers. */
 	onBring: () => void;
+	/** What someone points at, for the cubes. */
+	onPoint: (shape: Shape | null) => void;
 }) {
 	const project = useProject();
 	const [isNew, setIsNew] = React.useState(false);
@@ -41,6 +46,10 @@ export function FirstProject({
 	React.useEffect(() => {
 		void api.project.home.query().then(setHome, () => {});
 	}, []);
+	const point = (shape: Shape) => ({
+		onPointerEnter: () => onPoint(shape),
+		onPointerLeave: () => onPoint(isNew ? shapes.garden : null),
+	});
 	const open = async () => {
 		const path = await attempt(pickFolder());
 		if (!path) return;
@@ -48,31 +57,30 @@ export function FirstProject({
 		const opened = await attempt(api.project.open.mutate({ path }));
 		setBusy(undefined);
 		if (!opened) return;
-		askLater(opened);
-		onDone(false);
+		onDone(opened, false);
 	};
 	const create = async () => {
 		setBusy("new");
 		const made = await attempt(api.project.create.mutate({ name, folder }));
 		setBusy(undefined);
 		if (!made) return;
-		askLater(made);
-		onDone(true);
+		onDone(made, true);
 	};
 	return (
 		<>
-			<Title>Your first game</Title>
+			<Title>{title}</Title>
 			<Lead>
 				Every game has a folder on your PC. Everything the agents make for it
 				goes in there, and it stays yours.
 			</Lead>
 			<div className="flex w-full max-w-108 flex-col gap-2.5">
-				{project && (
+				{canStay && project && (
 					<Choice
 						title={project.name}
 						detail="It’s open already. Go on with it."
 						media={<Icon icon={FolderIcon} size={18} />}
-						onClick={() => onDone(false)}
+						onClick={() => onDone(null, false)}
+						{...point(shapes.project)}
 					/>
 				)}
 				<Choice
@@ -87,6 +95,7 @@ export function FirstProject({
 						)
 					}
 					onClick={() => void open()}
+					{...point(shapes.folder)}
 				/>
 				<Choice
 					title="Start a new one"
@@ -96,6 +105,7 @@ export function FirstProject({
 					disabled={busy !== undefined}
 					media={<Icon icon={NewProjectIcon} size={18} />}
 					onClick={() => setIsNew(!isNew)}
+					{...point(shapes.garden)}
 				/>
 				<Choice
 					title="Bring one from Roblox"
@@ -103,6 +113,7 @@ export function FirstProject({
 					disabled={busy !== undefined}
 					media={<Icon icon={PlaytestIcon} size={18} />}
 					onClick={onBring}
+					{...point(shapes.places)}
 				/>
 				{isNew && (
 					<form

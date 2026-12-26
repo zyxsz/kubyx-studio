@@ -13,10 +13,10 @@ import type {
 	Skill,
 	ToolGroup,
 	TrailState,
-	Usage,
 } from "@kubyx-studio/api/contract";
 import type { z } from "zod";
 import type { Cut, History } from "./history";
+import type { UsageNews } from "./usage";
 
 // The one shape both Providers are translated into. A Thread never knows which agent it's talking to.
 
@@ -269,7 +269,7 @@ export type AgentEvent =
 	| { type: "approval"; approval: Approval | null }
 	/** `cacheUntil` is how long the Provider keeps the conversation ready, if it says so. */
 	| { type: "tokens"; used: number; limit: number; cacheUntil?: number }
-	| { type: "usage"; usage: Usage }
+	| { type: "usage"; usage: UsageNews }
 	| { type: "suggestion"; text: string }
 	/** It got to a message that was sent while it was working. */
 	| { type: "read"; id: string }
@@ -367,7 +367,7 @@ export type AgentSession = {
 export type Discovery = {
 	signedIn: boolean;
 	models: Model[];
-	usage: Usage | null;
+	usage: UsageNews | null;
 };
 
 export type AgentProvider = {
@@ -375,6 +375,8 @@ export type AgentProvider = {
 	asksLater?: boolean;
 	open(options: AgentOptions): AgentSession;
 	discover(folder: string): Promise<Discovery>;
+	/** How much of the plan is used, with everything there is to say about it. Null when there's no plan. */
+	usage?(folder: string): Promise<UsageNews | null>;
 	skills(folder: string): Promise<Skill[]>;
 	/** The MCP servers of the user's setup, whether or not the app uses them. */
 	servers?(folder: string): Promise<McpServer[]>;

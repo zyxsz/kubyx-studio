@@ -63,6 +63,36 @@ function cube(x: number, y: number, cells: number, half: number) {
 	return isLit(level, x, y) ? lit : dark;
 }
 
+/** In the corner of the icon beside the clock. */
+const marks = {
+	working: [207, 203, 216],
+	"needs-you": [245, 185, 66],
+} satisfies Record<string, Color>;
+
+/** The bare cube for beside the clock, as large as there's room, with a mark in its corner while something is going on. */
+function drawTray(size: number, mark?: keyof typeof marks) {
+	const half = Math.floor(size * 0.47);
+	const pixels = Buffer.alloc(size * size * 4);
+	const dot = Math.max(5, Math.round(size * 0.36));
+	const from = size - dot;
+	for (let y = 0; y < size; y++) {
+		for (let x = 0; x < size; x++) {
+			let color = cube(x, y, size, half);
+			if (mark) {
+				// Round, also when it's only a few pixels large, and with a clear line around it.
+				const far = Math.hypot(
+					x - from - (dot - 1) / 2,
+					y - from - (dot - 1) / 2,
+				);
+				if (far <= dot / 2) color = marks[mark];
+				else if (far <= dot / 2 + 1.1) color = undefined;
+			}
+			if (color) pixels.set([...color, 255], (y * size + x) * 4);
+		}
+	}
+	return png(size, pixels);
+}
+
 function draw(size: number, isBare = false) {
 	const known = looks[size];
 	const [cell, half] = known ?? [
@@ -179,6 +209,12 @@ save("icon.png", draw(512));
 for (const size of [30, 44, 71, 89, 107, 142, 150, 284, 310])
 	save(`Square${size}x${size}Logo.png`, draw(size));
 save("StoreLogo.png", draw(50));
+mkdirSync(`${icons}tray`, { recursive: true });
+for (const size of [16, 20, 24, 32]) {
+	save(`tray/idle-${size}.png`, drawTray(size));
+	save(`tray/working-${size}.png`, drawTray(size, "working"));
+	save(`tray/needs-you-${size}.png`, drawTray(size, "needs-you"));
+}
 // The first one is what a window shows, so it has to be a small one that's sharp.
 save("icon.ico", ico([32, 16, 20, 24, 40, 48, 64, 128, 256]));
 save(

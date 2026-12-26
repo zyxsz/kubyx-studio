@@ -40,7 +40,7 @@ Scripts that make something, such as the map, models or sounds, aren't replaced 
 ## 3. The base
 
 1. `studio_setup`, then `rokit install` and `lune run check`. In a folder that has files already, it leaves those alone, so bring them together by hand.
-2. `git init -b main` if there's no repository. If Git doesn't know a name and email, ask the user instead of inventing one.
+2. `git init -b main` if there's no repository. If Git doesn't know a name and email, ask the user. Everyone who gets the repository later sees both in every commit, so suggest an address that keeps theirs private first: GitHub's own (`<id>+<login>@users.noreply.github.com`, `gh api user` knows both) if they're signed in there, or else `<name>@localhost`.
 3. Commit the base together with `original/`. From then on the history has the whole game as it was.
 4. `studio_copy` for each place, beside its Rojo project: `copy.rbxl`, or `places/<folder>/<folder>-copy.rbxl`.
 

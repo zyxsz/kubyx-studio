@@ -5,8 +5,9 @@ import { restoreLook } from "./lib/appearance";
 import { restoreDrafts } from "./lib/drafts";
 import { Bar, Picker } from "./overlay/overlay";
 import { routeTree } from "./routeTree.gen";
+import { Tray } from "./tray/tray";
 
-// The windows over Roblox are the same page, without the app.
+// The windows over Roblox and the menu beside the clock are the same page, without the app.
 const overlay = new URLSearchParams(location.search).get("overlay");
 
 // The app opens where the user left it.
@@ -43,6 +44,8 @@ createRoot(root).render(
 		<Bar />
 	) : overlay === "capture" ? (
 		<Picker />
+	) : overlay === "tray" ? (
+		<Tray />
 	) : (
 		<RouterProvider router={router} />
 	),

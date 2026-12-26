@@ -31,6 +31,31 @@ function toBase64(blob: Blob): Promise<string> {
 	});
 }
 
+/** As large as it's ever shown, also on a sharp screen. */
+const ICON_SIDE = 256;
+
+/** The middle of a picture as a small square, ready to send. */
+export async function toIcon(file: File): Promise<Upload> {
+	const bitmap = await createImageBitmap(file);
+	const side = Math.min(bitmap.width, bitmap.height);
+	const size = Math.min(ICON_SIDE, side);
+	const canvas = new OffscreenCanvas(size, size);
+	const context = canvas.getContext("2d");
+	if (!context) throw new Error("This picture can’t be drawn.");
+	context.imageSmoothingQuality = "high";
+	const x = (bitmap.width - side) / 2;
+	const y = (bitmap.height - side) / 2;
+	context.drawImage(bitmap, x, y, side, side, 0, 0, size, size);
+	// Pictures made of pixels stay sharp.
+	const blob = await canvas.convertToBlob({ type: "image/png" });
+	return {
+		id: crypto.randomUUID(),
+		name: file.name.slice(0, 200) || "Picture",
+		type: "image/png",
+		data: await toBase64(blob),
+	};
+}
+
 /** Attached pictures, ready to send. */
 export function toUploads(images: ComposerImage[]): Promise<Upload[]> {
 	const maxBytes = Math.min(MAX_BYTES, MAX_TOTAL / images.length);

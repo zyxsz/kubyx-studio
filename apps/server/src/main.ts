@@ -1,3 +1,4 @@
+import "@kubyx-studio/db/installed";
 import { RELAY, relay } from "./agents/described-shell";
 
 // The same program does two things: it's the server, and the go-between that Codex starts for fastsh. The server is only loaded

@@ -3,10 +3,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createDb, prepareDb } from "@kubyx-studio/db";
 import { databaseUrl, dataFolder } from "@kubyx-studio/db/folder";
+import { installed } from "@kubyx-studio/db/installed";
 import {
 	ClaudeSession,
 	claudeServers,
 	claudeSkills,
+	claudeUsage,
 	discoverClaude,
 } from "./agents/claude";
 import {
@@ -33,7 +35,7 @@ import { Store } from "./store";
 import { KubyxStudio } from "./studio";
 
 /** Another one lets a second copy run beside the app, for testing. */
-export const PORT = Number(process.env.KUBYX_PORT ?? 3000);
+export const PORT = installed?.port ?? Number(process.env.KUBYX_PORT ?? 3000);
 
 await mkdir(dataFolder, { recursive: true });
 const db = createDb({ DATABASE_URL: databaseUrl() });
@@ -59,6 +61,7 @@ export const studio: KubyxStudio = await KubyxStudio.open(
 		claude: {
 			open: (options) => new ClaudeSession(options),
 			discover: discoverClaude,
+			usage: claudeUsage,
 			skills: claudeSkills,
 			servers: claudeServers,
 			history: (_folder, sessionId) => claudeHistory(sessionId),

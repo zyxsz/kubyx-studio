@@ -25,7 +25,6 @@ function Usage({
 	return (
 		<div
 			data-slot="usage"
-			title={`${names[provider]} resets ${resets}`}
 			className={cn(
 				"flex items-center gap-[9px] text-xs tabular-nums",
 				className,

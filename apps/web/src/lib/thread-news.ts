@@ -2,7 +2,6 @@ import type { ThreadStatus } from "@kubyx-studio/api/contract";
 import { dismiss, notify } from "@kubyx-studio/ui/components/sonner";
 import { useNavigate } from "@tanstack/react-router";
 import * as React from "react";
-import { alertUser } from "./desktop";
 import { useThreads } from "./overview";
 
 /** Says when a Thread you're not looking at finishes, or needs you. */
@@ -24,7 +23,6 @@ export function useThreadNews(
 		if (!known) return;
 		for (const { id, alert } of threads) {
 			if (!alert || known.get(id) === alert.id) continue;
-			void alertUser(alert.title, alert.text).catch(() => {});
 			notify(
 				{
 					title: alert.title,
@@ -55,9 +53,6 @@ export function useThreadNews(
 			const previous = known.get(id);
 			if (!previous || previous === status) continue;
 			if (previous === "needs-you") dismiss(`thread-${id}`);
-			if (status === "needs-you") {
-				void alertUser(title, "Waiting for you").catch(() => {});
-			}
 			if (id === currentId) continue;
 			if (status !== "done" && status !== "needs-you") continue;
 			// Its own Thread already says what a sub-agent does.

@@ -21,12 +21,14 @@ serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 # "unstable" allows a second webview in the window, for the browser in the side panel.
-tauri = { version = "2.13.1", features = ["unstable"] }
+tauri = { version = "2.13.1", features = ["unstable", "tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
-tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
+# Notifications that can be clicked.
+tauri-winrt-notification = "0.8"
 # The same versions Tauri uses, to mute the browser.
 webview2-com = "0.39"
 windows-core = "0.62"
@@ -34,6 +36,9 @@ windows-core = "0.62"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",

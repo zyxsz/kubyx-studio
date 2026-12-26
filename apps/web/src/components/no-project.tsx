@@ -7,13 +7,13 @@ import {
 	EmptySuggestions,
 	EmptyTitle,
 } from "@kubyx-studio/ui/components/empty";
-import { OpenFolderIcon, PlaytestIcon } from "@kubyx-studio/ui/lib/icons";
-import { askBringGame } from "@/lib/bring-game";
-import { useOpenProject } from "@/lib/use-open-project";
+import { NewProjectIcon, PlaytestIcon } from "@kubyx-studio/ui/lib/icons";
+import { useNavigate } from "@tanstack/react-router";
+import { beginNewProject } from "@/new-project/draft";
 
 /** The first thing anyone sees. */
 export function NoProject() {
-	const openProject = useOpenProject();
+	const navigate = useNavigate();
 	return (
 		<Empty className="relative pb-20">
 			<EmptyMedia icon={PlaytestIcon} />
@@ -26,18 +26,14 @@ export function NoProject() {
 			</EmptyHeader>
 			<EmptySuggestions>
 				<EmptySuggestion
-					icon={OpenFolderIcon}
-					detail="Agents work on the files inside it"
-					onClick={() => void openProject()}
+					icon={NewProjectIcon}
+					detail="A folder you have, a new one, or a game from Roblox"
+					onClick={() => {
+						beginNewProject();
+						void navigate({ to: "/new" });
+					}}
 				>
-					Open a folder
-				</EmptySuggestion>
-				<EmptySuggestion
-					icon={PlaytestIcon}
-					detail="An agent copies it into files, and puts them in order"
-					onClick={() => askBringGame()}
-				>
-					Bring a game from Roblox
+					Add a game
 				</EmptySuggestion>
 			</EmptySuggestions>
 		</Empty>

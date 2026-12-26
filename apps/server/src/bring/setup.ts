@@ -177,8 +177,8 @@ export function setupFiles({
 	places: SetupPlace[];
 }): Record<string, string> {
 	const code = layout === "single" ? "src" : "shared";
-	const fill = (text: string, values: Record<string, string> = {}) =>
-		Object.entries({ name, code, ...values }).reduce(
+	const fill = (text: string, values: Record<string, string>) =>
+		Object.entries({ code, ...values }).reduce(
 			(all, [key, value]) => all.replaceAll(`{${key}}`, value),
 			text,
 		);
@@ -273,10 +273,12 @@ indent_style = tab
 		[`${code}/common/modules/startup/Services.luau`]: services,
 		[`${code}/common/modules/net/Check.luau`]: check,
 		[`${code}/common/modules/net/RateLimit.luau`]: rateLimit,
-		"tests/Net_Test.luau": fill(netTest),
-		"lune/check.luau": fill(luneCheck),
+		"tests/Net_Test.luau": fill(netTest, {}),
+		// Without the game's name: `{name}` is Luau in there.
+		"lune/check.luau": fill(luneCheck, {}),
 		"lune/test.luau": luneTest,
 		"README.md": fill(readme, {
+			name,
 			serve: several
 				? places.map(({ folder }) => `rojo serve places/${folder}`).join("\n")
 				: "rojo serve",
@@ -287,9 +289,10 @@ ${places.map(({ folder, title }) => `| \`places/${folder}\` | Code only ${title 
 | \`src/server\` | What decides, and saves |
 | \`src/common\` | Rules, numbers and helpers for both sides |`,
 		}),
-		"AGENTS.md": fill(agents),
+		"AGENTS.md": fill(agents, { name }),
 		"CLAUDE.md": "@AGENTS.md\n",
 		"docs/architecture.md": fill(architecture, {
+			name,
 			tree: treeOf(layout, places),
 			places: several
 				? "| `places/<place>/src/server`, `client`, `common` | A folder called `Place` beside each of the three above |\n"

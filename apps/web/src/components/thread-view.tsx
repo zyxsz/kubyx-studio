@@ -66,6 +66,7 @@ import {
 	show,
 } from "@/lib/trail";
 import { useWorkflowRun } from "@/lib/workflows";
+import { WayCard } from "@/new-project/way-card";
 import { ApprovalView } from "./approval-view";
 import { BlockView } from "./conversation-items";
 import { Earlier, useNewest } from "./earlier";
@@ -660,6 +661,12 @@ export function ThreadView({
 							}}
 							onStop={stop}
 						/>
+						{threadId === null && (
+							// Out of the way, so the message box stays in the middle when it comes and goes.
+							<div className="absolute inset-x-5 top-full z-1 flex justify-center pt-4">
+								<WayCard className="max-w-124" />
+							</div>
+						)}
 						{threadId && (
 							<RewindDialog
 								threadId={threadId}

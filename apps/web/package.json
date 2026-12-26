@@ -12,7 +12,7 @@
 		"test": "bun test",
 		"tauri": "tauri",
 		"desktop:dev": "tauri dev",
-		"desktop:build": "tauri build",
+		"desktop:build": "tauri build --config src-tauri/tauri.release.conf.json",
 		"env:generate": "varlock codegen"
 	},
 	"dependencies": {
@@ -40,7 +40,6 @@
 		"@tanstack/react-router": "^1.171.0",
 		"@tauri-apps/api": "^2.13.0",
 		"@tauri-apps/plugin-dialog": "^2.4.0",
-		"@tauri-apps/plugin-notification": "^2.8.1",
 		"@tauri-apps/plugin-opener": "^2.5.0",
 		"@trpc/client": "catalog:",
 		"@trpc/server": "catalog:",

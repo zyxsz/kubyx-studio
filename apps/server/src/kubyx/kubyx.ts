@@ -300,10 +300,14 @@ export function describeUsage(
 	const parts = Object.entries(usage).flatMap(([provider, one]) => {
 		if (!one) return [];
 		const name = provider === "claude" ? "Claude" : "Codex";
-		const reset = one.resetsAt
-			? `, starts again ${new Date(one.resetsAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
-			: "";
-		return `${name}: ${Math.round(one.used * 100)}% of its limit is used${reset}.`;
+		const limits = one.windows.map(({ kind, model, used, resetsAt }) => {
+			const reset = resetsAt
+				? ` (starts again ${new Date(resetsAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })})`
+				: "";
+			const which = kind === "session" ? "5-hour" : kind;
+			return `${Math.round(used * 100)}% of its ${which} limit${model ? ` for ${model}` : ""}${reset}`;
+		});
+		return `${name} used ${limits.join(", ")}.`;
 	});
 	return parts.join(" ");
 }

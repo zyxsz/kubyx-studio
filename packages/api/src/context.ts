@@ -68,6 +68,8 @@ export type Studio = {
 	openProject(path: string): Promise<
 		Project & {
 			newNotes: number;
+			/** The user removed it before. Its Threads and everything else are here again. */
+			isBack: boolean;
 			/** It's new here, and nobody chose yet how its 3D models are made. */
 			asksModelWay: boolean;
 			/** There's already something in its folder. */
@@ -91,7 +93,11 @@ export type Studio = {
 	aboutApp(): Promise<AboutApp>;
 	/** Looks again whether each Provider is installed and signed in. */
 	checkProviders(): Promise<void>;
-	forgetProject(id: string): Promise<void>;
+	/** Asks the Providers how much of each plan is used, unless that was a moment ago. */
+	refreshUsage(): Promise<void>;
+	setProjectPicture(input: { id: string; image: Upload | null }): Promise<void>;
+	/** Stops its agents, and takes it out of the app. Nothing is deleted. */
+	removeProject(id: string): Promise<void>;
 	watchThread(id: string, signal: AbortSignal): AsyncIterable<ThreadEvent>;
 	startThread(input: StartThread): Promise<{ id: string }>;
 	send(input: Send): Promise<void>;

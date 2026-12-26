@@ -165,6 +165,7 @@ flowchart LR
 | `bun run check`       | 🧹 Formats and lints                                            |
 | `bun run check-types` | 🔎 Checks types                                                 |
 | `bun run texts`       | 🌍 Lists texts without a translation                            |
+| `bun run release`     | 📦 Makes the installer for Windows                              |
 | `bun run db:generate` | 🗃️ Makes a migration after a change in `packages/db/src/schema` |
 
 The app from source keeps its data in `~/.kubyx-studios-dev`, apart from the installed one. Set `KUBYX_DATA_FOLDER` to use another folder for tests.

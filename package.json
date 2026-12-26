@@ -42,6 +42,9 @@
 		"env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
 		"postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
 		"texts": "bun apps/web/translate/missing.ts && bun apps/web/translate/names.ts",
+		"pack": "bun scripts/pack.ts",
+		"pack:try": "bun scripts/try-packed.ts",
+		"release": "bun run --filter web desktop:build",
 		"check": "biome check --write ."
 	},
 	"dependencies": {
@@ -55,5 +58,5 @@
 		"typescript": "catalog:",
 		"varlock": "catalog:"
 	},
-	"packageManager": "bun@1.4.0"
+	"packageManager": "bun@1.4.5"
 }

@@ -7,9 +7,9 @@ import {
 	httpSubscriptionLink,
 	splitLink,
 } from "@trpc/client";
-import { ENV } from "../env";
+import { serverUrl } from "./server-url";
 
-const server = ENV.VITE_SERVER_URL.replace(/\/$/, "");
+const server = serverUrl;
 const url = `${server}/trpc`;
 
 export const api = createTRPCClient<AppRouter>({

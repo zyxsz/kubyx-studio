@@ -67,6 +67,7 @@ import { askModelWay, wayNames } from "@/lib/model-way";
 import { count, kindNames, stateOf, useModels } from "@/lib/models-3d";
 import { useProject } from "@/lib/overview";
 import { usePrepareThread } from "@/lib/work";
+import { WayCard } from "@/new-project/way-card";
 import {
 	DeleteGroupDialog,
 	DeleteModelDialog,
@@ -690,7 +691,8 @@ export function ModelBrowser({
 /** How new models are made, and the way to change it. */
 function WayButton({ way }: { way: ModelWay | null }) {
 	const project = useProject();
-	if (!project) return null;
+	// Until there's an answer, a card asks for it.
+	if (!project || !way) return null;
 	return (
 		<Button
 			variant="ghost"
@@ -704,7 +706,7 @@ function WayButton({ way }: { way: ModelWay | null }) {
 				})
 			}
 		>
-			{way ? `Made with ${wayNames[way]}` : "Blender or native code?"}
+			{`Made with ${wayNames[way]}`}
 		</Button>
 	);
 }
@@ -715,7 +717,13 @@ export function NoModels({ canStart = true }: { canStart?: boolean }) {
 	const all = useModels();
 	return (
 		<Empty>
-			<EmptyMedia icon={AssetIcon} />
+			<EmptyMedia
+				icon={AssetIcon}
+				// The question below has to fit into a small window.
+				className={cn(
+					canStart && all?.way === null && "[@media(max-height:800px)]:hidden",
+				)}
+			/>
 			<EmptyHeader>
 				<EmptyTitle>No 3D models yet</EmptyTitle>
 				<EmptyDescription>
@@ -739,6 +747,7 @@ export function NoModels({ canStart = true }: { canStart?: boolean }) {
 				</EmptySuggestions>
 			)}
 			{canStart && all && <WayButton way={all.way} />}
+			{canStart && <WayCard className="mt-2 max-w-124" />}
 		</Empty>
 	);
 }
@@ -752,7 +761,8 @@ export function ModelsPage({ groupId = null }: { groupId?: string | null }) {
 	if (all.models.length === 0 && all.groups.length === 0) return <NoModels />;
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-			<div className="mx-auto flex w-full max-w-280 px-8 pt-8 pb-14">
+			<div className="mx-auto flex w-full max-w-280 flex-col gap-7 px-8 pt-8 pb-14">
+				<WayCard />
 				<ModelBrowser
 					key={groupId ?? ""}
 					all={all}

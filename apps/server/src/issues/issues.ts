@@ -402,13 +402,4 @@ export class Issues {
 		this.#numbers[projectId] = last;
 		void this.store.saveValue("issueNumbers", this.#numbers);
 	}
-
-	forgetProject(projectId: string) {
-		for (const { id, projectId: from } of [...this.#issues.values()]) {
-			if (from === projectId) this.#issues.delete(id);
-		}
-		for (const { id, projectId: from } of [...this.#plans.values()]) {
-			if (from === projectId) this.#plans.delete(id);
-		}
-	}
 }

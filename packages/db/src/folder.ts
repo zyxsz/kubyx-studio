@@ -1,8 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-
-/** The window of the installed app says so when it starts the server. */
-const isInstalled = process.env.NODE_ENV === "production";
+import { installed } from "./installed";
 
 /**
  * Everything the app keeps for the user. The app from source has a folder of its own, so a change to the database that isn't
@@ -10,7 +8,7 @@ const isInstalled = process.env.NODE_ENV === "production";
  */
 export const USER_FOLDER = join(
 	homedir(),
-	isInstalled ? ".kubyx-studios" : ".kubyx-studios-dev",
+	installed ? ".kubyx-studios" : ".kubyx-studios-dev",
 	"data",
 );
 

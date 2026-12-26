@@ -315,12 +315,6 @@ export class Playtests {
 		);
 	}
 
-	forgetProject(projectId: string) {
-		for (const { id, projectId: from } of [...this.#all.values()]) {
-			if (from === projectId) this.#all.delete(id);
-		}
-	}
-
 	/** Everything an agent needs to act on the comments, each with its picture right after it. */
 	async toParts(ref: PlaytestRef): Promise<MessagePart[]> {
 		const playtest = this.#all.get(ref.id);

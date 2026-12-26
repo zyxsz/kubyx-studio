@@ -567,7 +567,7 @@ export class ModelRoom {
 	close() {
 		for (const stop of this.#stops) stop.abort();
 		this.models.close();
-		this.#browser.close();
+		return this.#browser.close();
 	}
 
 	/** What the app's window and the hidden browser ask for, below `/model`. */

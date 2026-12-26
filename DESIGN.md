@@ -172,7 +172,14 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 - 2026-12-25: Each page explains itself the first time it's opened: a few pictures of cubes with one or two sentences, then a light on the real button to begin with. Settings › Info brings the welcome and the tours back.
 
 - 2026-12-25: Pressing Next while the cubes are still on their way takes them straight to the next shape. The cubes have their own clock, so a busy PC slows them down instead of skipping what they do.
-- 2026-12-25: “Bring a game from Roblox” is one window: the games on the left, everything to decide on the right, with a good answer chosen for each, so it can be started right away.
+- 2026-12-25: Adding a game is a page of its own (`/new`), in the direction of the welcome: one question for each step, and the cubes show what someone points at. Both share `welcome/stage.tsx`. It remembers every answer, so whoever closes the app halfway goes on there. How 3D models are made is asked until there's an answer or a “Decide later”. Changing it later is a small window with the same choices.
+- 2026-12-25: “Decide later” leaves the question in sight. Until it’s answered, the start page and the 3D page have a card with the cubes, and every other page has a small row at the bottom of the sidebar, never both. It leads to the same step on `/new`, and back to where the user was. The user’s request.
+- 2026-12-25: A Project can be removed from the app, in the Projects window: a button below, or a right click on its row. No file is deleted, and its Threads, issues, places and playtests are kept, so adding the folder again (or “Bring it back” right after) restores all of it. The question names the folder, and its button isn’t red, because nothing is lost. The user’s request.
+- 2026-12-25: Closing the window leaves the app running beside the clock, and a setting turns that off. The icon is the bare cube, drawn for each size, with a lavender dot while agents work and an amber one when someone needs the user. A left click opens the app.
+- 2026-12-25: A right click on the icon opens a menu of our own: the cube and what’s going on, up to five Threads with those that need the user first, each plan’s limits in one line, and New Thread, Settings and Quit. It opens where the pointer is, not where Windows says the icon is, because the user’s taskbar is another program’s, at the top.
+- 2026-12-25: The plans in the sidebar are a Peek: pointing shows every limit, a click keeps it open. A line in each meter shows where even use would be, and “Used up around …” only shows when that’s before the reset. Banked resets are plain lines, never boxes.
+- 2026-12-25: Windows’ notifications only come while the user isn’t in the app: when an agent asks, when a Thread is over with all its sub-agents, at a usage limit, and when an agent calls `notify_user`. They say which question or what came out, and a click opens the Thread.
+- 2026-12-25: A Project can have a picture of its own, by a click on the one in the Projects window. Otherwise it has its game’s.
 
 ## Open questions
 

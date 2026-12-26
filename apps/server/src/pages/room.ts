@@ -138,6 +138,6 @@ export class PageRoom {
 	}
 
 	close() {
-		this.#browser.close();
+		return this.#browser.close();
 	}
 }

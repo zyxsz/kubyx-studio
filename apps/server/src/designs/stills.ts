@@ -145,6 +145,6 @@ export class Stills {
 	}
 
 	close() {
-		this.browser.close();
+		return this.browser.close();
 	}
 }

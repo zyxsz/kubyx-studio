@@ -1,5 +1,6 @@
-import { providers, type Thread } from "@kubyx-studio/api/contract";
+import { providers } from "@kubyx-studio/api/contract";
 import { Kbd } from "@kubyx-studio/ui/components/kbd";
+import { Peek } from "@kubyx-studio/ui/components/peek";
 import { PixelIcon } from "@kubyx-studio/ui/components/pixel-icon";
 import {
 	ProjectSwitcher,
@@ -15,6 +16,7 @@ import {
 	ThreadList,
 } from "@kubyx-studio/ui/components/sidebar";
 import { Usage } from "@kubyx-studio/ui/components/usage";
+import { UsageBreakdown } from "@kubyx-studio/ui/components/usage-breakdown";
 import {
 	NewThreadIcon,
 	RestoreIcon,
@@ -27,7 +29,9 @@ import { useBegun } from "@/lib/drafts";
 import { isBusy, useOverview, useProject, useThreads } from "@/lib/overview";
 import type { QuietThread } from "@/lib/overview-store";
 import { formatReset } from "@/lib/time";
+import { plansOf } from "@/lib/usage";
 import { useWork } from "@/lib/work";
+import { WayRow } from "@/new-project/way-card";
 import { ProjectImage, ProjectsDialog } from "./projects-dialog";
 import { ThreadContextMenu } from "./thread-menu";
 
@@ -283,6 +287,7 @@ export function AppSidebar({
 	top: React.ReactNode;
 }) {
 	const { usage } = useOverview();
+	const plans = plansOf(usage);
 	const project = useProject();
 	const navigate = useNavigate();
 	const begun = useBegun();
@@ -310,21 +315,34 @@ export function AppSidebar({
 				</SidebarItem>
 			</nav>
 			<Threads threadId={threadId} />
-			{(usage.claude || usage.codex) && (
-				<SidebarFooter>
-					{providers.map((provider) => {
-						const plan = usage[provider];
-						return (
-							plan && (
-								<Usage
-									key={provider}
-									provider={provider}
-									used={plan.used}
-									resets={plan.resetsAt ? formatReset(plan.resetsAt) : ""}
-								/>
-							)
-						);
-					})}
+			{/* The start page and the 3D page have a card for it. */}
+			{(threadId || (page && page !== "3d")) && <WayRow />}
+			{plans.length > 0 && (
+				<SidebarFooter className="px-0 pt-1.5">
+					<Peek
+						label="How much of your plans is used"
+						side="right"
+						onOpen={() =>
+							void api.settings.refreshUsage.mutate().catch(() => {})
+						}
+						card={<UsageBreakdown plans={plans} />}
+						className="h-auto w-full flex-col items-stretch gap-2 rounded-xl px-[11px] py-2 text-left"
+						cardClassName="w-84 p-4"
+					>
+						{providers.map((provider) => {
+							const plan = usage[provider];
+							return (
+								plan && (
+									<Usage
+										key={provider}
+										provider={provider}
+										used={plan.used}
+										resets={plan.resetsAt ? formatReset(plan.resetsAt) : ""}
+									/>
+								)
+							);
+						})}
+					</Peek>
 				</SidebarFooter>
 			)}
 		</Sidebar>

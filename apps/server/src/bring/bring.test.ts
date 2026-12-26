@@ -157,10 +157,13 @@ test("the base has everything its own files name", () => {
 		});
 		const all = Object.values(files).join("\n");
 		const texts = Object.entries(files)
-			.filter(([path]) => /\.md$|Net_Test|check\.luau$/.test(path))
+			.filter(([path]) => path.endsWith(".md"))
 			.map(([, text]) => text)
 			.join("\n");
 		expect(texts).not.toMatch(/\{(name|code|serve|folders|tree|places)\}/);
+		// `{name}` is Luau in the scripts. Only the folder of the code is filled in there.
+		expect(all).not.toContain("{code}");
+		expect(files["lune/check.luau"]).toContain("`{folder}/{name}`");
 		expect(files["wally.toml"]).toContain('"game/ilha-dos-pets"');
 		const projects = Object.keys(files).filter((path) =>
 			path.endsWith("default.project.json"),

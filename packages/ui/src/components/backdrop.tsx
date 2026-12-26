@@ -1,3 +1,4 @@
+import { useAsleep } from "@kubyx-studio/ui/lib/asleep";
 import type { ToBackdrop } from "@kubyx-studio/ui/lib/backdrop.worker";
 import { onResize } from "@kubyx-studio/ui/lib/on-resize";
 import { cellOf, type Scene } from "@kubyx-studio/ui/lib/scenes";
@@ -17,7 +18,7 @@ function tell(message: ToBackdrop, transfer: Transferable[] = []) {
 
 /** Pixels behind the page. It fills its parent, which must be positioned. */
 export function Backdrop({
-	scene,
+	scene: wanted,
 	name,
 	className,
 }: {
@@ -25,6 +26,8 @@ export function Backdrop({
 	name: string;
 	className?: string;
 }) {
+	const isAsleep = useAsleep();
+	const scene = isAsleep ? { ...wanted, isMoving: false } : wanted;
 	const host = React.useRef<HTMLDivElement>(null);
 	const id = React.useRef(0);
 	const latest = React.useRef(scene);

@@ -767,7 +767,249 @@ const ready: Shape = (() => {
 	};
 })();
 
+// ---- How 3D models are made
+
+const stand = (x: number, wide: number): Cube[] =>
+	boxes([
+		[x - wide - 1, -3, -wide - 1, wide * 2 + 3, 1, wide * 2 + 3, "ink"],
+		[x - wide, -2, -wide, wide * 2 + 1, 1, wide * 2 + 1, "stone"],
+		[x - wide + 1, -1, -wide + 1, wide * 2 - 1, 1, wide * 2 - 1, "cloud"],
+	]);
+
+/** A soft, round character, as someone would model it. Its cubes are small, so it has real curves. */
+function softPet(scale: number, part: string): Cube[] {
+	const cubes: Cube[] = [];
+	const wide = 13;
+	const isIn = (x: number, y: number, z: number) => {
+		const head = Math.hypot(x / 13, (y - 13) / 11.6, z / 12) <= 1;
+		// Two ears, each a small egg that leans outward.
+		const ear = [-1, 1].some(
+			(side) =>
+				Math.hypot(
+					(x - side * (8 + (y - 22) * 0.18)) / 3.6,
+					(y - 23.5) / 5.4,
+					z / 2.8,
+				) <= 1,
+		);
+		return head || ear;
+	};
+	for (let x = -wide; x <= wide; x++) {
+		for (let y = 0; y <= 30; y++) {
+			for (let z = -wide; z <= wide; z++) {
+				if (!isIn(x, y, z)) continue;
+				const isHidden =
+					isIn(x + 1, y, z) &&
+					isIn(x - 1, y, z) &&
+					isIn(x, y + 1, z) &&
+					isIn(x, y - 1, z) &&
+					isIn(x, y, z + 1) &&
+					isIn(x, y, z - 1);
+				if (isHidden) continue;
+				const isFace = z > 5;
+				const side = Math.abs(x);
+				const isEye =
+					isFace &&
+					side >= 4 &&
+					side <= 6 &&
+					y >= 12 &&
+					y <= 16 &&
+					!(side !== 5 && (y === 12 || y === 16));
+				const isGlint = isEye && y >= 14 && y <= 15 && x === (x > 0 ? 6 : -4);
+				const isCheek = isFace && side >= 8 && side <= 10 && y >= 9 && y <= 10;
+				const isMouth = isFace && y === 9 && side <= 1;
+				const isNose = isFace && (y === 11 || y === 12) && side <= 1;
+				const isMuzzle = isFace && Math.hypot(x / 4.4, (y - 9.6) / 3) <= 1;
+				const isEar = y > 21 && side > 4 && z > 0.5 && y < 28;
+				cubes.push({
+					x: x * scale,
+					y: y * scale,
+					z: z * scale,
+					size: scale,
+					part,
+					color: isGlint
+						? "white"
+						: isEye || isMouth
+							? "ink"
+							: isCheek || isNose || isEar
+								? "rose"
+								: isMuzzle || y < 4
+									? "cloud"
+									: "violet",
+				});
+			}
+		}
+	}
+	return cubes;
+}
+
+/** Lines of a script, in the air. */
+const script = (x: number, y: number, z: number): Cube[] => {
+	const lines: [indent: number, words: [wide: number, color: Color][]][] = [
+		[
+			0,
+			[
+				[3, "violet"],
+				[5, "cloud"],
+			],
+		],
+		[
+			2,
+			[
+				[4, "sky"],
+				[2, "gold"],
+				[3, "ash"],
+			],
+		],
+		[
+			2,
+			[
+				[2, "violet"],
+				[6, "cloud"],
+			],
+		],
+		[
+			4,
+			[
+				[5, "grass"],
+				[2, "gold"],
+			],
+		],
+		[
+			4,
+			[
+				[3, "sky"],
+				[4, "cloud"],
+			],
+		],
+		[2, [[4, "rose"]]],
+		[0, [[2, "violet"]]],
+	];
+	return lines.flatMap(([indent, words], line) => {
+		let at = indent;
+		return words.flatMap(([wide, color]) => {
+			const start = at;
+			at += wide + 1;
+			return Array.from({ length: wide }, (_, index) => ({
+				x: x + (start + index) * 0.8,
+				y: y - line * 1.5,
+				z,
+				size: 0.8,
+				color,
+				part: `line-${line}`,
+			}));
+		});
+	});
+};
+
+/** A tree of whole blocks, and what a script draws best: the same thing many times. */
+const blockTree = (x: number, tall: number, part?: string): Cube[] =>
+	boxes([
+		[x - 1, 0, -1, 3, 4, 3, "wood", part],
+		[x - 5, 4, -5, 11, 3, 11, "moss", part],
+		[x - 4, 7, -4, 9, 3, 9, "grass", part],
+		[x - 3, 10, -3, 7, 3, 7, "moss", part],
+		...(tall > 3
+			? ([
+					[x - 2, 13, -2, 5, 3, 5, "grass", part],
+					[x, 16, 0, 1, 2, 1, "gold", part],
+				] satisfies Box[])
+			: []),
+	]);
+
+const float = (time: number, late = 0) => Math.sin(time * 1.3 + late) * 0.45;
+
+/** Blender: a soft character that looks around. */
+const blender: Shape = {
+	cubes: [...stand(0, 9), ...softPet(0.66, "pet")],
+	size: 31,
+	middle: [0, 7.5, 0],
+	from: { around: 0.45, above: 0.3 },
+	pivots: { pet: [0, 0, 0] },
+	move: (part, time) =>
+		part === "pet"
+			? {
+					turn: Math.sin(time * 0.7) * 0.55 + 0.25,
+					y: Math.max(0, Math.sin(time * 1.7)) ** 6 * 1.6,
+				}
+			: undefined,
+};
+
+/** Native code: a script writes, and what it says stands beside it. */
+const code: Shape = {
+	cubes: [...stand(6, 8), ...blockTree(6, 4, "tree"), ...script(-18, 13, 3)],
+	size: 35,
+	middle: [-1, 6.5, 0],
+	from: { around: 0.45, above: 0.3 },
+	pivots: { tree: [6.5, 0, 0.5] },
+	move: (part, time) => {
+		if (part === "tree") return { turn: Math.sin(time * 0.5) * 0.4 };
+		const line = Number(part.slice(5));
+		return {
+			y: float(time, line * 0.5) * 0.6,
+			// The line that's being written comes a little closer.
+			z: Math.floor(time * 1.6) % 7 === line ? 1.2 : 0,
+		};
+	},
+};
+
+/** Both beside each other, as long as nobody chose. */
+const either: Shape = {
+	cubes: [
+		...stand(-10, 7),
+		...at(softPet(0.5, "pet"), -9.5, 0, 0.5),
+		...stand(10, 7),
+		...blockTree(10, 4, "tree"),
+	],
+	size: 37,
+	middle: [0, 7, 0],
+	from: { around: 0.42, above: 0.3 },
+	pivots: { pet: [-9.5, 0, 0.5], tree: [10.5, 0, 0.5] },
+	move: (part, time) =>
+		part === "pet"
+			? { turn: Math.sin(time * 0.7) * 0.4 + 0.2 }
+			: part === "tree"
+				? { turn: Math.sin(time * 0.5) * 0.35 }
+				: undefined,
+};
+
+/** A folder with a game that looks out of it. */
+const folder: Shape = {
+	cubes: whole(
+		boxes([
+			[-12, -7, -3, 24, 16, 1, "clay"],
+			[-12, 9, -3, 9, 2, 1, "clay"],
+			[-12, -8, -3, 24, 1, 7, "earth"],
+			[-12, -7, 3, 24, 11, 1, "sand"],
+			[-10, -5, 4, 7, 2, 1, "white"],
+			[-9, -4, -1, 16, 16, 1, "white", "sheet"],
+			[-7, 8, 0, 9, 1, 1, "ash", "sheet"],
+			[-7, 6, 0, 12, 1, 1, "cloud", "sheet"],
+		]),
+		at(
+			whole(ground(4, 3), tree(-1, -1, 2)).map((cube) => cube),
+			5,
+			9,
+			1,
+			"game",
+		),
+	),
+	size: 38,
+	middle: [0, 3, 0],
+	from: { around: 0.5, above: 0.3 },
+	pivots: { game: [5, 9, 1], sheet: [0, 0, 0] },
+	move: (part, time) =>
+		part === "game"
+			? { y: float(time) * 1.6 + 1, turn: time * 0.4 }
+			: part === "sheet"
+				? { y: float(time, 1) }
+				: undefined,
+};
+
 export const shapes = {
+	blender,
+	code,
+	either,
+	folder,
 	land: island(0),
 	garden: island(1),
 	shop: island(2),

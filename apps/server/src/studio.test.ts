@@ -1295,3 +1295,68 @@ test("agents can send feedback about the app until the user turns it off", async
 	await studio.writeFeedback("idea", "Themes");
 	expect((await studio.feedback()).reports).toHaveLength(2);
 });
+
+test("a removed Project stops its agents, and comes back with everything when its folder is opened again", async () => {
+	const { id, agent } = await start();
+	await settle();
+	const [project] = (await look((signal) => studio.overview(signal))).projects;
+	if (!project) throw new Error("no project");
+	await studio.createIssue({
+		projectId: project.id,
+		planId: null,
+		title: "Doors",
+		spec: "",
+		priority: "none",
+	});
+	await studio.removeProject(project.id);
+	expect(agent.isClosed).toBe(true);
+	const isGone = async () => {
+		const { projects, threads } = await look((signal) =>
+			studio.overview(signal),
+		);
+		return projects.length === 0 && threads.length === 0;
+	};
+	expect(await isGone()).toBe(true);
+	expect(existsSync(folder)).toBe(true);
+	// Also after the app was closed.
+	await studio.close();
+	studio = await open();
+	expect(await isGone()).toBe(true);
+
+	const back = await studio.openProject(folder);
+	expect(back).toMatchObject({ id: project.id, isBack: true });
+	expect(await thread(id)).toMatchObject({ status: "idle" });
+	expect((await items(id)).some((item) => item.kind === "user")).toBe(true);
+	expect((await studio.work(project.id)).issues).toMatchObject([
+		{ title: "Doors" },
+	]);
+	expect((await studio.openProject(folder)).isBack).toBe(false);
+	await studio.close();
+	studio = await open();
+	expect(await isGone()).toBe(false);
+});
+
+test("a Project keeps the picture the user chose, and only the newest one", async () => {
+	const { id } = await studio.openProject(folder);
+	const pictures = async () =>
+		(await look((signal) => studio.overview(signal))).projectPictures;
+	const image = () => ({
+		id: randomUUID(),
+		name: "icon.png",
+		type: "image/png" as const,
+		data: "aGk=",
+	});
+	const fileOf = (picture: { id: string }) =>
+		existsSync(join(folder, "attachments", `${picture.id}.png`));
+	const [first, second] = [image(), image()];
+	await studio.setProjectPicture({ id, image: first });
+	await studio.setProjectPicture({ id, image: second });
+	expect(await pictures()).toEqual({ [id]: second.id });
+	expect([fileOf(first), fileOf(second)]).toEqual([false, true]);
+	await studio.close();
+	studio = await open();
+	expect(await pictures()).toEqual({ [id]: second.id });
+	await studio.setProjectPicture({ id, image: null });
+	expect(await pictures()).toEqual({});
+	expect(fileOf(second)).toBe(false);
+});

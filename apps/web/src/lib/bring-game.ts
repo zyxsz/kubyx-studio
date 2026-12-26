@@ -1,25 +1,6 @@
 import type { ModelWay, OldFolder } from "@kubyx-studio/api/contract";
 import { t, tt } from "@kubyx-studio/ui/lib/language";
-import * as React from "react";
 import { wayNames } from "./model-way";
-
-let isAsked = false;
-const listeners = new Set<() => void>();
-
-/** Opens the window that brings a game from Roblox into a Project, from anywhere in the app. */
-export function askBringGame(next = true) {
-	isAsked = next;
-	for (const tell of listeners) tell();
-}
-
-export const useAskedGame = () =>
-	React.useSyncExternalStore(
-		(tell) => {
-			listeners.add(tell);
-			return () => listeners.delete(tell);
-		},
-		() => isAsked,
-	);
 
 export type Structure = "ask" | "single" | "several";
 

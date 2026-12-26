@@ -28,9 +28,12 @@ export const appRouter = router({
 		create: publicProcedure
 			.input(inputs.createProject)
 			.mutation(({ ctx, input }) => ctx.studio.createProject(input)),
-		forget: publicProcedure
+		setPicture: publicProcedure
+			.input(inputs.projectPicture)
+			.mutation(({ ctx, input }) => ctx.studio.setProjectPicture(input)),
+		remove: publicProcedure
 			.input(inputs.id)
-			.mutation(({ ctx, input }) => ctx.studio.forgetProject(input.id)),
+			.mutation(({ ctx, input }) => ctx.studio.removeProject(input.id)),
 		skills: publicProcedure
 			.input(inputs.skills)
 			.query(({ ctx, input }) =>
@@ -518,6 +521,9 @@ export const appRouter = router({
 		about: publicProcedure.query(({ ctx }) => ctx.studio.aboutApp()),
 		checkProviders: publicProcedure.mutation(({ ctx }) =>
 			ctx.studio.checkProviders(),
+		),
+		refreshUsage: publicProcedure.mutation(({ ctx }) =>
+			ctx.studio.refreshUsage(),
 		),
 		change: publicProcedure
 			.input(inputs.settings)

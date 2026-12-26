@@ -11,14 +11,20 @@ function Peek({
 	label,
 	card,
 	onOpen,
+	side = "bottom",
+	align = "end",
 	className,
+	cardClassName,
 	children,
 }: {
 	label: string;
 	card: React.ReactNode;
 	/** Each time the card shows up. */
 	onOpen?: () => void;
+	side?: "bottom" | "right";
+	align?: "center" | "end";
 	className?: string;
+	cardClassName?: string;
 	children: React.ReactNode;
 }) {
 	const [isPointed, setIsPointed] = React.useState(false);
@@ -81,9 +87,9 @@ function Peek({
 			</TooltipTrigger>
 			<TooltipContent
 				ref={content}
-				side="bottom"
-				align="end"
-				className="w-76 max-w-none rounded-2xl p-3.5"
+				side={side}
+				align={align}
+				className={cn("w-76 max-w-none rounded-2xl p-3.5", cardClassName)}
 			>
 				{card}
 			</TooltipContent>

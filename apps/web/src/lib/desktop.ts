@@ -1,21 +1,70 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
-import { sendNotification } from "@tauri-apps/plugin-notification";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 
 // What only the desktop window can do. In a normal browser, which is only used for development, there are simple stand-ins.
 
 export const isDesktop = isTauri();
 
-/** Tells the user something while they look at another window: with a Windows notification, and on the taskbar. */
-export async function alertUser(title: string, body: string) {
-	if (!isDesktop || document.hasFocus()) return;
-	sendNotification({ title, body });
-	await getCurrentWindow().requestUserAttention(
-		UserAttentionType.Informational,
+/** One of Windows' own notifications. A click on it opens the Thread. */
+export async function notifyUser(notice: {
+	title: string;
+	line: string;
+	text?: string;
+	thread: string | null;
+}) {
+	if (!isDesktop) return console.info("Notification", notice);
+	await invoke("app_notify", notice).catch((error) =>
+		console.warn(`Windows didn't show a notification: ${error}`),
 	);
 }
+
+export type TrayAct = {
+	name: "open" | "new" | "thread" | "settings" | "quit";
+	thread: string | null;
+};
+
+/** Something was chosen in the menu beside the clock, or a notification was clicked. */
+export function onTrayAct(run: (act: TrayAct) => void) {
+	if (!isDesktop) return () => {};
+	const listening = listen<TrayAct>("tray-act", ({ payload }) => run(payload));
+	return () => void listening.then((stop) => stop());
+}
+
+/** The icon beside the clock, and what it says when someone points at it. */
+export function showInTray(
+	look: "idle" | "working" | "needs-you",
+	text: string,
+) {
+	if (isDesktop) void invoke("tray_look", { look, text });
+}
+
+/** What only the menu beside the clock does. In a browser it's just open. */
+export const trayMenu = {
+	isAlwaysOpen: !isDesktop,
+	act: (name: TrayAct["name"], thread?: string) =>
+		isDesktop
+			? void invoke("tray_act", { name, thread })
+			: console.info("Chosen", name, thread),
+	close: () => isDesktop && void invoke("tray_close"),
+	resize: (height: number) =>
+		isDesktop && void invoke("tray_resize", { height }),
+	/** Says on which side of the icon it opened, and null when it closed. */
+	onChange(run: (side: "below" | "above" | null) => void) {
+		if (!isDesktop) return () => {};
+		const listening = [
+			listen<boolean>("tray-open", ({ payload }) =>
+				run(payload ? "below" : "above"),
+			),
+			listen("tray-closed", () => run(null)),
+		];
+		return () => {
+			for (const one of listening) void one.then((stop) => stop());
+		};
+	},
+};
 
 export async function pickFolder(title?: string): Promise<string | null> {
 	if (!isDesktop) return window.prompt("Path of the folder");
@@ -46,7 +95,7 @@ export const windowActions = {
 
 let closing: (() => void) | undefined;
 
-/** Runs instead of closing the window, however the user closes it. `closeNow` closes it then. */
+/** Runs instead of closing the window, however the user closes it. */
 export function onClosing(run: () => void) {
 	closing = run;
 	const listening = isDesktop
@@ -61,8 +110,25 @@ export function onClosing(run: () => void) {
 	};
 }
 
-export async function closeNow() {
-	if (isDesktop) await getCurrentWindow().destroy();
+/** Ends the app, with everything that belongs to it. */
+export async function quitNow() {
+	if (isDesktop) await invoke("app_quit");
+}
+
+/** Closes the window. The app goes on beside the clock. */
+export async function hideWindow() {
+	if (isDesktop) await invoke("app_hide");
+}
+
+/** Whether there's a window right now, or only the icon beside the clock. */
+export function onShown(run: (isShown: boolean) => void) {
+	if (!isDesktop) return () => {};
+	const listening = listen<boolean>("app-shown", ({ payload }) => run(payload));
+	return () => void listening.then((stop) => stop());
+}
+
+export async function showWindow() {
+	if (isDesktop) await invoke("app_show");
 }
 
 export function openOutside(url: string) {
