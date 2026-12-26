@@ -1,6 +1,7 @@
 import { CloseDialog } from "@kubyx-studio/ui/components/close-dialog";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
+import { installAndRestart, onRestart, stayOpen } from "@/lib/app-update";
 import { useTray } from "@/lib/background";
 import {
 	hideWindow,
@@ -49,20 +50,23 @@ export function Closing() {
 		({ hasChanges, isUsed }) => hasChanges || isUsed,
 	);
 
+	/** What comes after everything is closed: nothing, or a newer version. */
+	const end = React.useRef(quitNow);
 	const leave = async () => {
 		await Promise.race([
 			api.roblox.leave.mutate({ save: false }).catch(() => {}),
 			new Promise((resolve) => setTimeout(resolve, PATIENCE)),
 		]);
-		await quitNow();
+		await end.current();
 	};
-	const quit = () => {
+	const quit = (then = quitNow) => {
 		if (closing) return;
+		end.current = then;
 		if (mustAsk) {
 			setIsAsking(true);
 			void showWindow();
 		} else if (studios.length > 0) void leave();
-		else void quitNow();
+		else void then();
 	};
 	const close = React.useEffectEvent(() => {
 		if (!background) return quit();
@@ -70,12 +74,17 @@ export function Closing() {
 		tellOnce();
 	});
 	React.useEffect(() => onClosing(() => close()), []);
-	useTray(quit);
+	const restart = React.useEffectEvent(() => quit(installAndRestart));
+	React.useEffect(() => onRestart(() => restart()), []);
+	useTray(() => quit());
 
 	return (
 		<CloseDialog
 			open={isAsking}
-			onCancel={() => setIsAsking(false)}
+			onCancel={() => {
+				setIsAsking(false);
+				stayOpen();
+			}}
 			studios={studios}
 			continues={continueWork}
 			closing={closing}
@@ -86,7 +95,8 @@ export function Closing() {
 					const isSaved = await attempt(
 						api.roblox.leave.mutate({ save: true }).then(() => true),
 					);
-					if (isSaved) await quitNow();
+					if (isSaved) await end.current();
+					else stayOpen();
 				}
 				// Still here, so something couldn't be saved.
 				setClosing(null);

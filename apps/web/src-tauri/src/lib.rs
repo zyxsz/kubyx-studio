@@ -3,9 +3,15 @@ mod notice;
 mod playtest;
 mod server;
 mod tray;
+mod update;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
+
+/// The window opens where the user left it, as large as it was.
+const KEPT_STATE: StateFlags = StateFlags::SIZE
+  .union(StateFlags::POSITION)
+  .union(StateFlags::MAXIMIZED);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -34,18 +40,23 @@ pub fn run() {
         .build(),
     );
   }
+  if let Some(server) = server {
+    builder = builder.manage(server);
+  }
   builder
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
-    // The window opens where the user left it, as large as it was. The windows over Roblox find their own place.
+    .plugin(tauri_plugin_updater::Builder::new().build())
+    // The windows over Roblox find their own place.
     .plugin(
       tauri_plugin_window_state::Builder::default()
-        .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+        .with_state_flags(KEPT_STATE)
         .with_filter(|label| label == "main")
         .build(),
     )
     .manage(playtest::Playtest::default())
     .manage(tray::Tray::default())
+    .manage(update::Updates::default())
     // The app is over when its own window is gone, and not only closed. The other windows would keep it running.
     .on_window_event(|window, event| {
       if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -73,7 +84,10 @@ pub fn run() {
       tray::app_hide,
       tray::app_show,
       tray::app_quit,
-      notice::app_notify
+      notice::app_notify,
+      update::update_check,
+      update::update_load,
+      update::update_install
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -94,8 +108,11 @@ pub fn run() {
     })
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
-    .run(move |_, event| {
-      if let (tauri::RunEvent::Exit, Some(server)) = (event, &server) {
+    .run(|app, event| {
+      if !matches!(event, tauri::RunEvent::Exit) {
+        return;
+      }
+      if let Some(server) = app.try_state::<server::Server>() {
         server.stop();
       }
     });

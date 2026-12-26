@@ -180,6 +180,7 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 - 2026-12-25: The plans in the sidebar are a Peek: pointing shows every limit, a click keeps it open. A line in each meter shows where even use would be, and “Used up around …” only shows when that’s before the reset. Banked resets are plain lines, never boxes.
 - 2026-12-25: Windows’ notifications only come while the user isn’t in the app: when an agent asks, when a Thread is over with all its sub-agents, at a usage limit, and when an agent calls `notify_user`. They say which question or what came out, and a click opens the Thread.
 - 2026-12-25: A Project can have a picture of its own, by a click on the one in the Projects window. Otherwise it has its game’s.
+- 2026-12-26: The app updates itself, and always asks first. A new version is told once in a toast, and after that only by a dot at Settings. One window says what’s new and has one button at a time: load, then restart. While agents work it can only be loaded.
 
 ## Open questions
 

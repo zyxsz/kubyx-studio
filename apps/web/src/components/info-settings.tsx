@@ -6,9 +6,10 @@ import {
 	SettingRow,
 } from "@kubyx-studio/ui/components/rail-dialog";
 import { notify } from "@kubyx-studio/ui/components/sonner";
-import { locale } from "@kubyx-studio/ui/lib/language";
+import { locale, tt } from "@kubyx-studio/ui/lib/language";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
+import { lookForUpdate, showUpdate, useAppUpdate } from "@/lib/app-update";
 import { showInFolder } from "@/lib/desktop";
 import { useOverview } from "@/lib/overview";
 import { useStudios } from "@/lib/studios";
@@ -31,6 +32,35 @@ const Fact = ({
 		</span>
 	</SettingRow>
 );
+
+/** Only the installed app updates itself. From source, that's done with git. */
+function UpdateSetting() {
+	const { found, isLooking, isUpToDate, problem } = useAppUpdate();
+	return (
+		<SettingRow
+			title={
+				found ? tt("Version {0} is ready for you", [found.version]) : "Updates"
+			}
+			detail={
+				found
+					? "See what’s new, and install it when it suits you."
+					: problem
+						? "The app couldn’t look for a newer version. Check your internet connection and try again."
+						: isUpToDate
+							? "You have the newest version."
+							: "The app looks for a newer version by itself, and asks before it installs one."
+			}
+		>
+			<Button
+				variant={found ? "default" : "secondary"}
+				disabled={isLooking}
+				onClick={() => (found ? showUpdate(true) : void lookForUpdate())}
+			>
+				{found ? "See what’s new" : isLooking ? "Looking…" : "Look now"}
+			</Button>
+		</SettingRow>
+	);
+}
 
 /** What this app is, where it keeps things, and the way back to the introduction. */
 export function InfoSettings() {
@@ -72,6 +102,9 @@ export function InfoSettings() {
 					Copy the details
 				</Button>
 			</div>
+			<SettingGroup title="Newer versions">
+				<UpdateSetting />
+			</SettingGroup>
 			<SettingGroup title="Introduction">
 				<SettingRow
 					title="See the welcome again"

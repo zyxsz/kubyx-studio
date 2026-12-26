@@ -71,31 +71,28 @@ Say what you want to make, and an agent splits it into issues. You see what's go
 
 ## 🚀 Quick start
 
-> [!IMPORTANT]
-> There's no installer yet, so for now you run Kubyx Studio from its source code. An installer for Windows is planned.
-
 **1. Get these first**
 
-|     | What                                                         | Why                                                                               |
-| --- | ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| 🪟  | **Windows 10 or 11**                                         | It doesn't run on macOS or Linux                                                  |
-| 🎮  | [**Roblox Studio**](https://create.roblox.com)               | Agents build your game in it                                                      |
-| 🟠  | [**Claude Code**](https://claude.com/claude-code), signed in | Runs the Claude agents                                                            |
-| 🥟  | [**Bun**](https://bun.sh) 1.4 or newer                       | Runs the app                                                                      |
-| 🦀  | [**Rust**](https://rustup.rs) 1.92 or newer                  | Builds the window. Its setup on Windows also asks for Microsoft's C++ Build Tools |
+|     | What                                                         | Why                              |
+| --- | ------------------------------------------------------------ | -------------------------------- |
+| 🪟  | **Windows 10 or 11**                                         | It doesn't run on macOS or Linux |
+| 🎮  | [**Roblox Studio**](https://create.roblox.com)               | Agents build your game in it     |
+| 🟠  | [**Claude Code**](https://claude.com/claude-code), signed in | Runs the Claude agents           |
 
 Optional: [**Codex**](https://developers.openai.com/codex), signed in, for GPT models too. [**Rojo**](https://rojo.space), if your game's scripts are files. [**Blender**](https://www.blender.org), if you want models from it.
 
-**2. Start it**
+**2. Install it**
 
-```bash
-git clone https://github.com/zyxsz/kubyx-studio.git
-cd kubyx-studio
-bun install
-bun run app
-```
+Download `Kubyx-Studio-…-setup.exe` from the [**Releases page**](https://github.com/zyxsz/kubyx-studio/releases) and open it. It doesn't need an administrator.
 
-The window opens by itself. The first start takes a few minutes, because the window has to be compiled. After that it takes seconds.
+> [!IMPORTANT]
+> Windows may say "Windows protected your PC", because the app has no paid certificate. Click **More info**, then **Run anyway**. Each release has a `SHA256SUMS.txt`, to check that the file is the one from here.
+
+**3. Stay up to date**
+
+From version 0.2.0 on, the app looks for newer versions by itself. It shows you what's new and installs it when you say so, never while an agent works. Version 0.1.0 can't do that yet, so download the next one by hand.
+
+Would you rather run it from its source code? See [Development](#-development).
 
 > [!NOTE]
 > Agents use your own Claude or Codex plan. Kubyx Studio has no account and no fees of its own.
@@ -156,6 +153,17 @@ flowchart LR
 
 ## 🔧 Development
 
+To run the app from source, you also need [**Bun**](https://bun.sh) 1.4.5 and [**Rust**](https://rustup.rs) 1.92 or newer. Rust's setup on Windows also asks for Microsoft's C++ Build Tools.
+
+```bash
+git clone https://github.com/zyxsz/kubyx-studio.git
+cd kubyx-studio
+bun install
+bun run app
+```
+
+The window opens by itself. The first start takes a few minutes, because the window has to be compiled. After that it takes seconds.
+
 | Command               | What it does                                                    |
 | --------------------- | --------------------------------------------------------------- |
 | `bun run app`         | 🖥️ Opens the app with everything it needs                       |
@@ -185,6 +193,19 @@ The app from source keeps its data in `~/.kubyx-studios-dev`, apart from the ins
 | `packages/modeling` | The library for 3D models from code, on three.js                      |
 | `packages/viewer`   | The 3D page's stage                                                   |
 | `packages/ui`       | The design system                                                     |
+
+</details>
+
+<details>
+<summary><b>🚢 How a new version comes out</b></summary>
+
+<br>
+
+1. `bun run bump 0.3.0` writes the version everywhere.
+2. Write what's new in [CHANGELOG.md](CHANGELOG.md). The app shows it to everyone before it updates.
+3. Commit it, and push a tag: `git tag v0.3.0`, then `git push origin main v0.3.0`.
+4. GitHub builds and signs the installer. On a clean PC it installs it, updates an older version to it, and uninstalls it. Then it makes a draft of the release.
+5. Look at the draft and publish it. From then on, the app offers it to everyone. Not as a pre-release, because the app doesn't see those.
 
 </details>
 
@@ -224,6 +245,12 @@ Yes. Open its folder. It works best when the scripts are files, for example with
 <summary><b>Will it come to macOS or Linux?</b></summary>
 <br>
 That isn't planned. A lot of it depends on how Studio works on Windows.
+</details>
+
+<details>
+<summary><b>Where is my data, and is it gone when I uninstall?</b></summary>
+<br>
+It's in <code>.kubyx-studios</code> in your user folder, and it stays when you update or uninstall the app. Your games stay in their own folders.
 </details>
 
 <details>

@@ -3,7 +3,9 @@ import { KubyxMark } from "@kubyx-studio/ui/components/kubyx-mark";
 import { formatClock } from "@kubyx-studio/ui/components/playtest";
 import { Rail, RailItem } from "@kubyx-studio/ui/components/rail";
 import { useElapsed } from "@kubyx-studio/ui/hooks/use-elapsed";
+import { tt } from "@kubyx-studio/ui/lib/language";
 import { useNavigate } from "@tanstack/react-router";
+import { useAppUpdate } from "@/lib/app-update";
 import { stateOf, useModels } from "@/lib/models-3d";
 import { useOverview, useProject, useThreads } from "@/lib/overview";
 import { usePlaying } from "@/lib/playtest-overlay";
@@ -24,6 +26,7 @@ export function AppRail({
 	const threads = useThreads();
 	const project = useProject();
 	const navigate = useNavigate();
+	const { found } = useAppUpdate();
 	const { issues } = useWork();
 	const studios = useStudios()?.studios.length ?? 0;
 	const playing = usePlaying();
@@ -151,7 +154,10 @@ export function AppRail({
 			<RailItem
 				icon="settings"
 				order={8}
-				about="Ctrl ,"
+				about={
+					found ? tt("Version {0} is ready for you", [found.version]) : "Ctrl ,"
+				}
+				dot={found ? "some" : undefined}
 				onClick={onOpenSettings}
 			>
 				Settings

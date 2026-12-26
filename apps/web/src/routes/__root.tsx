@@ -9,6 +9,7 @@ import {
 	useParams,
 } from "@tanstack/react-router";
 import * as React from "react";
+import { AppUpdate } from "@/components/app-update";
 import { Closing } from "@/components/closing";
 import { CrashScreen } from "@/components/crash-screen";
 import { Shell } from "@/components/shell";
@@ -96,6 +97,7 @@ function Root() {
 						</MemoryProvider>
 					</WorkProvider>
 					<Closing />
+					<AppUpdate />
 					<ThreadAlerts />
 					<PlaytestOverlay />
 				</StudiosProvider>

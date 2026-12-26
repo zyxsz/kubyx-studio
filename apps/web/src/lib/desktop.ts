@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -114,6 +114,22 @@ export function onClosing(run: () => void) {
 export async function quitNow() {
 	if (isDesktop) await invoke("app_quit");
 }
+
+export type NewVersion = { version: string; notes: string };
+
+/** A newer version of the app, or null. */
+export const findUpdate = () =>
+	isDesktop ? invoke<NewVersion | null>("update_check") : null;
+
+/** Loads the version that was found, and tells how much is there, from 0 to 1. */
+export async function loadUpdate(onProgress: (part: number) => void) {
+	const progress = new Channel<number>();
+	progress.onmessage = onProgress;
+	await invoke("update_load", { progress });
+}
+
+/** Ends the app, installs the version that was loaded, and opens that one. */
+export const installUpdate = () => invoke<void>("update_install");
 
 /** Closes the window. The app goes on beside the clock. */
 export async function hideWindow() {

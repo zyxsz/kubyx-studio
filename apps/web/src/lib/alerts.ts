@@ -18,7 +18,7 @@ export type ThreadAlert = {
 
 export type Before = ReadonlyMap<string, Pick<Known, "status" | "reason">>;
 
-const isActive = (status: ThreadStatus | undefined) =>
+export const isActive = (status: ThreadStatus | undefined) =>
 	status === "working" || status === "waiting" || status === "needs-you";
 
 /**
