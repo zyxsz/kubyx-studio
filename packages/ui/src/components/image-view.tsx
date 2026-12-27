@@ -1,10 +1,18 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Icon } from "@kubyx-studio/ui/components/icon";
-import { CloseIcon } from "@kubyx-studio/ui/lib/icons";
+import { CloseIcon, CopyIcon, SaveIcon } from "@kubyx-studio/ui/lib/icons";
 import { focusRing } from "@kubyx-studio/ui/lib/styles";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
+
+type Picture = { src: string; name: string };
+/** What the app does with a picture. Without it, there are no buttons for it. */
+const PictureActions = React.createContext<{
+	copy: (picture: Picture) => void;
+	save: (picture: Picture) => void;
+} | null>(null);
+const PictureActionsProvider = PictureActions.Provider;
 
 const MAX_ZOOM = 6;
 
@@ -44,6 +52,7 @@ function ImageView({
 	const [transform, setTransform] = React.useState<string>();
 	const scale = React.useRef(1);
 	const picture = React.useRef<HTMLImageElement>(null);
+	const actions = React.use(PictureActions);
 	const isZoomed = transform !== undefined;
 	const change = (open: boolean) => {
 		setIsOpen(open);
@@ -113,22 +122,39 @@ function ImageView({
 							className="shadow-dialog block max-h-[calc(100vh-96px)] max-w-[calc(100vw-96px)] rounded-2xl"
 						/>
 					</button>
-					<DialogPrimitive.Close
-						render={
-							<Button
-								variant="secondary"
-								size="icon-lg"
-								aria-label="Close"
-								className="absolute top-4 right-4"
-							/>
-						}
-					>
-						<Icon icon={CloseIcon} size={16} />
-					</DialogPrimitive.Close>
+					<div className="absolute top-4 right-4 flex gap-2">
+						{actions && (
+							<>
+								<Button
+									variant="secondary"
+									size="lg"
+									onClick={() => actions.copy({ src, name })}
+								>
+									<Icon icon={CopyIcon} size={15} />
+									Copy
+								</Button>
+								<Button
+									variant="secondary"
+									size="lg"
+									onClick={() => actions.save({ src, name })}
+								>
+									<Icon icon={SaveIcon} size={15} />
+									Save
+								</Button>
+							</>
+						)}
+						<DialogPrimitive.Close
+							render={
+								<Button variant="secondary" size="icon-lg" aria-label="Close" />
+							}
+						>
+							<Icon icon={CloseIcon} size={16} />
+						</DialogPrimitive.Close>
+					</div>
 				</DialogPrimitive.Popup>
 			</DialogPrimitive.Portal>
 		</DialogPrimitive.Root>
 	);
 }
 
-export { ImageView };
+export { ImageView, PictureActionsProvider };

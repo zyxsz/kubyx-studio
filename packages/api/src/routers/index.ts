@@ -68,6 +68,12 @@ export const appRouter = router({
 			.mutation(({ ctx, input }) =>
 				ctx.studio.withdraw(input.id, input.itemId),
 			),
+		endGoal: publicProcedure
+			.input(inputs.id)
+			.mutation(({ ctx, input }) => ctx.studio.endGoal(input.id)),
+		hurry: publicProcedure
+			.input(inputs.item)
+			.mutation(({ ctx, input }) => ctx.studio.hurry(input.id, input.itemId)),
 		fork: publicProcedure
 			.input(inputs.item)
 			.mutation(({ ctx, input }) => ctx.studio.fork(input.id, input.itemId)),
@@ -434,6 +440,8 @@ export const appRouter = router({
 		leave: publicProcedure
 			.input(inputs.leave)
 			.mutation(({ ctx, input }) => ctx.studio.leaveStudios(input.save)),
+		pauseAll: publicProcedure.mutation(({ ctx }) => ctx.studio.pauseAll()),
+		goOn: publicProcedure.mutation(({ ctx }) => ctx.studio.goOn()),
 		update: publicProcedure.mutation(({ ctx }) => ctx.studio.updateStudio()),
 		runUpdate: publicProcedure
 			.input(inputs.runUpdate)
@@ -507,6 +515,14 @@ export const appRouter = router({
 		install: publicProcedure.subscription(({ ctx, signal }) =>
 			ctx.studio.installFastsh(signal ?? new AbortController().signal),
 		),
+	}),
+	picture: router({
+		path: publicProcedure
+			.input(inputs.picture)
+			.mutation(({ ctx, input }) => ctx.studio.picturePath(input)),
+		save: publicProcedure
+			.input(inputs.savePicture)
+			.mutation(({ ctx, input }) => ctx.studio.savePicture(input)),
 	}),
 	feedback: router({
 		list: publicProcedure.query(({ ctx }) => ctx.studio.feedback()),

@@ -1,4 +1,4 @@
-import type { DesignSummary } from "@kubyx-studio/api/contract";
+import type { DesignSummary, Shown } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Icon } from "@kubyx-studio/ui/components/icon";
 import { Tip } from "@kubyx-studio/ui/components/tip";
@@ -29,7 +29,7 @@ export function DesignSlot({
 }: {
 	id: string;
 	place: DesignPlace;
-	asked?: { variant?: string };
+	asked?: Pick<Shown, "variant" | "device">;
 }) {
 	return <div ref={useDesignSlot(id, place, asked)} className={FILL} />;
 }

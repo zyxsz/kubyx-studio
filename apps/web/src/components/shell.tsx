@@ -1,5 +1,6 @@
 import {
 	readCodeMention,
+	readShown,
 	toCodeMention,
 	tours,
 } from "@kubyx-studio/api/contract";
@@ -216,8 +217,8 @@ export function Shell({
 		}
 	};
 	const panel = usePanel(threadId, page !== undefined);
-	const { openDesign, openModel } = panel;
-	useBrowserAgent((id) => panel.openView("browser", id));
+	const { openShown } = panel;
+	useBrowserAgent((id) => panel.openView("browser", id), panel.openShown);
 	// A Design or a 3D model that's tagged in a message opens beside it.
 	React.useEffect(() => {
 		const onClick = ({ target }: MouseEvent) => {
@@ -231,12 +232,11 @@ export function Shell({
 					params: { workflowId: tag.id },
 				});
 			} else if (tag.kind === "code") openEditor(readCodeMention(tag.id));
-			else if (tag.kind === "design") openDesign(tag.id);
-			else openModel({ id: tag.id });
+			else openShown(tag.kind, readShown(tag.id));
 		};
 		document.addEventListener("click", onClick);
 		return () => document.removeEventListener("click", onClick);
-	}, [openDesign, openModel, navigate]);
+	}, [openShown, navigate]);
 	const [panelWidth, setPanelWidth] = usePanelWidth();
 	const signal = useOverviewPart(({ quietThreads }) =>
 		signalOf(

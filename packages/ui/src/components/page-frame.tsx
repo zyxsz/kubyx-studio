@@ -8,7 +8,9 @@ type Said =
 	| { type: "ready" }
 	| { type: "height"; height: number }
 	| { type: "open"; url: string }
-	| { type: "choose"; text: string };
+	| { type: "choose"; text: string }
+	| { type: "show"; target: string }
+	| { type: "picture"; src: string; name: string; x: number; y: number };
 
 const TALLEST = 20_000;
 /** How tall they really were, so nothing moves when one comes back. */
@@ -45,6 +47,17 @@ function read(data: unknown): Said | null {
 	if (said.type === "choose" && typeof said.text === "string") {
 		return { type: "choose", text: said.text.slice(0, 2000) };
 	}
+	if (said.type === "show" && typeof said.target === "string") {
+		return /^(model|design):[a-z0-9]/.test(said.target)
+			? { type: "show", target: said.target.slice(0, 1000) }
+			: null;
+	}
+	const { src, name, x, y } = said;
+	if (said.type === "picture" && typeof src === "string") {
+		if (!/^(data:image\/|https:)/.test(src)) return null;
+		if (typeof x !== "number" || typeof y !== "number") return null;
+		return { type: "picture", src, name: String(name).slice(0, 200), x, y };
+	}
 	return null;
 }
 
@@ -56,6 +69,8 @@ function PageFrame({
 	canScroll = false,
 	onOpenLink,
 	onChoose,
+	onShow,
+	onPicture,
 	className,
 }: {
 	src: string;
@@ -67,6 +82,15 @@ function PageFrame({
 	onOpenLink: (url: string) => void;
 	/** The words of the option that was clicked, or nothing when it was taken back. */
 	onChoose: (text: string) => void;
+	/** A Design or a 3D model to open, such as "model:fox?animation=Walk". */
+	onShow?: (target: string) => void;
+	/** A picture was right-clicked, at this place in the window. */
+	onPicture?: (picture: {
+		src: string;
+		name: string;
+		x: number;
+		y: number;
+	}) => void;
 	className?: string;
 }) {
 	const frame = React.useRef<HTMLIFrameElement>(null);
@@ -80,7 +104,12 @@ function PageFrame({
 	const hear = React.useEffectEvent((said: Said) => {
 		if (said.type === "open") onOpenLink(said.url);
 		else if (said.type === "choose") onChoose(said.text);
-		else if (said.type === "height") {
+		else if (said.type === "show") onShow?.(said.target);
+		else if (said.type === "picture") {
+			const at = frame.current?.getBoundingClientRect();
+			const { src, name, x, y } = said;
+			onPicture?.({ src, name, x: x + (at?.left ?? 0), y: y + (at?.top ?? 0) });
+		} else if (said.type === "height") {
 			const { current: before } = swings;
 			const now = performance.now();
 			const isUp = said.height > before.last;

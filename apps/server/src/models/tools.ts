@@ -562,8 +562,15 @@ export function modelTools(
 						"From Blender, only these are taken, and left out, every one on the armature's NLA tracks. A script shows all it makes.",
 					),
 				remove: z.array(model).max(20).optional().describe("Variants to drop."),
+				first: z
+					.array(model)
+					.max(60)
+					.optional()
+					.describe(
+						"Variants that come before all others, in this order. The first one is what the user sees first. Left out: the order stays, and new ones come last.",
+					),
 			},
-			run: async ({ model: id, variants, animations, remove }) => {
+			run: async ({ model: id, variants, animations, remove, first }) => {
 				if (variants.length > MOST_VARIANTS) {
 					throw new Error(
 						`These are ${variants.length} variants, and one call takes ${MOST_VARIANTS}. Show the first ${MOST_VARIANTS} now and the rest in another call: they're added.`,
@@ -575,6 +582,7 @@ export function modelTools(
 					variants,
 					animations,
 					remove,
+					first,
 				);
 				const changed = made.flatMap(({ variant }) => {
 					const old = before.variants.find(({ id }) => id === variant.id);
@@ -608,6 +616,11 @@ export function modelTools(
 				"Says at which speeds the game uses an animation, without showing the model again. The user switches between the paces on the 3D page, where the floor moves that fast, and marks each as good or not. A review then lists them below their animation. Use it for every walk and run whose speed changes in the game, and with `sizes` for a pet or a character that the game shows larger or smaller.",
 			input: {
 				model,
+				variant: model
+					.optional()
+					.describe(
+						"Only for this variant, when they move differently. Left out: for every variant with that animation.",
+					),
 				sizes: sizes.optional(),
 				animations: z
 					.array(
@@ -627,10 +640,15 @@ export function modelTools(
 					.min(1)
 					.max(40),
 			},
-			run: async ({ model: id, sizes, animations }) => {
+			run: async ({ model: id, variant, sizes, animations }) => {
 				const missing: string[] = [];
 				const after = await models.change(project, id, (model) => {
 					const { variants } = model;
+					if (variant && !variants.some((one) => one.id === variant)) {
+						throw new Error(
+							`It has no variant “${variant}”. It has: ${variants.map(({ id }) => id).join(", ")}.`,
+						);
+					}
 					if (sizes) {
 						model.sizes = sizes;
 						const known = new Set(sizes.map(({ title }) => title));
@@ -641,9 +659,11 @@ export function modelTools(
 						}
 					}
 					for (const { name, speed, paces } of animations) {
-						const found = variants.flatMap(({ clips }) =>
-							clips.filter((clip) => clip.name === name),
-						);
+						const found = variants
+							.filter((one) => !variant || one.id === variant)
+							.flatMap(({ clips }) =>
+								clips.filter((clip) => clip.name === name),
+							);
 						if (found.length === 0) missing.push(name);
 						for (const clip of found) {
 							clip.speed = speed ?? clip.speed;
@@ -673,7 +693,7 @@ export function modelTools(
 			name: "model_look",
 			rare: "takes pictures of a 3D model as the user sees it in the app, also of several frames of an animation side by side",
 			description:
-				"Takes pictures of a shown model in the app's own viewer, so you see exactly what the user sees, with the colors that made it out of the file. With several `frames`, they come side by side in one picture, which shows a movement well. Put everything you want to see into one call.",
+				"Takes pictures of a shown model in the app's own viewer, so you see exactly what the user sees, with the colors that made it out of the file. With several `frames`, they come side by side in one picture, which shows a movement well: the camera then stays far enough away for all of them, with their effects. The floor is at zero, so what hovers above it in the file hovers here too. Put everything you want to see into one call. Called from a script, the answer is one long text with each picture as a data: URL in it: take those out and hand each to your way of showing images, and never print the whole answer.",
 			input: {
 				model,
 				variant: model.optional().describe("The first one if left out."),

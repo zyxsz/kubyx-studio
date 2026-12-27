@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { BrowserCall } from "@kubyx-studio/api/contract";
+import type { BrowserCall, Shown } from "@kubyx-studio/api/contract";
 import { Channel } from "../channel";
 
 type Wish =
 	| { do: "open"; url: string }
+	| { do: "show"; kind: "design" | "model"; shown: Shown }
 	| { do: "send"; method: string; params: Record<string, unknown> };
 
 /** The browser is part of the app's window, so what an agent wants from it goes there, and the answer comes back. */
@@ -47,7 +48,7 @@ export class BrowserLink {
 	) {
 		if (this.#windows === 0) {
 			throw new Error(
-				"The browser is part of Kubyx Studio's window, and that isn't open right now.",
+				"That's part of Kubyx Studio's window, which isn't open right now.",
 			);
 		}
 		const id = randomUUID();
@@ -59,7 +60,8 @@ export class BrowserLink {
 					failed,
 				});
 				timer = setTimeout(
-					() => failed(new Error("The browser didn't answer in time.")),
+					() =>
+						failed(new Error("Kubyx Studio's window didn't answer in time.")),
 					patience,
 				);
 				this.#calls.send({ id, threadId, ...wish });

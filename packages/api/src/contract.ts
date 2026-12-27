@@ -83,6 +83,54 @@ export const SKILL = "skill:";
 export const mentions =
 	/!\[([^\]]*)\]\((attachment|skill|design|model|workflow|code):([^)]*)\)/g;
 
+/** How a tagged Design or 3D model should be shown, such as `model:fox?variant=blue&animation=Walk&frame=12&view=side`. */
+export type Shown = {
+	id: string;
+	variant?: string;
+	/** Of a 3D model. */
+	animation?: string;
+	/** It stops there. */
+	frame?: number;
+	view?: "corner" | "front" | "side" | "back" | "top";
+	/** The size of a 3D model. */
+	size?: string;
+	/** Of a Design. */
+	device?: DesignDevice;
+};
+const shownViews = ["corner", "front", "side", "back", "top"] as const;
+
+/** Reads what's behind `design:` or `model:`. What isn't known is left out. */
+export function readShown(target: string): Shown {
+	const at = target.indexOf("?");
+	if (at < 0) return { id: target };
+	const said = new URLSearchParams(target.slice(at + 1).replace(/&amp;/g, "&"));
+	const word = (name: string) => said.get(name)?.slice(0, 200) || undefined;
+	const frame = Number(word("frame") ?? Number.NaN);
+	const view = shownViews.find((one) => one === word("view"));
+	const device = word("device");
+	return {
+		id: target.slice(0, at),
+		variant: word("variant"),
+		animation: word("animation"),
+		...(Number.isFinite(frame) && { frame }),
+		...(view && { view }),
+		size: word("size"),
+		...(device &&
+			Object.hasOwn(designDevices, device) && {
+				device: device as DesignDevice,
+			}),
+	};
+}
+
+/** The other way around. */
+export function toShown({ id, ...how }: Shown) {
+	const said = new URLSearchParams();
+	for (const [name, value] of Object.entries(how)) {
+		if (value !== undefined) said.set(name, String(value));
+	}
+	return said.size > 0 ? `${id}?${said}` : id;
+}
+
 export type CodeRef = { path: string; from?: number; to?: number };
 
 /** Names a file, or some lines of it, in a message. */
@@ -616,6 +664,8 @@ export const studioTools = [
 	"picture",
 	"save",
 	"reopen",
+	"publish",
+	"close",
 	"show",
 	"upload",
 	"pull",
@@ -644,6 +694,8 @@ export type BrowserTool = (typeof browserTools)[number];
 /** Something an agent does with the browser beside its Thread. Only the app's window can do it. */
 export type BrowserCall = { id: string; threadId: string } & (
 	| { do: "open"; url: string }
+	/** Opens a Design or a 3D model beside the Thread. */
+	| { do: "show"; kind: "design" | "model"; shown: Shown }
 	/** One command of the browser's own remote control. */
 	| { do: "send"; method: string; params: Record<string, unknown> }
 );
@@ -1573,6 +1625,10 @@ export type Settings = {
 	notifiesAsks: boolean;
 	/** And when a Thread is over. */
 	notifiesDone: boolean;
+	/** A sound when a Thread is over, whether or not the user is in the app. */
+	doneSound: boolean;
+	/** And when an agent asks something. */
+	askSound: boolean;
 	/** Agents write down what could be better about the app, and it counts what goes wrong with its tools. */
 	autoFeedback: boolean;
 };
@@ -1625,6 +1681,8 @@ export type Feedback = {
 	reports: FeedbackReport[];
 	/** The ones with trouble, the worst first. */
 	tools: FeedbackTool[];
+	/** The last file the user made. What's in it isn't here anymore. */
+	passedOn: { at: number; reports: number; path: string } | null;
 };
 
 export const defaultSettings: Settings = {
@@ -1658,6 +1716,8 @@ export const defaultSettings: Settings = {
 	background: true,
 	notifiesAsks: true,
 	notifiesDone: true,
+	doneSound: true,
+	askSound: true,
 	autoFeedback: true,
 };
 
@@ -1779,6 +1839,13 @@ const upload = z.object({
 	/** Base64. */
 	data: z.string().max(14_000_000),
 });
+const pictureRef = z.object({
+	/** Of one the app keeps. */
+	id: id.optional(),
+	/** One that only the window has. */
+	picture: upload.optional(),
+});
+export type PictureRef = z.infer<typeof pictureRef>;
 const designId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
 
 const message = {
@@ -1834,6 +1901,8 @@ const verdict = z.enum(["good", "changes"]);
 const serverNames = z.array(z.string().min(1).max(200)).max(300);
 
 export const inputs = {
+	picture: pictureRef,
+	savePicture: pictureRef.extend({ name: z.string().max(200) }),
 	browserAnswer: z.object({
 		id,
 		/** What came back, as JSON. */
@@ -2167,6 +2236,8 @@ export const inputs = {
 			background: z.boolean(),
 			notifiesAsks: z.boolean(),
 			notifiesDone: z.boolean(),
+			doneSound: z.boolean(),
+			askSound: z.boolean(),
 			autoFeedback: z.boolean(),
 			blender: z.string().trim().max(1000),
 			font,

@@ -122,7 +122,7 @@ type Tool = { name: string; inputSchema?: Schema };
 const DESCRIPTION = {
 	type: "string",
 	description:
-		'What this is for, in a few plain words in the language of the app, beginning with a verb, such as "Rebuild the dog\'s page". The user sees it instead of the command.',
+		"What this is for, in a few plain words in the language of the user's app, which your instructions name, beginning with a verb, such as \"Rebuild the dog's page\". The user sees it instead of the command.",
 };
 
 const BACKGROUND = {

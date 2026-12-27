@@ -3,6 +3,7 @@ import * as React from "react";
 import {
 	alertsBetween,
 	type Before,
+	isActive,
 	type ThreadAlert,
 	toPlainLine,
 	toRequestLine,
@@ -10,6 +11,7 @@ import {
 import { api } from "./api";
 import { notifyUser } from "./desktop";
 import { useOverview, useThreads } from "./overview";
+import { playSound } from "./sounds";
 import { formatReset } from "./time";
 
 // Windows' own notifications, for whoever isn't looking at the app: an agent asks, a Thread is over, or an agent has
@@ -53,8 +55,15 @@ export function useThreadAlerts() {
 	const tell = React.useEffectEvent(async ({ id, kind }: ThreadAlert) => {
 		const find = () => latest.current.threads.find((one) => one.id === id);
 		const thread = find();
-		const { notifiesAsks, notifiesDone } = latest.current.settings;
-		if (!thread || document.hasFocus()) return;
+		const { notifiesAsks, notifiesDone, doneSound, askSound } =
+			latest.current.settings;
+		if (!thread) return;
+		const hasSound =
+			kind === "finished"
+				? doneSound && !isActive(thread.status)
+				: kind === "asks" && askSound && thread.status === "needs-you";
+		if (hasSound) playSound(kind === "asks" ? "ask" : "done");
+		if (document.hasFocus()) return;
 		if (kind === "asks" ? !notifiesAsks : !notifiesDone) return;
 		// Its status changed again meanwhile, so there's nothing to say anymore.
 		const isStill = () => {
@@ -91,6 +100,7 @@ export function useThreadAlerts() {
 				text: found?.approval
 					? toPlainLine(toRequestLine(found.approval))
 					: undefined,
+				isSilent: hasSound,
 				...to,
 			});
 		}
@@ -115,6 +125,7 @@ export function useThreadAlerts() {
 					: hasFailed
 						? last.detail && toPlainLine(last.detail)
 						: undefined,
+			isSilent: hasSound,
 			...to,
 		});
 	});

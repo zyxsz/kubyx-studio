@@ -88,6 +88,13 @@ export class Attachments {
 		await writeFile(join(this.folder, name), data);
 	}
 
+	/** Where a picture is, or null when it's gone. */
+	async pathOf(id: string) {
+		const names = await readdir(this.folder).catch(() => []);
+		const name = names.find((file) => file.startsWith(`${id}.`));
+		return name ? join(this.folder, name) : null;
+	}
+
 	async find(id: string) {
 		const names = await readdir(this.folder).catch(() => []);
 		const name = names.find((file) => file.startsWith(`${id}.`));

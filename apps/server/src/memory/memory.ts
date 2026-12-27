@@ -63,8 +63,8 @@ const plain = (snippet: string) =>
 		.replace(/&gt;/g, ">")
 		.replace(/&amp;/g, "&");
 
-/** Rules every agent reads before it starts. More than this, and none of them stands out. */
-const MAX_RULES = 40;
+/** Rules every agent reads before it starts. With more, the newest ones count. */
+const MAX_RULES = 100;
 const BATCH = 80;
 
 /** What agents remember about each Project, shared by all of them. */
@@ -383,7 +383,9 @@ export class Memory {
 	forAgent(project: Project) {
 		if (!this.isOn) return undefined;
 		const pages = this.#pages.get(keyOf(project)) ?? [];
-		const rules = pages.filter(({ kind }) => kind === "rule");
+		const rules = pages
+			.filter(({ kind }) => kind === "rule")
+			.sort((a, b) => b.updatedAt - a.updatedAt);
 		return {
 			rules: rules.slice(0, MAX_RULES).map(({ title }) => title),
 			moreRules: Math.max(0, rules.length - MAX_RULES),

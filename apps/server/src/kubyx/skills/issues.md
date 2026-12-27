@@ -10,6 +10,8 @@ Two people read an issue: the user, who sees only the title and wants to know wh
 
 The brief of a plan says what players get out of it, how it fits into the game, what has to exist first, how it should look and feel, and when it's finished. Everything that's true for all of its issues belongs there, once.
 
+A plan that's written is something to talk about, and not an order. Making or changing one ends with the plan, and work on it starts when the user says so.
+
 ## Titles
 
 Say what will be different for a player, in words the user would use, in up to eight words.

@@ -1,4 +1,9 @@
-import type { IssueSummary, Plan, Thread } from "@kubyx-studio/api/contract";
+import type {
+	IssueSummary,
+	Plan,
+	Shown,
+	Thread,
+} from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import {
 	type CanvasAgent,
@@ -275,6 +280,10 @@ function ThreadNodeView({ data: { card } }: NodeProps<ThreadNode>) {
 				void (open?.id
 					? navigate({ to: "/3d/$modelId", params: { modelId: open.id } })
 					: navigate({ to: "/3d" })),
+			openShown: (kind: "design" | "model", { id }: Shown) =>
+				void (kind === "design"
+					? navigate({ to: "/designs/$designId", params: { designId: id } })
+					: navigate({ to: "/3d/$modelId", params: { modelId: id } })),
 			besideOf: () => threadId ?? "new",
 		}),
 		[navigate, openThread, key, threadId],

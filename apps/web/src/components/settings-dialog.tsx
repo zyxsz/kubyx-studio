@@ -29,6 +29,7 @@ import {
 	EffortIcon,
 	FontIcon,
 	InfoIcon,
+	PlayIcon,
 	PluginIcon,
 	StudioIcon,
 	TerminalIcon,
@@ -41,8 +42,11 @@ import {
 } from "@kubyx-studio/ui/lib/language";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
+import { attempt } from "@/lib/api";
+import { opensWithWindows, openWithWindows } from "@/lib/desktop";
 import { providerLooks } from "@/lib/models";
 import { useOverview } from "@/lib/overview";
+import { playSound } from "@/lib/sounds";
 import { BlenderSettings } from "./blender-settings";
 import { FastshSettings } from "./fastsh-settings";
 import { FeedbackSettings } from "./feedback-settings";
@@ -467,6 +471,7 @@ function ThreadSettings() {
 						onCheckedChange={(background) => change({ background })}
 					/>
 				</SettingRow>
+				<OpenWithWindows />
 				<SettingRow
 					title="Continue after quitting"
 					detail="Agents that were working when the app ended go on when you open it again."
@@ -478,7 +483,7 @@ function ThreadSettings() {
 					/>
 				</SettingRow>
 			</SettingGroup>
-			<SettingGroup title="Windows notifications">
+			<SettingGroup title="Notifications and sounds">
 				<SettingRow
 					title="When an agent needs you"
 					detail="It has a question, or wants to do something that needs your OK."
@@ -498,6 +503,38 @@ function ThreadSettings() {
 						checked={settings.notifiesDone}
 						onCheckedChange={(notifiesDone) => change({ notifiesDone })}
 					/>
+				</SettingRow>
+				<SettingRow
+					title="Sound when an agent needs you"
+					detail="For a question or an OK, also while you’re in the app."
+				>
+					<div className="flex items-center gap-2">
+						<Button variant="ghost" onClick={() => playSound("ask")}>
+							<Icon icon={PlayIcon} size={14} />
+							Listen
+						</Button>
+						<Switch
+							aria-label="Sound when an agent needs you"
+							checked={settings.askSound}
+							onCheckedChange={(askSound) => change({ askSound })}
+						/>
+					</div>
+				</SettingRow>
+				<SettingRow
+					title="Sound when a Thread finishes"
+					detail="Once all of its work is done, also while you’re in the app."
+				>
+					<div className="flex items-center gap-2">
+						<Button variant="ghost" onClick={() => playSound("done")}>
+							<Icon icon={PlayIcon} size={14} />
+							Listen
+						</Button>
+						<Switch
+							aria-label="Sound when a Thread finishes"
+							checked={settings.doneSound}
+							onCheckedChange={(doneSound) => change({ doneSound })}
+						/>
+					</div>
 				</SettingRow>
 			</SettingGroup>
 			<SettingGroup title="Short texts">
@@ -585,5 +622,31 @@ export function SettingsDialog({
 			{page === "feedback" && <FeedbackSettings />}
 			{page === "info" && <InfoSettings />}
 		</RailDialog>
+	);
+}
+
+/** Windows knows it, because the user can also switch it off in the Task Manager. */
+function OpenWithWindows() {
+	const [isOn, setIsOn] = React.useState<boolean | null>(null);
+	React.useEffect(() => {
+		void opensWithWindows().then(setIsOn, () => {});
+	}, []);
+	if (isOn === null) return null;
+	const change = async (next: boolean) => {
+		setIsOn(next);
+		await attempt(openWithWindows(next));
+		setIsOn(await opensWithWindows().catch(() => null));
+	};
+	return (
+		<SettingRow
+			title="Open with Windows"
+			detail="The app starts when you sign in to your PC, without its window. It waits beside the clock."
+		>
+			<Switch
+				aria-label="Open with Windows"
+				checked={isOn}
+				onCheckedChange={(next) => void change(next)}
+			/>
+		</SettingRow>
 	);
 }

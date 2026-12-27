@@ -1,4 +1,4 @@
-import type { DesignSummary } from "@kubyx-studio/api/contract";
+import type { DesignSummary, Shown } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Dialog, DialogFooter } from "@kubyx-studio/ui/components/dialog";
 import {
@@ -96,7 +96,7 @@ export function DesignView({
 	design: DesignSummary;
 	files: string;
 	/** What somebody opened it with. */
-	asked?: { variant?: string };
+	asked?: Pick<Shown, "variant" | "device">;
 	place: DesignPlace;
 	/** It's in front of the whole app. */
 	isFull: boolean;

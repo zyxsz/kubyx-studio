@@ -2,6 +2,28 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.3
+
+- **Send now.** A message that Claude hasn't read yet has this button. Claude reads it right away, and the command or tool it was busy with goes on in the background.
+- **Your own Studio always comes to the front.** A hidden Studio that slept could keep the keyboard, so the one you opened looked frozen. A hidden one that asks something doesn't sleep anymore, and the agent tells you about the question.
+- **Update while agents work.** They pause, and go on by themselves in the new version.
+- **Agents can set and change the goal** of a Thread themselves when you ask them to, Claude and Codex.
+- **Sounds** for when a Thread is finished and when an agent needs you. Both can be turned off in the settings.
+- **Open with Windows**, in the settings. The app then waits beside the clock.
+- **Agents can publish**, but only after you said yes, every single time.
+- **Agents can start and end your own playtest**, and work on your comments while you still play. Ask them for it.
+- **Uploads to Roblox never ask anymore**, in no Access Mode, as long as they cost nothing.
+- **Saving a place no longer holds an agent up.** Roblox needs about 40 seconds for it, and the agent goes on meanwhile. The app also knows now when publishing is really over, and Studio leaves your screen as soon as it's on its way.
+- **Right-click any picture** to copy it, copy its path, save it or show its folder. In full size, there are buttons for it.
+- **Links open 3D models and Designs beside the Thread**, set to one variant, animation or frame, also from the pages agents show you. Agents can open one there when you ask.
+- **3D models that sub-agents make are listed beside your Thread**, with the ones being made on top.
+- **A plan only starts when you say so.** Talking about it or changing it no longer sets agents to work.
+- **Memory:** agents read all of your rules again, not only the first 40 of the alphabet. They also look back after larger work and save what the next one should know.
+- Agents keep to the language of the app, also in long conversations.
+- Models that hover are shown above the ground, and pictures of an animation show all of it, with its effects.
+- Pages in the conversation can play videos from your PC.
+- Exporting feedback starts a new list, so nothing is passed on twice.
+
 ## 0.2.2
 
 - **Your goal stays in view.** What you give Claude with /goal is above the message box, with how often it was checked and what's still missing. You can end it there.

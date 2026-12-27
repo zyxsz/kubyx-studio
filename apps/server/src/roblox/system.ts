@@ -17,6 +17,8 @@ import type { StudioSystem } from "./studios";
 import {
 	hideWindow,
 	isAnswering,
+	isForeground,
+	isTangled,
 	pressAlt,
 	processesNamed,
 	processInfo,
@@ -26,6 +28,7 @@ import {
 	showQuestions,
 	showWindow,
 	suspend,
+	untangle,
 	windowsOf,
 } from "./windows";
 
@@ -106,30 +109,91 @@ export function isPlayChanging(log: string) {
 	return begun > log.lastIndexOf("PlaceStateTransitionStatus reset");
 }
 
+/** The end of what the Studio that started then wrote down, or null when there's no log. */
+function readLog(startedAt: number, folder = LOGS) {
+	const path = findLog(startedAt, folder);
+	if (!path) return null;
+	const file = openSync(path, "r");
+	try {
+		const { size } = fstatSync(file);
+		const end = Buffer.alloc(Math.min(size, LOG_END));
+		readSync(file, end, 0, end.length, size - end.length);
+		return end.toString("latin1");
+	} finally {
+		closeSync(file);
+	}
+}
+
+export type Upload = "none" | "running" | "done" | "failed";
+
+/** How far Studio is with sending a place to Roblox, by what it wrote down since then. Saving and publishing look the same. */
+export function uploadIn(log: string, since: number): Upload {
+	let state: Upload = "none";
+	for (const [, at = "", step = ""] of log.matchAll(
+		/^(\S+Z),[^\n]*\[FLog::PublishSessionStateController\] Go to (\w+)/gm,
+	)) {
+		if (Date.parse(at) < since) continue;
+		state = /success/i.test(step)
+			? "done"
+			: /fail|error|cancel|abort/i.test(step)
+				? "failed"
+				: "running";
+	}
+	return state;
+}
+
+/** `null` without a log. */
+function uploadOf(startedAt: number, since: number): Upload | null {
+	try {
+		const log = readLog(startedAt);
+		return log === null ? null : uploadIn(log, since);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Studio says it's back in the place a second after Play stops, but the game's server may take another 30 seconds to
  * close. Only its log tells. `null` when there's none.
  */
 function isChanging(startedAt: number, folder = LOGS): boolean | null {
 	try {
-		const path = findLog(startedAt, folder);
-		if (!path) return null;
-		const file = openSync(path, "r");
-		try {
-			const { size } = fstatSync(file);
-			const end = Buffer.alloc(Math.min(size, LOG_END));
-			readSync(file, end, 0, end.length, size - end.length);
-			return isPlayChanging(end.toString("latin1"));
-		} finally {
-			closeSync(file);
-		}
+		const log = readLog(startedAt, folder);
+		return log === null ? null : isPlayChanging(log);
 	} catch {
 		return null;
 	}
 }
 
+const studios = () =>
+	processesNamed("RobloxStudioBeta.exe").filter(
+		(pid) => processInfo(pid) !== undefined,
+	);
+
+/** Other Studios that share the keyboard and the active window with this one. */
+function tangledWith(pid: number) {
+	const own = mainWindow(pid);
+	if (!own) return [];
+	return studios().flatMap((other) => {
+		const window = other === pid ? undefined : mainWindow(other);
+		return window && isTangled(own, window) ? [{ own, window }] : [];
+	});
+}
+
+/** Whether a Studio that's frozen would hold up something the user does. */
+function isInTheWay(pid: number) {
+	return isForeground(pid) || tangledWith(pid).length > 0;
+}
+
+function letGo(pid: number) {
+	for (const { own, window } of tangledWith(pid)) untangle(own, window);
+}
+
 export const studioSystem: StudioSystem = {
 	isChanging,
+	isInTheWay,
+	letGo,
+	uploadOf,
 	isInstalled: () => findStudio() !== undefined,
 	isSignedIn: () => {
 		if (Date.now() - signIn.at > SIGN_IN_FRESH) {
@@ -148,10 +212,7 @@ export const studioSystem: StudioSystem = {
 		return child.pid;
 	},
 	// One that just ended is still listed for a moment.
-	processes: () =>
-		processesNamed("RobloxStudioBeta.exe").filter(
-			(pid) => processInfo(pid) !== undefined,
-		),
+	processes: studios,
 	info: processInfo,
 	title: (pid) => mainWindow(pid)?.title ?? "",
 	hide: (pid) => {
@@ -169,6 +230,10 @@ export const studioSystem: StudioSystem = {
 	isAsking: (pid) => {
 		const main = mainWindow(pid);
 		return main !== undefined && questionsOf(main).length > 0;
+	},
+	questions: (pid) => {
+		const main = mainWindow(pid);
+		return main ? questionsOf(main).map(({ title }) => title) : [];
 	},
 	showQuestions: (pid) => {
 		const main = mainWindow(pid);

@@ -1,0 +1,152 @@
+{
+	"e38f554f-54c1-40ae-b3f0-2495a82b4ef4": {
+		"done": "The ground is at the model's zero, so what hovers is shown hovering, with the ground in the picture.",
+		"version": "0.2.3",
+		"count": 2
+	},
+	"561e7db6-e3cd-4a20-8eb9-ff6acebfe99d": {
+		"done": "Pictures of an animation are taken from far enough away for all of its frames, with their effects.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"345eb111-95ea-4f2d-bef4-99577156cf76": {
+		"done": "The ground is at the model's zero, so what hovers is shown hovering, with the ground in the picture.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"8ac275e7-7937-4647-92c7-d11d736c6f51": {
+		"done": "A still variant shown together with a moving one has nothing to repair anymore.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"f32bfbb4-e7e6-4e46-9066-65074d08fd10": {
+		"done": "The limits are in the descriptions, and a call over them says how to split it.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"b065d06c-cec7-4ecd-8ccc-c4818e4ade12": {
+		"done": "The hidden browser is started anew when it's gone, and the call is made again.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"c436c73e-9f44-4578-a1ba-1f248db7ec15": {
+		"done": "Pictures of an animation are taken from far enough away for all of its frames, with their effects.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"c2eaf925-85e9-431e-afd1-1c41efa4dd8d": {
+		"done": "A glow that's made up by nodes is left out and named, instead of lighting the whole shape.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"e3ff87dc-d075-4591-a259-be7270c3ce7b": {
+		"done": "The ground is at the model's zero, so what hovers is shown hovering, with the ground in the picture.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"ebc5b9f8-ae3e-48bc-bfea-cbb8cd4b3225": {
+		"done": "The limits are in the descriptions, and a call over them says how to split it.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"5c992d6f-68a7-4b37-9d38-351475b76b48": {
+		"done": "The hidden browser is started anew when it's gone, and the call is made again.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"ffd07c83-6d99-485f-85e6-6b4d1ff698d3": {
+		"done": "model_paces takes a variant.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"6b8a2762-f119-4534-b8b0-3122ade8a8d3": {
+		"done": "model_look says how pictures arrive in a script.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"76c81355-4296-4679-9e4a-a5fd607780dc": {
+		"done": "Pictures give up after two minutes with an error.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"a9204542-7605-4c4d-a587-73bda125f519": {
+		"done": "An effect on a bone has no size outside of its own clips.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"6eb60d17-d350-414b-a305-0b485cceb919": {
+		"done": "The ground is at the model's zero, so what hovers is shown hovering, with the ground in the picture.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"c5c60862-24a1-4477-840e-b913f3743e13": {
+		"done": "Uploads need no yes in Auto, and since 0.2.3 in no Access Mode.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"6c4eff76-ed53-4afd-a8c4-68d3bca3927a": {
+		"done": "model_show takes `first`, the variants that come before all others.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"ba28f0a2-7580-4525-8857-c8682daf4896": {
+		"done": "The hidden browser is started anew when it's gone, and the call is made again.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"aeae7d7b-b6fd-47ca-abb0-84897035c2c7": {
+		"done": "model_show takes `first`, the variants that come before all others.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"2f386a04-3db6-4151-8e7f-66ea41519951": {
+		"done": "The limits are in the descriptions, and a call over them says how to split it.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"1ae29f6b-22c2-4c33-b64f-2e5590114ce8": {
+		"done": "The ground is at the model's zero, so what hovers is shown hovering, with the ground in the picture.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"1c0c972b-6cfd-43dd-b3ab-39ae4a9f7798": {
+		"done": "model_look says how pictures arrive in a script.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"6deda8a0-74df-4605-839d-a5aaec6cfaab": {
+		"done": "One quiet wait keeps the goal's check away while Delegates work.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"4ce8dee0-86b6-4af3-824b-4898103f62f6": {
+		"done": "Pages play .mp4 and .webm files by their path, and the size limits are in the description.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"71122e58-c6eb-40a6-9e03-f8d04370680a": {
+		"done": "Partly: the 3d skill says that the page leaves out the grain of Roblox's materials, and asks for a picture from Studio for maps. The page still doesn't draw it.",
+		"version": "0.2.3",
+		"count": 1
+	},
+	"652eb904-c1ee-4c98-8e86-1813ed24562b": {
+		"done": "studio_show brings the Studio of a place to the user.",
+		"version": "0.2.2",
+		"count": 1
+	},
+	"2e7eb481-21c7-49aa-9d2e-2fa9e1660888": {
+		"done": "The client startup waits for the folders of the place.",
+		"version": "0.2.1",
+		"count": 1
+	},
+	"268dc1fb-311a-44e7-a538-a893e9b69f6c": {
+		"done": "A place that's gone from its Studio is opened again, and the call is made once more.",
+		"version": "0.2.1",
+		"count": 1
+	},
+	"6329c110-43cc-4a3c-8252-0c4c3b7aa2d2": {
+		"done": "studio_reopen opens a local copy again, with Rojo.",
+		"version": "0.2.1",
+		"count": 1
+	}
+}

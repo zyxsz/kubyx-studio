@@ -137,6 +137,8 @@ const shared = {
 } satisfies Options;
 
 const WAIT = "Waiting for Delegates";
+const GO_ON =
+	"[From Kubyx Studio, not the user] The user ran a command in between. Go on with what you were doing.";
 /** The last line lets it through where the user's own fastsh takes over commands. */
 const WAIT_COMMAND = `sleep 1500\n# ${WAIT}\n# allow-shell`;
 const isWait = (text: string | undefined) => text?.includes(WAIT) ?? false;
@@ -410,9 +412,29 @@ export class ClaudeSession implements AgentSession {
 		this.#push(toContent(message), message);
 	}
 
+	/** Messages that wait to be read, and what Claude knows each one as. */
+	readonly #waiting = new Map<string, { uuid: string; content: Content }>();
+
 	async withdraw(id: string) {
 		const source = this.#query as Query & Withdraws;
-		return (await source.cancelAsyncMessage?.(id)) ?? false;
+		const uuid = this.#waiting.get(id)?.uuid ?? id;
+		const isBack = (await source.cancelAsyncMessage?.(uuid)) ?? false;
+		if (isBack) this.#waiting.delete(id);
+		return isBack;
+	}
+
+	async hurry(id: string) {
+		const content = this.#waiting.get(id)?.content;
+		if (!content || !(await this.withdraw(id))) return false;
+		// Claude would leave out a message that it knows already, so it goes there as another one.
+		const uuid = randomUUID();
+		this.#push(content, { id }, { uuid, priority: "now" });
+		const [first] = content;
+		if (first?.type === "text" && first.text.trimStart().startsWith("/")) {
+			// A command only runs between two turns, so it ends this one after its current step.
+			this.#push([{ type: "text", text: GO_ON }], { isReport: true });
+		}
+		return true;
 	}
 
 	async context() {
@@ -428,15 +450,23 @@ export class ClaudeSession implements AgentSession {
 		this.send(message);
 	}
 
-	#push(content: Content, { id, isReport }: Partial<AgentMessage> = {}) {
+	#push(
+		content: Content,
+		{ id, isReport }: Partial<AgentMessage> = {},
+		{
+			uuid = id ?? randomUUID(),
+			// Read in the same turn when the agent is already working, right after its current step.
+			priority = "next",
+		}: { uuid?: string; priority?: "now" | "next" } = {},
+	) {
 		this.#isStopping = false;
 		this.#isWorking = true;
+		if (id) this.#waiting.set(id, { uuid, content });
 		this.#inbox.push({
 			type: "user",
-			uuid: (id ?? randomUUID()) as ReturnType<typeof randomUUID>,
+			uuid: uuid as ReturnType<typeof randomUUID>,
 			parent_tool_use_id: null,
-			// Read in the same turn when the agent is already working, right after its current step.
-			priority: "next",
+			priority,
 			...(!isReport && { origin: { kind: "human" } }),
 			message: { role: "user", content },
 		});
@@ -448,6 +478,13 @@ export class ClaudeSession implements AgentSession {
 		for (const id of this.#waits) {
 			void this.#query.stopTask(id).catch(() => {});
 		}
+	}
+
+	async setGoal(text: string | null) {
+		// Only the command can do it, and commands run between two turns.
+		this.#push([{ type: "text", text: `/goal ${text ?? "clear"}` }], {
+			isReport: true,
+		});
 	}
 
 	/** Claude Code writes down how its goal stands a moment after a turn, and doesn't say it here. */
@@ -588,6 +625,8 @@ export class ClaudeSession implements AgentSession {
 	}
 	/** What a command in the background runs, by its task. */
 	readonly #commands = new Map<string, string>();
+	/** What it's for, in the agent's words. A tool that was moved there is only called by its name otherwise. */
+	readonly #titles = new Map<string, string>();
 	/** Commands that hold the agent up, until they're moved to the background. */
 	readonly #holding = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -827,7 +866,11 @@ export class ClaudeSession implements AgentSession {
 			type === "command_lifecycle" && state === "started"
 				? command_uuid
 				: isReplay && uuid;
-		if (typeof id === "string") this.#options.onEvent({ type: "read", id });
+		if (typeof id !== "string") return;
+		const [known = id] =
+			[...this.#waiting].find(([, { uuid }]) => uuid === id) ?? [];
+		this.#waiting.delete(known);
+		this.#options.onEvent({ type: "read", id: known });
 	}
 
 	#handleSystem(message: Extract<SDKMessage, { type: "system" }>) {
@@ -863,6 +906,10 @@ export class ClaudeSession implements AgentSession {
 				const action = this.#transcripts()
 					.map((transcript) => transcript.action(message.tool_use_id ?? ""))
 					.find(Boolean);
+				const about = action && "about" in action && action.about;
+				if (typeof about === "string" && about) {
+					this.#titles.set(message.task_id, about);
+				}
 				if (action?.type === "command") {
 					this.#commands.set(message.task_id, action.command);
 					if (isWait(action.command)) {
@@ -903,7 +950,7 @@ export class ClaudeSession implements AgentSession {
 							startedAt: Date.now(),
 							...this.#jobs.find((job) => job.id === id),
 							id,
-							title: description,
+							title: this.#titles.get(id) ?? description,
 							command: this.#commands.get(id),
 						})),
 				);

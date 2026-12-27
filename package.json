@@ -46,6 +46,7 @@
 		"pack:try": "bun scripts/try-packed.ts",
 		"release": "bun run --filter web desktop:build",
 		"bump": "bun scripts/bump.ts",
+		"feedback": "bun scripts/feedback.ts",
 		"check": "biome check --write ."
 	},
 	"dependencies": {

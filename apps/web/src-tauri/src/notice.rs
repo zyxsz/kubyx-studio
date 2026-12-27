@@ -61,6 +61,7 @@ pub async fn app_notify(
   line: String,
   text: Option<String>,
   thread: Option<String>,
+  is_silent: Option<bool>,
 ) -> Result<(), String> {
   if caller.label() != "main" {
     return Err("Only Kubyx Studio can do this.".into());
@@ -68,6 +69,10 @@ pub async fn app_notify(
   let mut toast = Toast::new(&id(&app)).title(&title).text1(&line);
   if let Some(text) = text {
     toast = toast.text2(&text);
+  }
+  // The app plays a sound of its own then.
+  if is_silent.unwrap_or(false) {
+    toast = toast.sound(None);
   }
   let clicked = app.clone();
   toast

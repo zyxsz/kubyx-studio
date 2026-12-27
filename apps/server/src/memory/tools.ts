@@ -15,7 +15,7 @@ const LONGEST = 3000;
 const NOTES_AT_ONCE = 36_000;
 
 export const KINDS =
-	"`rule`: how the user always wants something done. `fact`: how something works here, or a limit that was hard to find. `plan`: something decided for later.";
+	"`rule`: how the user always wants something done, in most kinds of work. Every agent reads its title before every task. `fact`: everything else worth knowing: how something works here, a limit, a way that worked, one that failed, and what the user said about one model, menu or place. `plan`: something decided for later.";
 
 const cut = (text: string) =>
 	text.length > LONGEST
@@ -71,7 +71,15 @@ export const memoryTools = (host: Host): AgentTool[] => [
 	}),
 	defineTool({
 		name: "memory_save",
-		description: `Saves something for every later agent in this Project, or corrects or removes a memory. Save when the user corrects you or says how they always want something, or when you found out something hard that the files don't show. One thing for each memory. Don't save progress, what you just did, or what the code already says. ${KINDS}`,
+		description: `Saves something for every later agent in this Project, or corrects or removes a memory. One thing for each memory. When one is there already, correct that one with \`path\`. ${KINDS}
+
+Worth saving:
+- What the user corrected, rejected or praised, with their reason in their own words, and where else it counts.
+- A way of working that got a good result, as steps the next agent can repeat: the script, the settings, the order, how long it took.
+- What went wrong and the real cause, so nobody tries it again. Say what to do instead.
+- Limits and odd behavior of a tool, of Roblox or of this game that took you a while to find.
+- What an agent had to do twice, and what its brief should have said.
+Not worth it: progress, what you just did, what the files already say, and guesses. Mark what you only concluded as that.`,
 		input: {
 			title: z
 				.string()

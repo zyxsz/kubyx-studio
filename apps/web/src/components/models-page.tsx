@@ -65,7 +65,7 @@ import {
 } from "@/lib/model-groups";
 import { askModelWay, wayNames } from "@/lib/model-way";
 import { count, kindNames, stateOf, useModels } from "@/lib/models-3d";
-import { useProject } from "@/lib/overview";
+import { useProject, useThreads } from "@/lib/overview";
 import { usePrepareThread } from "@/lib/work";
 import { WayCard } from "@/new-project/way-card";
 import {
@@ -227,6 +227,9 @@ type Asking =
 	| { type: "delete-model"; model: ModelSummary };
 
 /** Groups and models at one place. The same on the 3D page and beside a Thread. */
+const isMaking = (model: ModelSummary) =>
+	["working", "exporting"].includes(stateOf(model));
+
 export function ModelBrowser({
 	all,
 	projectId,
@@ -322,17 +325,31 @@ export function ModelBrowser({
 	const drag = useCardDrag(projectId, all, isFlat ? undefined : sort);
 	const isHeld = (type: Dragged["type"], id: string) =>
 		drag.held?.what.type === type && drag.held.what.id === id;
+	const threads = useThreads();
+	// What a sub-agent makes counts for the Thread the user started.
+	const rootOf = (id: string | null): string | null => {
+		const parentId = threads.find((one) => one.id === id)?.parentId;
+		return parentId ? rootOf(parentId) : id;
+	};
+	const root = threadId ? rootOf(threadId) : null;
 	const own =
-		threadId && !isFlat && here === null
-			? models.filter((model) => model.threadId === threadId)
+		root && !isFlat && here === null
+			? models
+					.filter((model) => rootOf(model.threadId) === root)
+					// What waits for the user first, then what's being made, then what changed last.
+					.sort(
+						(a, b) =>
+							Number(b.review !== null) - Number(a.review !== null) ||
+							Number(isMaking(b)) - Number(isMaking(a)) ||
+							b.updatedAt - a.updatedAt,
+					)
 			: [];
+	const making = own.filter(isMaking).length;
 	const kinds = [...new Set(below.map((model) => model.kind))];
 	const moving = [...own, ...shown]
 		.filter(({ variants }) => variants.length === 0)
 		.slice(0, MOVING);
-	const isBusy = models.some((model) =>
-		["working", "exporting"].includes(stateOf(model)),
-	);
+	const isBusy = models.some(isMaking);
 	const close = () => setAsking(undefined);
 	const grid = cn(
 		"grid gap-x-5 gap-y-7",
@@ -578,7 +595,14 @@ export function ModelBrowser({
 			</div>
 			{own.length > 0 && (
 				<section className="flex flex-col gap-3">
-					<h2 className="text-2sm font-medium">From this Thread</h2>
+					<h2 className="text-2sm flex gap-2 font-medium">
+						From this Thread
+						{making > 0 && (
+							<span className="text-soft font-normal tabular-nums">
+								{making === 1 ? "1 being made" : `${making} being made`}
+							</span>
+						)}
+					</h2>
 					<div className={grid}>
 						{own.map((model) => (
 							<React.Fragment key={model.id}>{modelCard(model)}</React.Fragment>

@@ -259,6 +259,8 @@ export class ModelRoom {
 		variants: WantedVariant[],
 		clips: WantedClip[] | undefined,
 		remove: string[] = [],
+		/** Variants that come first, in this order. */
+		first: string[] = [],
 	) {
 		const key = this.#key(project, id);
 		if (this.#exporting.has(key)) {
@@ -398,6 +400,17 @@ export class ModelRoom {
 					}
 				}),
 			);
+			// A still variant shown together with a moving one has nothing to repair.
+			const there = new Set(
+				made.flatMap(({ variant }) => variant.clips.map(({ name }) => name)),
+			);
+			if (clips?.every(({ name }) => there.has(name))) {
+				for (const { variant } of made) {
+					variant.problems = variant.problems.filter(
+						(problem) => !problem.startsWith("No animation called "),
+					);
+				}
+			}
 			const order = new Map(wanted.map(({ id }, index) => [id, index]));
 			made.sort(
 				(a, b) =>
@@ -411,6 +424,11 @@ export class ModelRoom {
 					else model.variants[at] = variant;
 				}
 				model.variants = model.variants.filter(({ id }) => !gone.includes(id));
+				const place = (id: string) => {
+					const at = first.indexOf(id);
+					return at < 0 ? first.length : at;
+				};
+				model.variants.sort((a, b) => place(a.id) - place(b.id));
 				if (!model.variants.some(({ id }) => id === model.chosen)) {
 					model.chosen = null;
 				}

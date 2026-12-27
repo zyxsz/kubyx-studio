@@ -3,6 +3,7 @@ import type {
 	ModelKind,
 	ModelSummary,
 	ModelVariant,
+	Shown,
 } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import {
@@ -200,12 +201,15 @@ export function ModelView({
 	files,
 	projectId,
 	place,
+	asked,
 	onGone,
 }: {
 	model: ModelSummary;
 	files: string;
 	projectId: string;
 	place: Place;
+	/** What a link or an agent wants to be seen. */
+	asked?: Partial<Shown>;
 	/** It was deleted. */
 	onGone: () => void;
 }) {
@@ -234,6 +238,7 @@ export function ModelView({
 					files={files}
 					projectId={projectId}
 					place={place}
+					asked={asked}
 					onGone={onGone}
 				/>
 			)}
@@ -438,12 +443,14 @@ function Viewer({
 	files,
 	projectId,
 	place,
+	asked,
 	onGone,
 }: {
 	model: ModelSummary;
 	files: string;
 	projectId: string;
 	place: Place;
+	asked?: Partial<Shown>;
 	onGone: () => void;
 }) {
 	const { threadId: openThreadId = null } = useParams({ strict: false });
@@ -792,6 +799,36 @@ function Viewer({
 			});
 		}
 	}, [reviewId]);
+
+	// A link sets it to what it's about. Coming back from somewhere else isn't asking again.
+	const answered = React.useRef<Partial<Shown>>(undefined);
+	React.useEffect(() => {
+		if (!asked || !stage || !isLoaded || answered.current === asked) return;
+		const wanted = variants.find((one) => one.id === asked.variant);
+		if (wanted && wanted.id !== variant.id) {
+			// Its file has to be there first.
+			setVariantId(wanted.id);
+			return;
+		}
+		answered.current = asked;
+		if (sizes.some(({ title }) => title === asked.size)) {
+			setSizeTitle(asked.size ?? null);
+		}
+		const clip = clips.find(({ name }) => name === asked.animation);
+		if (clip) {
+			setLock([clip.name]);
+			setRange(null);
+			if (asked.frame === undefined) setIsPlaying(true);
+			else {
+				setIsPlaying(false);
+				stage.seek(
+					clip.name,
+					Math.min(clip.seconds, Math.max(0, timeAt(asked.frame, clip))),
+				);
+			}
+		}
+		if (asked.view) stage.goTo(asked.view);
+	}, [asked, stage, isLoaded, variants, variant.id, clips, sizes]);
 
 	const changeLock = (next: string[]) => {
 		setLock(next);

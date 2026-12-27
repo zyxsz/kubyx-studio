@@ -188,3 +188,6 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 - 2026-12-26: The goal a user gives with /goal stays in view: a strip above the message box says it, how often it was checked, and opens to all of it and what's still missing. The conversation says when it's set and reached.
 - 2026-12-26: Comments on a 3D model ask who gets them, like those on a Design. The agent that leads the work comes first, because sub-agents often have to read everything again. They're sent right away, with their pictures.
 - 2026-12-26: Every strip above the message box is 52 px high, of which the lowest 14 lie behind what comes next. Its words are centered in the rest, never pushed down to the edge.
+- 2026-12-26: A message the agent hasn't read has "Send now" as a word, not an icon, because it's looked for when something seems stuck.
+- 2026-12-26: Pictures have one menu everywhere, on a right click: copy, copy the path, save, show the folder. In full size, Copy and Save are buttons. Cards that have a menu of their own keep it. The user's request.
+- 2026-12-26: Two sounds, one family: finished ends on rest, and needs-you lifts like a question. They play also while the app is in front, and Windows' own notification is silent then. The user's request.

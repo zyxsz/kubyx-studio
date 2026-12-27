@@ -13,7 +13,7 @@ const studioQuestions: Record<string, string> = {
 	run: "Run this in Studio?",
 	playtest: "Playtest the game with these steps?",
 	save: "Save the place?",
-	upload: "Upload these pictures to Roblox?",
+	publish: "Publish the game to Roblox?",
 };
 
 function describe({ request }: Approval): {

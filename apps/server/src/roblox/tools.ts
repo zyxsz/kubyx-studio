@@ -52,12 +52,17 @@ export type StudioHost = {
 	show(run: Omit<PlaytestRun, "threadId"> | null): void;
 	/** Whether the user stopped the agent since this was asked for. */
 	watchStop(): () => boolean;
+	/** Saves the place. One on Roblox goes on without anybody waiting for it. */
 	save(studio: OpenStudio): Promise<string>;
+	/** Asks the user, and then players get what's in the place. */
+	publish(place: string | undefined): Promise<string>;
 	/** Closes a place's Studio and opens it again. Says what's wrong with Rojo, if anything is. */
 	reopen(
 		place: string | undefined,
 		isDiscarding: boolean,
 	): Promise<string | null>;
+	/** Closes the Studio of a place, and gives back its name. */
+	close(place: string | undefined, isDiscarding: boolean): Promise<string>;
 	/** Brings a place's Studio window to the user. */
 	reveal(place: string | undefined): Promise<string>;
 	upload(
@@ -72,19 +77,13 @@ const line = (most: number) => z.string().trim().min(1).max(most);
 
 export const toolName = (tool: StudioTool) => `studio_${tool}`;
 
-/** Things that cost money, stay on Roblox forever or change the user's account. */
-const isLasting = (tool: string) =>
-	/^(open_cloud_invoke|request_permission_change|upload_|generate_|segment_mesh)/.test(
-		tool,
-	);
-
 /** New assets, and new versions of the user's own ones. Archiving one has another address. */
 const ASSETS = /^\/?assets\/v1\/assets(\/\d+)?\/?$/;
 
 /**
- * What Auto does without asking: reading, and uploads that cost nothing, which is most of what importing a model needs. Roblox
- * turns an upload down that costs Robux, unless the call names a price. Publishing, deleting, passes, products and the
- * settings of a game still need a yes.
+ * Reading, and uploads that cost nothing. What's uploaded is private, so nobody is asked about it. Roblox turns an upload
+ * down that costs Robux, unless the call names a price. Publishing, deleting, passes, products and the settings of a game
+ * still need a yes.
  */
 export function isEverydayCloud({
 	method,
@@ -106,8 +105,17 @@ export function isEverydayCloud({
 	}
 }
 
-const needsYes = (tool: string, input: Record<string, unknown>) =>
-	tool === "open_cloud_invoke" ? !isEverydayCloud(input) : isLasting(tool);
+/** Whether the user has to say yes first. Uploads never need it, and looking around neither. */
+export function needsYes(
+	mode: AccessMode,
+	tool: string,
+	input: Record<string, unknown>,
+) {
+	if (mode === "full" || onlyLooks(tool)) return false;
+	if (tool === "open_cloud_invoke") return !isEverydayCloud(input);
+	if (/^(upload_|store_image)/.test(tool)) return false;
+	return mode === "ask" || tool === "request_permission_change";
+}
 
 /** What the app does itself, so agents never have to. */
 const own = new Set([
@@ -509,7 +517,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			name: toolName("save"),
 			rare: "saves the place",
 			description:
-				"Saves the place. A local file is copied first, so an older state is never lost. A place on Roblox gets a new version there, but players don't see it: only the user can publish.",
+				"Saves the place. A local file is copied first, so an older state is never lost. A place on Roblox gets a new version there, but players don't see it before it's published. That takes Roblox about 40 seconds however little changed, so save once after a piece of work and not after every step, and don't save right before studio_publish, which saves too. It goes on by itself, and you only hear if it fails.",
 			input: { place },
 			run: async ({ place: wanted }) => {
 				await mayChange("save", wanted ?? "");
@@ -527,6 +535,14 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					return host.save(studio);
 				});
 			},
+		}),
+		defineTool({
+			name: toolName("publish"),
+			rare: "publishes a place to players, after the user said yes",
+			description:
+				"Publishes a place on Roblox, so players get what's in Studio now. Only when the user asked for it. The app asks them for a yes every time, in every Access Mode, and brings Studio to the front for a moment. It syncs the scripts first and saves as well, so don't save before. Takes about a minute, and waits until it's out.",
+			input: { place },
+			run: async ({ place: wanted }) => host.publish(wanted),
 		}),
 		defineTool({
 			name: toolName("reopen"),
@@ -549,6 +565,21 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			},
 		}),
 		defineTool({
+			name: toolName("close"),
+			rare: "closes the Studio of a place that nobody needs anymore",
+			description:
+				"Closes the Studio the app opened for a place, such as a copy you're done with. Never needed for tidying up: one that nobody uses sleeps, and closes by itself when nothing is unsaved in it. Never end Studio's processes another way.",
+			input: {
+				place,
+				discard: z
+					.boolean()
+					.optional()
+					.describe("Give up changes that aren't saved."),
+			},
+			run: async ({ place: wanted, discard = false }) =>
+				`${await host.close(wanted, discard)} is closed.`,
+		}),
+		defineTool({
 			name: toolName("show"),
 			rare: "brings the Studio of a place to the user's screen, when they ask to see it",
 			description:
@@ -563,8 +594,11 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			name: toolName("upload"),
 			rare: "puts pictures on Roblox and gives back their ids",
 			description:
-				"Uploads pictures from the Project to Roblox and gives back their ids, many at once. A picture that was uploaded before keeps its id. Pass all of them in one call.",
+				"Uploads pictures from the Project to Roblox and gives back their ids, many at once. A picture that was uploaded before keeps its id. Pass all of them in one call. Nobody is asked, and what's up there stays there for good, so be sure before you call it: you looked at every file, it's the finished one the game will use and no try, screenshot or reference, and nothing private is in it.",
 			input: {
+				about: line(300).describe(
+					"What they are, and where the game uses them.",
+				),
 				files: z
 					.array(z.string())
 					.min(1)
@@ -578,7 +612,6 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				place,
 			},
 			run: async ({ files, group, place: wanted }) => {
-				await mayChange("upload", files.join("\n"));
 				return host.upload(files, group, (run) => host.use(wanted, run));
 			},
 		}),
@@ -586,7 +619,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			name: toolName("more"),
 			rare: "the Creator Store, making meshes, textures and animations, Roblox's guides and best practices",
 			description:
-				"Everything else Studio can do: the Creator Store, making meshes, textures and animations, recording video, Roblox's guides and best practices, Open Cloud, plugins. Without `tool` it lists what there is. With only `tool` it explains that one. With `input` it uses it.",
+				"Everything else Studio can do: the Creator Store, making meshes, textures and animations, recording video, Roblox's guides and best practices, Open Cloud, plugins. Uploading a file with Open Cloud needs no yes, but it stays on Roblox for good: only the finished file the game will use, after you checked it, once, for the right owner. Without `tool` it lists what there is. With only `tool` it explains that one. With `input` it uses it.",
 			input: {
 				tool: z.string().optional(),
 				input: z.record(z.string(), z.unknown()).optional(),
@@ -610,7 +643,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					return `${found.description}\n\nInput, without studio_id: ${JSON.stringify(found.inputSchema)}`;
 				}
 				const mode = host.accessMode();
-				if (mode === "ask" || (mode === "auto" && needsYes(tool, input))) {
+				if (needsYes(mode, tool, input)) {
 					await host.ask(tool, JSON.stringify(input, null, 2));
 				}
 				return host.use(wanted, async (studio) => {

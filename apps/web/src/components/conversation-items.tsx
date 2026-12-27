@@ -1,4 +1,5 @@
 import { AgentTask } from "@kubyx-studio/ui/components/agent-card";
+import { Button } from "@kubyx-studio/ui/components/button";
 import { Icon, type IconShape } from "@kubyx-studio/ui/components/icon";
 import {
 	AgentMessage,
@@ -13,6 +14,7 @@ import {
 	StepList,
 	StepThinking,
 } from "@kubyx-studio/ui/components/step";
+import { Tip } from "@kubyx-studio/ui/components/tip";
 import {
 	AlertIcon,
 	CloseIcon,
@@ -234,6 +236,15 @@ function Said({
 		if (message.found) takeBack(threadId, message.found);
 		else notify({ title: "The agent just read it" });
 	};
+	const [isHurried, setIsHurried] = React.useState(false);
+	const hurry = async () => {
+		setIsHurried(true);
+		const isRead = await attempt(
+			api.thread.hurry.mutate({ id: threadId, itemId: id }),
+		);
+		if (isRead === false) notify({ title: "The agent just read it" });
+		if (isRead === undefined) setIsHurried(false);
+	};
 	return (
 		<UserMessage
 			steered={steered}
@@ -292,11 +303,29 @@ function Said({
 			time={formatWhen(at)}
 			actions={
 				isUnread ? (
-					<MessageAction
-						icon={CloseIcon}
-						label="Take it back to the message box"
-						onClick={() => void withdraw()}
-					/>
+					<>
+						<Tip
+							label={
+								text.trimStart().startsWith("/")
+									? "A command runs as soon as the current step is over, and then the agent goes on"
+									: "The agent reads it right away. What it’s doing goes on in the background"
+							}
+						>
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={isHurried}
+								onClick={() => void hurry()}
+							>
+								{isHurried ? "Sending…" : "Send now"}
+							</Button>
+						</Tip>
+						<MessageAction
+							icon={CloseIcon}
+							label="Take it back to the message box"
+							onClick={() => void withdraw()}
+						/>
+					</>
 				) : (
 					<>
 						{canRewind && (

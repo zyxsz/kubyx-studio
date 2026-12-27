@@ -14,6 +14,8 @@ export async function notifyUser(notice: {
 	line: string;
 	text?: string;
 	thread: string | null;
+	/** The app makes a sound itself. */
+	isSilent?: boolean;
 }) {
 	if (!isDesktop) return console.info("Notification", notice);
 	await invoke("app_notify", notice).catch((error) =>
@@ -130,6 +132,12 @@ export async function loadUpdate(onProgress: (part: number) => void) {
 
 /** Ends the app, installs the version that was loaded, and opens that one. */
 export const installUpdate = () => invoke<void>("update_install");
+
+/** Whether the app opens together with Windows. `null` where that isn't possible. */
+export const opensWithWindows = async () =>
+	isDesktop ? invoke<boolean | null>("autostart_get") : null;
+export const openWithWindows = (on: boolean) =>
+	invoke<void>("autostart_set", { on });
 
 /** Closes the window. The app goes on beside the clock. */
 export async function hideWindow() {

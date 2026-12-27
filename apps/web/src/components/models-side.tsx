@@ -27,6 +27,7 @@ export function ModelsSide({
 				files={all.files}
 				projectId={project.id}
 				place="panel"
+				asked={open}
 				onGone={() => onOpen({ group: model.group })}
 			/>
 		);

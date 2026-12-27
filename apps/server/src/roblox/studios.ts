@@ -13,6 +13,7 @@ import {
 	type StudioToolInfo,
 	TookTooLong,
 } from "./studio-mcp";
+import type { Upload } from "./system";
 import type { ProcessInfo } from "./windows";
 
 /** What can be open in a Studio. */
@@ -53,10 +54,18 @@ export type StudioSystem = {
 	isVisible(pid: number): boolean;
 	/** Studio waits for an answer in a dialog. */
 	isAsking(pid: number): boolean;
+	/** The titles of those dialogs. */
+	questions(pid: number): string[];
+	/** It's in front, or shares the keyboard with another Studio. Frozen like that, it would hold the other one up. */
+	isInTheWay(pid: number): boolean;
+	/** Ends what it shares with other Studios. */
+	letGo(pid: number): void;
 	/** Brings those dialogs up, if they were hidden with the window. */
 	showQuestions(pid: number): void;
 	/** Presses Studio's own shortcut for publishing. Only works while it's in front. */
 	pressPublish(pid: number): boolean;
+	/** How far it is with sending its place to Roblox since then. `null` when that can't be known. */
+	uploadOf(startedAt: number, since: number): Upload | null;
 	/** Puts away the recovery copies a Studio of the app left behind. */
 	archiveRecovery(name: string, since: number): void;
 	/** Whether Play is still starting or stopping in the Studio that started then. `null` when nobody knows. */
@@ -178,6 +187,8 @@ type Window = {
 	connecting?: Promise<void>;
 	/** Its place is being opened again. */
 	reopening?: Promise<void>;
+	/** Its place is on the way to Roblox, and nobody waits for it. */
+	saving?: Promise<void>;
 };
 
 type Listed = {
@@ -465,7 +476,7 @@ export class Studios {
 			// Studio's own tools begin errors with where in their code it happened.
 			answer = {
 				...answer,
-				text: answer.text.replace(/^sabuiltin_\S*?:\d+: /gm, ""),
+				text: answer.text.replace(/^[^\S\n]*sabuiltin_\S*?:\d+: /gm, ""),
 			};
 		}
 		if (
@@ -667,6 +678,44 @@ export class Studios {
 		}
 	}
 
+	/** What the hidden Studio of a place asks the user, or nothing. */
+	questionsOf(target: Target) {
+		const window = this.#windows.get(keyOf(target));
+		return window?.pid && window.isManaged && !window.isShown
+			? this.system.isAsking(window.pid)
+				? this.system.questions(window.pid)
+				: []
+			: [];
+	}
+
+	/** Closes the Studio of a place that an agent doesn't need anymore. Its changes aren't lost by accident. */
+	async closeFor(threadId: string, target: Target, isDiscarding: boolean) {
+		const window = this.#windows.get(keyOf(target));
+		if (!window?.pid || !window.isManaged) {
+			throw new Error(
+				window && !window.isManaged
+					? "The user opened this Studio, so only they can close it."
+					: "This place isn't open in a Studio of the app.",
+			);
+		}
+		if (window.threadId && window.threadId !== threadId) {
+			throw new Error("Another agent uses this Studio right now.");
+		}
+		if (window.isShown) {
+			throw new Error(
+				"The user has this Studio on their screen right now. Ask them first.",
+			);
+		}
+		await window.saving;
+		if ((window.isUnsaved || window.wasShown) && !isDiscarding) {
+			throw new Error(
+				"The place may have changes that aren't saved. Save it with studio_save first, or say `discard` if they aren't needed.",
+			);
+		}
+		if (window.threadId === threadId) window.threadId = null;
+		this.#close(window, true);
+	}
+
 	markUnsaved(window: Window, isUnsaved: boolean) {
 		if (window.isUnsaved === isUnsaved) return;
 		window.isUnsaved = isUnsaved;
@@ -704,6 +753,8 @@ export class Studios {
 	/** Makes sure the place is open and Studio is awake. */
 	async #prepare(window: Window) {
 		await window.connecting;
+		// What changes meanwhile might be missing from what's saved.
+		await window.saving;
 		window.opening ??= this.#keepHidden(window, () =>
 			this.#openOrWake(window),
 		).finally(() => {
@@ -794,6 +845,7 @@ export class Studios {
 		if (save) {
 			const failed: string[] = [];
 			for (const window of own()) {
+				await window.saving;
 				const mayHaveChanges =
 					window.isUnsaved || window.wasShown || window.isShown;
 				if (!window.pid || !mayHaveChanges) continue;
@@ -1126,8 +1178,21 @@ export class Studios {
 	}
 
 	#sleep(window: Window) {
-		if (!window.pid || this.#isClosingGame(window)) return false;
-		if (!this.system.suspend(window.pid)) return false;
+		const { pid } = window;
+		if (!pid || this.#isClosingGame(window)) return false;
+		// A question holds the keyboard, and nobody could answer it.
+		if (this.system.isAsking(pid)) return false;
+		if (this.system.isInTheWay(pid)) this.system.letGo(pid);
+		if (this.system.isInTheWay(pid)) return false;
+		if (!this.system.suspend(pid)) return false;
+		// It may have come to the front in the last moment.
+		if (this.system.isInTheWay(pid)) {
+			this.system.letGo(pid);
+			if (this.system.isInTheWay(pid)) {
+				this.system.resume(pid);
+				return false;
+			}
+		}
 		this.setState(window, "asleep");
 		return true;
 	}
@@ -1305,6 +1370,19 @@ export class Studios {
 				this.#crashed(window);
 				continue;
 			}
+			// Whatever joined them, the user's own Studio comes first.
+			if (
+				window.pid &&
+				window.state === "asleep" &&
+				this.system.isInTheWay(window.pid)
+			) {
+				this.system.letGo(window.pid);
+				if (this.system.isInTheWay(window.pid)) {
+					this.system.resume(window.pid);
+					window.lastUsed = now;
+					this.setState(window, "ready");
+				}
+			}
 			// Studio shows its windows by itself while it starts, and when a place opens.
 			if (window.pid && !window.isShown && window.state !== "asleep") {
 				this.system.hide(window.pid);
@@ -1428,7 +1506,8 @@ export class Studios {
 	}
 
 	#isAsking({ pid, state }: Window) {
-		const isOpen = state === "ready" || state === "playing";
+		const isOpen =
+			state === "ready" || state === "playing" || state === "asleep";
 		return isOpen && pid !== undefined && this.system.isAsking(pid);
 	}
 
@@ -1555,9 +1634,36 @@ export class Studios {
 		await this.change(opened.id, "show");
 	}
 
+	/**
+	 * Saves without holding up the one who asked. Roblox takes about 40 seconds for a place, whatever changed in it. The
+	 * Studio stays in use until it's done.
+	 */
+	saveSoon<Result>(target: Target, run: () => Promise<Result>) {
+		const window = this.#windows.get(keyOf(target));
+		if (!window) throw new StudioLost("Studio isn’t open.");
+		window.active += 1;
+		this.#tell(window, "Saving to Roblox");
+		const saved = run();
+		window.saving = saved
+			.then(
+				() => {},
+				() => {},
+			)
+			.finally(() => {
+				window.saving = undefined;
+				this.#tell(window, null);
+				window.active -= 1;
+				window.lastUsed = Date.now();
+				if (window.isLeaving && window.active === 0) this.#passOn(window);
+				this.on.changed();
+			});
+		return saved;
+	}
+
 	/** Saves because the user asked for it, also while an agent uses this Studio. */
 	async #saveNow(window: Window) {
 		await window.connecting;
+		await window.saving;
 		if (window.state === "asleep") await this.#wake(window);
 		if (window.state === "playing" && window.threadId && !window.isLeaving) {
 			throw new Error(
@@ -1570,10 +1676,12 @@ export class Studios {
 			const studio = new OpenStudio(this, window);
 			await studio.play(false);
 			await studio.settled();
+			this.#tell(window, "Saving to Roblox");
 			await this.on.keep?.(studio, window.target);
 			// Out of sight, nobody can have changed anything since.
 			if (!window.isShown) window.wasShown = false;
 		} finally {
+			this.#tell(window, null);
 			window.active -= 1;
 			window.lastUsed = Date.now();
 			if (window.isLeaving && window.active === 0) this.#passOn(window);
@@ -1628,20 +1736,29 @@ export class Studios {
 	/**
 	 * Publishes a place the way the user would in Studio. Uploading a file instead would leave out some kinds of
 	 * objects, such as SurfaceAppearance. `isOut` waits until Roblox has the new version. `sync` answers with why the
-	 * scripts in Studio aren't the Project's, and then nothing is published.
+	 * scripts in Studio aren't the Project's, and then nothing is published. `by` is the Thread whose agent does it.
 	 */
 	async publish<Result>(
 		target: Target,
-		isOut: () => Promise<Result>,
-		sync?: (studio: OpenStudio, target: Target) => Promise<string | null>,
+		isOut: (upload: () => Upload | null) => Promise<Result>,
+		{
+			sync,
+			before,
+			by = USER,
+		}: {
+			sync?: (studio: OpenStudio, target: Target) => Promise<string | null>;
+			/** Runs in the place before anything goes out. */
+			before?: (studio: OpenStudio) => Promise<unknown>;
+			by?: string;
+		} = {},
 	) {
 		const window = this.#windows.get(keyOf(target)) ?? this.#newWindow(target);
-		if (window.threadId) {
+		if (window.threadId && window.threadId !== by) {
 			throw new Error(
 				"An agent is working in this place. Wait until it’s done, or stop it.",
 			);
 		}
-		window.threadId = USER;
+		window.threadId = by;
 		window.active += 1;
 		const { isShown: wasOpen } = window;
 		try {
@@ -1655,6 +1772,7 @@ export class Studios {
 			const studio = new OpenStudio(this, window);
 			await studio.play(false);
 			await studio.settled();
+			await before?.(studio);
 			if (target.rojo && sync) {
 				this.#tell(window, "Syncing scripts with Rojo");
 				await this.#connect(window, sync, true);
@@ -1672,12 +1790,28 @@ export class Studios {
 			}
 			this.system.show(pid);
 			await pause(150);
+			const since = Date.now();
 			if (!this.system.pressPublish(pid)) {
 				throw new Error(
 					"Another window came in front of Studio. Try again, or press Alt+P in Studio.",
 				);
 			}
-			const result = await isOut();
+			const result = await isOut(() => {
+				const upload = window.startedAt
+					? this.system.uploadOf(window.startedAt, since)
+					: null;
+				// Once it's on its way, Studio needs nobody anymore, and the user gets their screen back.
+				if (upload === "running" && !wasOpen && window.isShown) {
+					window.isShown = false;
+					this.system.hide(pid);
+					this.on.changed();
+				}
+				if (upload === "failed" && !window.isShown) {
+					window.isShown = true;
+					this.system.show(pid);
+				}
+				return upload;
+			});
 			window.isUnsaved = false;
 			if (wasOpen) window.wasShown = true;
 			else {

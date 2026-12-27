@@ -1,3 +1,4 @@
+import type { Shown } from "@kubyx-studio/api/contract";
 import * as React from "react";
 import { PanelContext } from "./contexts";
 
@@ -12,9 +13,9 @@ export type PanelState = {
 	/** The turn whose changes are open. */
 	changes?: { threadId: string; outcomeId: string };
 	/** The Design that's open. Without one, the panel shows the list. */
-	design?: { id: string; variant?: string };
+	design?: Shown;
 	/** The 3D model that's open, or the group whose models are listed. */
-	model?: { id?: string; group?: string | null };
+	model?: Partial<Shown> & { group?: string | null };
 };
 
 const closed: PanelState = { isOpen: false, view: null };
@@ -27,6 +28,8 @@ export type PanelActions = {
 	openChanges: (threadId: string, outcomeId: string) => void;
 	/** Nothing goes back to the list. `at` is the Thread it opens beside, if that isn't the one that's open or was open last. */
 	openDesign: (id: string | undefined, variant?: string, at?: string) => void;
+	/** The same, for one that's set to something. */
+	openShown: (kind: "design" | "model", shown: Shown, at?: string) => void;
 	/** `at` is the Thread it opens beside, if that isn't the one that's open or was open last. */
 	openModel: (open: PanelState["model"], at?: string) => void;
 	/** The Thread that's open, or was open before this page. `new` is one that hasn't begun. */
@@ -94,6 +97,17 @@ export function usePanel(
 						isOpen: true,
 						view: "design",
 						design: id ? { id, variant } : undefined,
+					}),
+					at,
+				),
+			openShown: (kind: "design" | "model", shown: Shown, at?: string) =>
+				change(
+					(state) => ({
+						...state,
+						isOpen: true,
+						...(kind === "design"
+							? { view: "design", design: shown }
+							: { view: "3d", model: shown }),
 					}),
 					at,
 				),

@@ -643,14 +643,7 @@ export function ThreadView({
 									<GoalStrip
 										goal={thread.goal}
 										onEnd={() =>
-											void attempt(
-												api.thread.send.mutate({
-													id: thread.id,
-													text: "/goal clear",
-													images: [],
-													mode: "steer",
-												}),
-											)
+											void attempt(api.thread.endGoal.mutate({ id: thread.id }))
 										}
 									/>
 								)

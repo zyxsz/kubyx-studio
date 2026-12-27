@@ -62,6 +62,7 @@ import {
 	Studios,
 	type Target,
 } from "./studios";
+import type { Upload } from "./system";
 import { studioTools } from "./tools";
 import { Tries } from "./tries";
 import { runUpdate, type UpdateKind } from "./updates";
@@ -80,6 +81,8 @@ const BACKUPS = 10;
 const GAMES_FRESH = 5 * 60_000;
 /** A large place takes Studio a while to publish. */
 const PUBLISHING = 4 * 60_000;
+/** Studio may first look through the place, or ask something. */
+const BEGINS_WITHIN = 45_000;
 /** How long scripts may take to arrive in Studio before they count as not synced. */
 const SYNCING = 20_000;
 
@@ -447,7 +450,9 @@ export class Roblox {
 				const target = this.#find(project, threadId, wanted);
 				const result = await this.#studios.use(threadId, target, run);
 				const warning =
-					this.#warnings.get(target.name) ?? this.#aboutFile(threadId, target);
+					this.#aboutQuestions(threadId, target) ??
+					this.#warnings.get(target.name) ??
+					this.#aboutFile(threadId, target);
 				if (!warning || typeof result !== "string") return result;
 				this.#warnings.delete(target.name);
 				return `${result}\n\nNote: ${warning}` as typeof result;
@@ -495,15 +500,38 @@ export class Roblox {
 				this.#warnings.delete(target.name);
 				return problem;
 			},
+			close: async (wanted, isDiscarding) => {
+				const target = this.#find(project, threadId, wanted);
+				await this.#studios.closeFor(threadId, target, isDiscarding);
+				return target.name;
+			},
 			reveal: async (wanted) => {
 				const target = this.#find(project, threadId, wanted);
 				await this.#studios.showFor(threadId, target);
 				return target.name;
 			},
-			save: (studio) => {
+			save: async (studio) => {
 				const [target] = this.#studios.heldBy(threadId);
-				return this.#save(studio, target);
+				if (target?.kind !== "place") return this.#save(studio, target);
+				const saved = this.#studios.saveSoon(target, () =>
+					this.#save(studio, target),
+				);
+				// What goes wrong right away is still an answer.
+				const early = await Promise.race([
+					saved,
+					new Promise<null>((resolve) => setTimeout(resolve, 2500, null)),
+				]);
+				if (early) return early;
+				const before = stops();
+				saved.catch((error) => {
+					if (stops() !== before) return;
+					tell(
+						`[From Kubyx Studio, not the user] ${target.name} was NOT saved: ${error instanceof Error ? error.message : error}`,
+					);
+				});
+				return `${target.name} is being saved to Roblox, which takes about 40 seconds. Go on without waiting: you only hear from it if it fails. Whatever you do next in this place starts once it's done.`;
 			},
+			publish: (wanted) => this.#publishFor(project, threadId, wanted, ask),
 			upload: (files, group, studio) =>
 				this.#upload(project, files, group, studio),
 			allTools: () => this.#studios.tools(),
@@ -535,6 +563,19 @@ export class Roblox {
 				icon: null,
 			},
 		]);
+	}
+
+	/** Questions of a hidden Studio that an agent heard about. */
+	readonly #toldQuestions = new Set<string>();
+
+	/** Told once for each: only the user should answer what Studio asks about their place. */
+	#aboutQuestions(threadId: string, target: Target) {
+		const [title] = this.#studios.questionsOf(target);
+		if (title === undefined) return;
+		const key = `${threadId} ${target.name} ${title}`;
+		if (this.#toldQuestions.has(key)) return;
+		this.#toldQuestions.add(key);
+		return `Studio asks something in the hidden window of ${target.name}${title ? `: “${title}”` : ""}. It may change the place, so don't answer it yourself. Tell the user, and bring it to them with studio_show when they're ready. Until then, some things in this Studio may not work.`;
 	}
 
 	/** Told once: in a place file, scripts don't change together with the Project's files. */
@@ -1128,8 +1169,45 @@ export class Roblox {
 		return found.sort((a, b) => b.at - a.at);
 	}
 
+	/** The user says yes to every single one, whatever the Access Mode is. */
+	async #publishFor(
+		project: Project,
+		threadId: string,
+		wanted: string | undefined,
+		ask: RobloxUser["ask"],
+	) {
+		const { name } = this.#find(project, threadId, wanted);
+		const place = this.placesIn(project.id).find((one) => one.name === name);
+		if (!place?.placeId) {
+			throw new Error(
+				"This place is only a file. The user publishes it once from Studio, and then it has a place on Roblox.",
+			);
+		}
+		const isPublic = place.universeId
+			? await isPublicGame(place.universeId)
+			: null;
+		await ask(
+			"studio_publish",
+			[
+				name,
+				isPublic
+					? "This game is public. Everyone who plays it gets this version at once."
+					: isPublic === false
+						? "This game is private. Only you and people you allow can play it."
+						: "Roblox didn’t say who can play this game. It may be public.",
+				"What’s in Studio right now goes out, saved or not. Studio comes to the front for a moment.",
+			].join("\n\n"),
+		);
+		const version = await this.publish(project, place.id, threadId);
+		return `${name} is published${version ? `. Players get version ${version.number} now` : ""}. Publishing saved it too.`;
+	}
+
 	/** Players get what's in Studio now. */
-	async publish(project: Project, id: string): Promise<PlaceVersion | null> {
+	async publish(
+		project: Project,
+		id: string,
+		by?: string,
+	): Promise<PlaceVersion | null> {
 		const place = this.#place(project, id);
 		const { placeId } = place;
 		if (placeId === null) {
@@ -1143,18 +1221,40 @@ export class Roblox {
 				? (await versionsOf(placeId, key, { count: 1, isPublished: true }))?.[0]
 				: undefined;
 		const before = await newest();
-		const isOut = async () => {
-			// Without a key that may read versions, only Studio knows.
-			if (
-				!key ||
-				(await versionsOf(placeId, key, { count: 1 })) === undefined
-			) {
-				await new Promise((resolve) => setTimeout(resolve, 5000));
-				return null;
-			}
-			const giveUp = Date.now() + PUBLISHING;
-			while (Date.now() < giveUp) {
-				await new Promise((resolve) => setTimeout(resolve, 2000));
+		const wait = (ms: number) =>
+			new Promise((resolve) => setTimeout(resolve, ms));
+		const isOut = async (upload: () => Upload | null) => {
+			const canAsk =
+				key && (await versionsOf(placeId, key, { count: 1 })) !== undefined;
+			const start = Date.now();
+			while (Date.now() - start < PUBLISHING) {
+				await wait(1000);
+				const state = upload();
+				if (state === "done") {
+					// Roblox lists it a moment later.
+					for (let tries = 0; canAsk && tries < 5; tries++) {
+						const latest = await newest();
+						if (latest && latest.number !== before?.number) return latest;
+						await wait(1000);
+					}
+					return null;
+				}
+				if (state === "failed") {
+					throw new Error(
+						"Studio couldn’t publish it. It’s on the screen now, and says why.",
+					);
+				}
+				if (state === "none" && Date.now() - start > BEGINS_WITHIN) {
+					throw new Error(
+						"Studio didn’t begin to publish. Look at it: it may ask something.",
+					);
+				}
+				if (state !== null) continue;
+				// Without its log, only Roblox knows, and only for a key that may read versions.
+				if (!canAsk) {
+					await wait(50_000);
+					return null;
+				}
 				const latest = await newest();
 				if (latest && latest.number !== before?.number) return latest;
 			}
@@ -1162,11 +1262,19 @@ export class Roblox {
 				"Roblox doesn’t show a new version yet. Look at Studio: it may ask something, or still be publishing.",
 			);
 		};
-		return this.#studios.publish(
-			this.#targetOf(project, place),
-			isOut,
-			(studio, target) => this.#sync(studio, target),
-		);
+		return this.#studios.publish(this.#targetOf(project, place), isOut, {
+			by,
+			sync: (studio, target) => this.#sync(studio, target),
+			before: async (studio) => {
+				// A test save that's still chosen would go to every player.
+				const wayIn = await readWayIn(project.path, place.name);
+				if (!wayIn?.after) return;
+				await studio.call("execute_luau", {
+					datamodel_type: "Edit",
+					code: wayIn.after,
+				});
+			},
+		});
 	}
 
 	/** The user's own games and their groups', asked from a hidden Studio. */

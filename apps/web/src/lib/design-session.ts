@@ -77,7 +77,7 @@ export function useDesignSession(
 	/** Where the server offers its files. */
 	files: string,
 	/** The variant somebody asked for. */
-	asked?: { variant?: string },
+	asked?: { variant?: string; device?: DesignDevice },
 ) {
 	const project = useProject();
 	const { id, variants, chosen, stamp } = design;
@@ -90,10 +90,14 @@ export function useDesignSession(
 		asked?.variant ?? before?.variant ?? null,
 	);
 	// Asked for another one while it's open. Coming back from somewhere else isn't asking again.
+	const [device, setDevice] = React.useState<DesignDevice>(
+		asked?.device ?? before?.device ?? "pc",
+	);
 	const [answered, setAnswered] = React.useState(asked);
-	if (asked?.variant && asked !== answered) {
+	if ((asked?.variant || asked?.device) && asked !== answered) {
 		setAnswered(asked);
-		setPicked(asked.variant);
+		if (asked.variant) setPicked(asked.variant);
+		if (asked.device) setDevice(asked.device);
 	}
 	const variant =
 		(
@@ -101,9 +105,6 @@ export function useDesignSession(
 			variants.find((one) => one.id === chosen) ??
 			variants[0]
 		)?.id ?? null;
-	const [device, setDevice] = React.useState<DesignDevice>(
-		before?.device ?? "pc",
-	);
 	const [info, setInfo] = React.useState<DesignInfo | null>(null);
 	const [state, setState] = React.useState<State>(before?.state ?? {});
 	const [trouble, setTrouble] = React.useState<string | null>(null);

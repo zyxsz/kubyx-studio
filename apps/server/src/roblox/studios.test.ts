@@ -42,6 +42,10 @@ class FakePc {
 	wakesIn = 0;
 	/** The game's server is gone then. */
 	closesAt = 0;
+	isInTheWay = false;
+	canLetGo = false;
+	letGo = 0;
+	upload: "none" | "running" | "done" | "failed" | null = null;
 	/** Studio waits for a Play that never begins. */
 	isStuck = false;
 	#lastPid = 100;
@@ -89,6 +93,10 @@ class FakePc {
 			},
 			archiveRecovery: (name) => void this.archived.push(name),
 			isChanging: () => Date.now() < this.closesAt,
+			uploadOf: () => this.upload,
+			isInTheWay: () => this.isInTheWay && !this.canLetGo,
+			letGo: () => void this.letGo++,
+			questions: () => ["Lighting"],
 			suspend: (pid) => {
 				this.isSuspended.add(pid);
 				return edit(pid, { isAsleep: true });
@@ -683,13 +691,88 @@ test("nothing is published while the scripts in Studio are different", async () 
 	const synced: Target = { ...game, rojo: "default.project.json" };
 	const out = async () => 54;
 	const refused = await studios
-		.publish(synced, out, async () => "1 script isn’t the same.")
+		.publish(synced, out, { sync: async () => "1 script isn’t the same." })
 		.catch((error) => error.message);
 	expect(refused).toBe("Nothing was published. 1 script isn’t the same.");
 	expect(pc.calls).not.toContain("publish");
 	expect(only()).toMatchObject({ isShown: false, threadId: null, note: null });
-	expect(await studios.publish(synced, out, async () => null)).toBe(54);
+	expect(await studios.publish(synced, out, { sync: async () => null })).toBe(
+		54,
+	);
 	expect(pc.calls).toContain("publish");
+});
+
+test("a Studio that holds the keyboard or asks something is never frozen", async () => {
+	make({ sleepAfter: 20, tick: 5, signOfLife: 400 });
+	pc.isAsking = true;
+	await ping("a");
+	studios.release("a");
+	await pause(150);
+	expect(only().state).toBe("ready");
+	expect(studios.questionsOf(game)).toEqual(["Lighting"]);
+	pc.isAsking = false;
+	pc.isInTheWay = true;
+	await pause(150);
+	expect(only().state).toBe("ready");
+	expect(pc.letGo).toBeGreaterThan(0);
+	pc.isInTheWay = false;
+	while (only().state !== "asleep") await pause(5);
+	// It got in the way of the user's own Studio while it slept.
+	pc.isInTheWay = true;
+	while (only().state === "asleep") await pause(5);
+	expect(only()).toMatchObject({ state: "ready", isShown: false });
+});
+
+test("an agent closes a place, but not with changes or on the user's screen", async () => {
+	await studios.use("a", game, async (studio) => studio.markUnsaved(true));
+	expect(studios.closeFor("a", game, false)).rejects.toThrow("aren't saved");
+	expect(studios.closeFor("b", game, true)).rejects.toThrow("Another agent");
+	await studios.closeFor("a", game, true);
+	expect(pc.running.size).toBe(0);
+	expect(studios.list()).toEqual([]);
+});
+
+test("an agent publishes from the Studio it has, and the window goes away once it's on its way", async () => {
+	await ping("a");
+	const shown: boolean[] = [];
+	const out = async (upload: () => string | null) => {
+		for (const next of ["none", "running", "done"] as const) {
+			pc.upload = next;
+			upload();
+			shown.push(only()?.isShown ?? false);
+		}
+		return 7;
+	};
+	expect(studios.publish(game, out)).rejects.toThrow("An agent is working");
+	expect(await studios.publish(game, out, { by: "a" })).toBe(7);
+	expect(shown).toEqual([true, false, false]);
+	expect(only()).toMatchObject({ threadId: "a", isShown: false });
+});
+
+test("a save goes on by itself, and the next one in that place waits for it", async () => {
+	const done: string[] = [];
+	let finish = () => {};
+	await studios.use("a", game, async () => {
+		void studios.saveSoon(
+			game,
+			() =>
+				new Promise<void>((resolve) => {
+					finish = () => {
+						done.push("saved");
+						resolve();
+					};
+				}),
+		);
+	});
+	expect(only()?.note).toBe("Saving to Roblox");
+	studios.release("a");
+	const next = studios.use("b", game, async () => void done.push("next"));
+	await pause(20);
+	expect(done).toEqual([]);
+	finish();
+	await next;
+	expect(done).toEqual(["saved", "next"]);
+	expect(only()).toMatchObject({ note: null, threadId: "b" });
 });
 
 test("Studio only updates while nobody needs one, and nothing opens meanwhile", async () => {

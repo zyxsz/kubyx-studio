@@ -12,6 +12,7 @@ import * as React from "react";
 import { AppUpdate } from "@/components/app-update";
 import { Closing } from "@/components/closing";
 import { CrashScreen } from "@/components/crash-screen";
+import { PictureMenu } from "@/components/picture-menu";
 import { Shell } from "@/components/shell";
 import {
 	hideBrowserMenu,
@@ -70,38 +71,40 @@ function Root() {
 	React.useEffect(hideBrowserMenu, []);
 	return (
 		<UiProvider>
-			<OverviewProvider fallback={<Starting />}>
-				<StudiosProvider>
-					<WorkProvider>
-						<MemoryProvider>
-							<WorkflowsProvider>
-								<ModelsProvider>
-									<Welcome>
-										<NewProjectPage isOpen={first === "new"}>
-											<Shell
-												threadId={threadId ?? null}
-												page={page}
-												placeId={placeId}
-												playtestId={playtestId}
-												issueId={issueId}
-												planId={planId}
-												designId={designId}
-												modelId={modelId}
-												groupId={groupId}
-												workflowId={workflowId}
-											/>
-										</NewProjectPage>
-									</Welcome>
-								</ModelsProvider>
-							</WorkflowsProvider>
-						</MemoryProvider>
-					</WorkProvider>
-					<Closing />
-					<AppUpdate />
-					<ThreadAlerts />
-					<PlaytestOverlay />
-				</StudiosProvider>
-			</OverviewProvider>
+			<PictureMenu>
+				<OverviewProvider fallback={<Starting />}>
+					<StudiosProvider>
+						<WorkProvider>
+							<MemoryProvider>
+								<WorkflowsProvider>
+									<ModelsProvider>
+										<Welcome>
+											<NewProjectPage isOpen={first === "new"}>
+												<Shell
+													threadId={threadId ?? null}
+													page={page}
+													placeId={placeId}
+													playtestId={playtestId}
+													issueId={issueId}
+													planId={planId}
+													designId={designId}
+													modelId={modelId}
+													groupId={groupId}
+													workflowId={workflowId}
+												/>
+											</NewProjectPage>
+										</Welcome>
+									</ModelsProvider>
+								</WorkflowsProvider>
+							</MemoryProvider>
+						</WorkProvider>
+						<Closing />
+						<AppUpdate />
+						<ThreadAlerts />
+						<PlaytestOverlay />
+					</StudiosProvider>
+				</OverviewProvider>
+			</PictureMenu>
 			<LinkPreview />
 			<Toaster />
 		</UiProvider>

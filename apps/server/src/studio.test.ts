@@ -753,6 +753,26 @@ test("Threads survive a restart, and an interrupted one can continue", async () 
 	expect(agents.at(-1)?.options.sessionId).toBe("session-1");
 });
 
+test("agents pause for an update, and go on in the new version whatever the settings say", async () => {
+	const { id } = await start();
+	await studio.changeSettings({ continueWork: false });
+	const before = agents.length;
+	expect(await studio.pauseAll()).toBe(1);
+	expect((await thread(id)).status).toBe("working");
+	await settle();
+	studio = await open();
+	await settle();
+	expect(agents).toHaveLength(before + 1);
+	expect(agents.at(-1)?.options.sessionId).toBe("session-1");
+	expect((await thread(id)).status).toBe("working");
+	// The user stayed after all, right after it had just gone on.
+	expect(await studio.pauseAll()).toBe(1);
+	await studio.goOn();
+	await settle();
+	expect(agents).toHaveLength(before + 2);
+	expect((await thread(id)).status).toBe("working");
+});
+
 test("Done Threads settle by themselves, and a message brings them back", async () => {
 	const { id, agent } = await start();
 	agent.end({ type: "done" });

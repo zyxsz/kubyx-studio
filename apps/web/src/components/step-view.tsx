@@ -135,6 +135,18 @@ function studioLook({ tool, about }: StudioStep): Look {
 				verb: ["Opening again:", "Opened again:", "open again:"],
 				target: about || "the place",
 			};
+		case "close":
+			return {
+				icon: StudioIcon,
+				verb: ["Closing", "Closed", "close"],
+				target: about || "the place",
+			};
+		case "publish":
+			return {
+				icon: WebIcon,
+				verb: ["Publishing", "Published", "publish"],
+				target: about || "the game",
+			};
 		case "show":
 			return {
 				icon: StudioIcon,

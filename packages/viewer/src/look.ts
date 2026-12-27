@@ -38,7 +38,14 @@ async function shoot({
 	stage.setEffects(effects);
 	stage.setBones(bones);
 	stage.setPlayer(player);
-	stage.goTo(view, true);
+	// One zoom for all of its frames, wide enough for a leap or an effect.
+	if (clip && typeof view === "string") {
+		stage.goToReach(
+			view,
+			clip,
+			frames.map(({ time }) => time),
+		);
+	} else stage.goTo(view, true);
 	const sheet = document.createElement("canvas");
 	sheet.width = w * columns;
 	sheet.height = h * rows;

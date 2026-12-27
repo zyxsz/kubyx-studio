@@ -18,13 +18,17 @@ afterAll(() => rm(folder, { recursive: true, force: true }));
 
 test("pictures beside the file come along, and missing ones are named", async () => {
 	const { html, missing } = await prepare({ path: "page.html" }, folder);
+	await writeFile(join(folder, "run.mp4"), "film");
+	const film = await prepare({ html: '<video src="run.mp4"></video>' }, folder);
+	expect(film.html).toMatch(/src="\/pages\/films\/[\da-f-]{36}\.mp4"/);
+	expect([...film.films.values()]).toEqual([join(folder, "run.mp4")]);
 	expect(html).toContain('src="data:image/png;base64,AQID"');
 	expect(missing).toEqual(["gone.png"]);
 });
 
 test("addresses stay as they are", async () => {
 	const html = '<img src="https://a.b/c.png"><a href="#x">x</a>';
-	expect(await prepare({ html }, folder)).toEqual({ html, missing: [] });
+	expect(await prepare({ html }, folder)).toMatchObject({ html, missing: [] });
 });
 
 test("heights of the window are only found in styles", () => {

@@ -30,4 +30,5 @@ Hidden Studios work like visible ones, pictures included. One that nobody uses i
 
 - It depends on things Roblox can change: Studio's tools, the lines in its logs about signing in, and Rojo's window, whose Connect button the app presses.
 - Freezing keeps the memory reserved, so many sleeping Studios can still use up the page file.
-- Agents can only save, not publish. The user publishes with a button on the place's page. The app then presses Studio's own shortcut (Alt+P) and checks the version history. Uploading a file through Open Cloud would be simpler, but it leaves out some objects, such as SurfaceAppearance.
+- Agents can publish since 2026-12-26, but the app asks the user for a yes every time, in every Access Mode. The user can also publish with a button on the place's page. The app then presses Studio's own shortcut (Alt+P) and checks the version history. Uploading a file through Open Cloud would be simpler, but it leaves out some objects, such as SurfaceAppearance.
+- A Studio that's in front, asks something, or shares its keyboard with another Studio is never frozen. Windows can join the input of two programs for a moment, and one that's frozen in that moment keeps the other from coming to the front. If it happens anyway, the app cuts them apart, and wakes the frozen one if that isn't enough.

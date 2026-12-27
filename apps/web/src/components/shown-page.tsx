@@ -1,3 +1,4 @@
+import { readShown } from "@kubyx-studio/api/contract";
 import { Dialog } from "@kubyx-studio/ui/components/dialog";
 import { Icon } from "@kubyx-studio/ui/components/icon";
 import { MessageAction } from "@kubyx-studio/ui/components/message-actions";
@@ -11,6 +12,8 @@ import * as React from "react";
 import { designUrl } from "@/lib/api";
 import { openOutside } from "@/lib/desktop";
 import { changeDraft, draftOf } from "@/lib/drafts";
+import { usePanelActions } from "@/lib/panel";
+import { showPictureMenu } from "@/lib/pictures";
 
 /** What was chosen on each page, so another choice takes its place in the message. */
 const chosen = new Map<string, string>();
@@ -42,6 +45,7 @@ export function ShownPage({
 	height: number;
 }) {
 	const [isLarge, setIsLarge] = React.useState(false);
+	const { openShown } = usePanelActions();
 	const src = designUrl(`pages/${pageId}`);
 	const page = {
 		src,
@@ -49,6 +53,25 @@ export function ShownPage({
 		height,
 		onOpenLink: openOutside,
 		onChoose: (text: string) => choose(threadId, pageId, text),
+		onShow: (target: string) => {
+			const [kind = "", ...rest] = target.split(":");
+			setIsLarge(false);
+			openShown(
+				kind === "design" ? "design" : "model",
+				readShown(rest.join(":")),
+			);
+		},
+		onPicture: ({
+			src,
+			name,
+			x,
+			y,
+		}: {
+			src: string;
+			name: string;
+			x: number;
+			y: number;
+		}) => showPictureMenu({ src, name, x, y }),
 	};
 	return (
 		<section

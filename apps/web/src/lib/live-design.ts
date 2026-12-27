@@ -1,3 +1,4 @@
+import type { Shown } from "@kubyx-studio/api/contract";
 import * as React from "react";
 
 // Opening a Design loads the game's whole interface, so the one that's open stays as it is while it moves: from beside a Thread
@@ -10,7 +11,7 @@ export type DesignPlace =
 type Live = {
 	id: string;
 	/** What it was opened with, by whoever opened it. */
-	asked?: { variant?: string };
+	asked?: Pick<Shown, "variant" | "device">;
 	place: DesignPlace;
 	/** The empty element it stands in. */
 	slot: HTMLElement;
@@ -48,7 +49,7 @@ const WAIT = 1500;
 export function useDesignSlot(
 	id: string,
 	place: DesignPlace,
-	asked?: { variant?: string },
+	asked?: Pick<Shown, "variant" | "device">,
 ) {
 	const slot = React.useRef<HTMLDivElement>(null);
 	const [owner] = React.useState(() => Symbol(id));

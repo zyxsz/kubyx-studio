@@ -24,6 +24,9 @@ export type PlaytestHost = {
 	about(place: Place): Promise<Pick<Playtest, "version" | "branch" | "commit">>;
 	/** A better name, once there's something to name it by. */
 	title(projectId: string, text: string): Promise<string | undefined>;
+	/** Something new was written down while they play. */
+	commented?(playtest: Playtest, comment: PlaytestComment): void;
+	ended?(playtest: Playtest): void;
 };
 
 export const formatClock = (seconds: number) =>
@@ -207,10 +210,12 @@ export class Playtests {
 		if (!active) return;
 		const { id, startedAt, comments, projectId, isNamed } = active;
 		if (comments.length === 0 && at - startedAt < TOO_SHORT) {
+			this.host.ended?.(active);
 			void this.remove(id);
 			return;
 		}
 		this.#change(id, { endedAt: Math.max(startedAt, at) });
+		this.host.ended?.(this.get(id));
 		const text = comments.map((comment) => comment.text).filter(Boolean);
 		if (isNamed || text.length === 0) return;
 		void this.host
@@ -257,22 +262,17 @@ export class Playtests {
 		const { startedAt } = this.get(id);
 		const [saved] = image ? await this.attachments.save([image]) : [];
 		const { comments, stops } = this.get(id);
-		this.#change(id, {
-			comments: [
-				...comments,
-				{
-					id: newId(),
-					at,
-					second: seconds(startedAt, at),
-					placeName:
-						stops.findLast((stop) => stop.at <= at)?.name ??
-						stops[0]?.name ??
-						"",
-					text,
-					image: saved ?? null,
-				},
-			],
-		});
+		const comment: PlaytestComment = {
+			id: newId(),
+			at,
+			second: seconds(startedAt, at),
+			placeName:
+				stops.findLast((stop) => stop.at <= at)?.name ?? stops[0]?.name ?? "",
+			text,
+			image: saved ?? null,
+		};
+		this.#change(id, { comments: [...comments, comment] });
+		this.host.commented?.(this.get(id), comment);
 	}
 
 	editComment(id: string, commentId: string, text: string) {

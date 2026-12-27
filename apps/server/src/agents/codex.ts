@@ -320,6 +320,8 @@ class Codex implements AgentProvider {
 	}
 }
 
+type CodexGoal = { objective: string; status: string; createdAt: number };
+
 type Pending = { approval: Approval; answer: (answer: Answer) => void };
 
 type Subagent = {
@@ -391,6 +393,50 @@ class CodexSession implements AgentSession, CodexListener {
 				this.tell({ type: "start" });
 			}
 			await this.#startTurn(input);
+		});
+	}
+
+	async setGoal(text: string | null) {
+		const { server, id: threadId } = await this.#open();
+		if (text === null) await server.request("thread/goal/clear", { threadId });
+		else {
+			await server.request("thread/goal/set", {
+				threadId,
+				objective: text,
+				status: "active",
+			});
+		}
+	}
+
+	#hasGoal = false;
+	/** Codex says itself how its goal stands. */
+	#hearGoal(goal: CodexGoal | null) {
+		const isReached = goal?.status === "complete";
+		const isOver = !goal || isReached;
+		const note = isReached
+			? "goal-reached"
+			: isOver
+				? "goal-cleared"
+				: "goal-set";
+		if (this.#hasGoal === isOver) {
+			this.#main.add({
+				id: randomUUID(),
+				kind: "notice",
+				at: Date.now(),
+				notice: note,
+			});
+		}
+		this.#hasGoal = !isOver;
+		this.tell({
+			type: "goal",
+			goal: isOver
+				? null
+				: {
+						text: goal.objective,
+						setAt: goal.createdAt * 1000,
+						checks: 0,
+						reason: null,
+					},
 		});
 	}
 
@@ -690,6 +736,14 @@ class CodexSession implements AgentSession, CodexListener {
 						toEdit(change, this.options.folder),
 					);
 				}
+				return;
+			case "thread/goal/updated":
+				if (params.threadId === this.#threadId) {
+					this.#hearGoal(params.goal as CodexGoal);
+				}
+				return;
+			case "thread/goal/cleared":
+				if (params.threadId === this.#threadId) this.#hearGoal(null);
 				return;
 			case "turn/plan/updated": {
 				if (subagent) return;

@@ -1,6 +1,7 @@
 import { notify } from "@kubyx-studio/ui/components/sonner";
 import { t, tt } from "@kubyx-studio/ui/lib/language";
 import * as React from "react";
+import { api } from "./api";
 import {
 	findUpdate,
 	installUpdate,
@@ -119,14 +120,25 @@ export function onRestart(run: () => void) {
 	};
 }
 
-export function restartToUpdate() {
+export async function restartToUpdate() {
 	set({ step: "installing", problem: null });
+	try {
+		// Before anything is saved, so nobody changes it anymore.
+		await api.roblox.pauseAll.mutate();
+	} catch (error) {
+		set({ step: "loaded", problem: wordsOf(error) });
+		return;
+	}
 	restart?.();
 }
 
+const goOn = () => void api.roblox.goOn.mutate().catch(() => {});
+
 /** The user doesn't want to close now after all. */
 export function stayOpen() {
-	if (state.step === "installing") set({ step: "loaded" });
+	if (state.step !== "installing") return;
+	set({ step: "loaded" });
+	goOn();
 }
 
 /** The app is gone after this, except when the installer can't start. */
@@ -135,5 +147,6 @@ export async function installAndRestart() {
 		await installUpdate();
 	} catch (error) {
 		set({ step: "loaded", problem: wordsOf(error), isShown: true });
+		goOn();
 	}
 }

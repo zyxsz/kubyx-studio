@@ -153,6 +153,14 @@ function floor() {
 	return { mesh, uniforms };
 }
 
+/**
+ * Where the ground is. Models stand on zero, so one that begins a little above it hovers there. One that was made
+ * somewhere else in its file, or reaches below zero, stands on its lowest point.
+ */
+export function groundOf({ min, max }: Box3) {
+	return min.y > 0 && min.y <= (max.y - min.y) * 1.5 ? 0 : min.y;
+}
+
 export class ModelStage {
 	readonly #renderer: WebGLRenderer;
 	readonly #scene = new Scene();
@@ -360,7 +368,7 @@ export class ModelStage {
 		const isMap = this.#kind === "map";
 		const middle = this.#bounds.getCenter(new Vector3());
 		const reach = Math.max(1, this.#bounds.getSize(new Vector3()).length() / 2);
-		const floor = this.#bounds.min.y;
+		const floor = groundOf(this.#bounds);
 		this.#floor.mesh.visible = !isMap;
 		this.#shade.visible = !isMap;
 		const room = Math.max(12, reach * 5);
@@ -386,8 +394,44 @@ export class ModelStage {
 		this.redraw();
 	}
 
-	#spotOf(view: StageView): CameraSpot {
-		const bounds = this.#bounds.clone();
+	/** Everything that some moments of a clip reach, with the effects that are shown. */
+	reachOf(clip: string, times: number[]) {
+		const all = this.#bounds.clone();
+		const part = new Box3();
+		const size = new Vector3();
+		for (const time of times) {
+			this.#show({ clip, time, shown: 0 });
+			this.#root?.updateMatrixWorld(true);
+			for (const mesh of this.#looks.keys()) {
+				let isShown = true;
+				for (let one: Object3D | null = mesh; one; one = one.parent) {
+					isShown &&= one.visible;
+				}
+				size.setFromMatrixScale(mesh.matrixWorld);
+				// An effect that isn't there right now has no size.
+				if (!isShown || size.length() < 1e-3) continue;
+				if ((mesh as SkinnedMesh).isSkinnedMesh) {
+					(mesh as SkinnedMesh).computeBoundingBox();
+					part.copy((mesh as SkinnedMesh).boundingBox ?? new Box3());
+					part.applyMatrix4(mesh.matrixWorld);
+				} else part.setFromObject(mesh);
+				if (!part.isEmpty()) all.union(part);
+			}
+		}
+		return all;
+	}
+
+	/** Goes where a whole movement is in the picture. */
+	goToReach(view: StageView, clip: string, times: number[]) {
+		this.#place(this.#spotOf(view, this.reachOf(clip, times)));
+	}
+
+	#spotOf(view: StageView, around = this.#bounds): CameraSpot {
+		const bounds = around.clone();
+		// How high something hovers only shows with the ground below it.
+		if (this.#kind !== "map") {
+			bounds.min.y = Math.min(bounds.min.y, groundOf(this.#bounds));
+		}
 		// With a player beside it, both are in the picture.
 		if (this.#player) {
 			const { x, y, z } = this.#player.group.position;
@@ -1006,7 +1050,7 @@ export class ModelStage {
 		for (const { visible } of [this.#floor.mesh]) {
 			// Seen from below, the floor would hide everything.
 			if (visible) {
-				this.#shade.visible = this.#camera.position.y > this.#bounds.min.y;
+				this.#shade.visible = this.#camera.position.y > groundOf(this.#bounds);
 			}
 		}
 		this.#lights.render();

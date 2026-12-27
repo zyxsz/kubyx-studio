@@ -1,3 +1,4 @@
+mod autostart;
 mod browser;
 mod notice;
 mod playtest;
@@ -85,6 +86,8 @@ pub fn run() {
       tray::app_show,
       tray::app_quit,
       notice::app_notify,
+      autostart::autostart_get,
+      autostart::autostart_set,
       update::update_check,
       update::update_load,
       update::update_install
@@ -97,8 +100,8 @@ pub fn run() {
             .build(),
         )?;
       }
-      // It starts hidden, so nobody sees it jump to its place.
-      if let Some(window) = app.get_window("main") {
+      // It starts hidden, so nobody sees it jump to its place. Opened by Windows, it stays beside the clock.
+      if let Some(window) = app.get_window("main").filter(|_| !autostart::is_hidden_start()) {
         window.show()?;
         window.set_focus()?;
       }

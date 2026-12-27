@@ -169,6 +169,10 @@ export function SideView({
 	const modelGroup = model ? null : (openModel?.group ?? null);
 	const files = useChanges(view === "changes" ? changes : undefined);
 	const working = children.filter(isBusy);
+	const family = new Set([threadId, ...children.map(({ id }) => id)]);
+	const ownModels = (models?.models ?? []).filter(
+		(one) => one.threadId !== null && family.has(one.threadId),
+	);
 	const delegate = children.find(({ id }) => id === delegateId);
 	const isConversation = view === "agents" && delegate !== undefined;
 
@@ -186,11 +190,13 @@ export function SideView({
 			label: "3D models",
 			icon: AssetIcon,
 			shortcut: "M",
-			signal: models?.models.some(
-				(one) => one.threadId === threadId && one.review,
-			)
+			signal: ownModels.some(({ review }) => review)
 				? "needs-you"
-				: undefined,
+				: ownModels.some(
+							({ isWorking, status }) => isWorking && status !== "ready",
+						)
+					? "active"
+					: undefined,
 		},
 		{ id: "browser", label: "Browser", icon: BrowserIcon, shortcut: "B" },
 		{

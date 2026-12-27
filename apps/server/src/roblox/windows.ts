@@ -20,6 +20,7 @@ const open = () => ({
 			args: [FFIType.u8, FFIType.u8, u32, P],
 			returns: FFIType.void,
 		},
+		GetGUIThreadInfo: { args: [u32, P], returns: i32 },
 		GetWindowTextW: { args: [P, P, i32], returns: i32 },
 		ShowWindow: { args: [P, i32], returns: i32 },
 		SetForegroundWindow: { args: [P], returns: i32 },
@@ -133,6 +134,52 @@ export function showWindow(window: WindowHandle) {
 		if (isJoined) user.AttachThreadInput(own, theirs, 0);
 	}
 	return isInFront(window);
+}
+
+const threadOf = ({ handle }: WindowHandle) =>
+	api().user.GetWindowThreadProcessId(handle, null);
+
+function processOf(handle: bigint | number | null) {
+	if (!handle) return 0;
+	const pid = new Uint32Array(1);
+	api().user.GetWindowThreadProcessId(Number(handle) as Pointer, ptr(pid));
+	return pid[0] ?? 0;
+}
+
+/** Whose windows a thread takes for the active one and the one that's typed into. Usually its own. */
+function focusOf(thread: number) {
+	const info = Buffer.alloc(72);
+	info.writeUInt32LE(info.length, 0);
+	if (!api().user.GetGUIThreadInfo(thread, ptr(info))) return [];
+	return [info.readBigUInt64LE(8), info.readBigUInt64LE(16)]
+		.map(processOf)
+		.filter((pid) => pid !== 0);
+}
+
+export const isForeground = (pid: number) =>
+	processOf(api().user.GetForegroundWindow() as number | null) === pid;
+
+/**
+ * Whether two programs share what's active and what's typed into. Windows allows that for a moment, such as when one comes to
+ * the front. If one is frozen in that moment, the other can't be brought to the front anymore, although nothing is wrong with
+ * it. The first window of each has to be its main one.
+ */
+export const isTangled = (one: WindowHandle, other: WindowHandle) => {
+	const [a, b] = [threadOf(one), threadOf(other)];
+	if (!a || !b || a === b) return false;
+	const [ownA, ownB] = [one, other].map(({ handle }) => processOf(handle));
+	return (
+		focusOf(b).some((pid) => pid === ownA) ||
+		focusOf(a).some((pid) => pid === ownB)
+	);
+};
+
+/** Any program may do that for others. */
+export function untangle(one: WindowHandle, other: WindowHandle) {
+	const { user } = api();
+	const [a, b] = [threadOf(one), threadOf(other)];
+	user.AttachThreadInput(a, b, 0);
+	user.AttachThreadInput(b, a, 0);
 }
 
 /** The questions a window waits for. While there is one, nothing else in that window can be clicked. */

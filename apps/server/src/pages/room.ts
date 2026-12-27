@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { HiddenBrowser } from "../designs/browser";
 import { COLUMN, POLICY, toDocument } from "./frame";
-import { prepare } from "./prepare";
+import { filmTypes, prepare } from "./prepare";
 
 /** Taller ones are cut in the picture. In the conversation they're whole. */
 const TALLEST = 5000;
 /** So many that were only tried out are kept. */
 const DRAFTS = 30;
+
+const filmsIn = (html: string) =>
+	[...html.matchAll(/\/pages\/films\/([\da-f-]{36}\.\w+)/g)].flatMap(
+		([, name]) => name ?? [],
+	);
 
 type Line = { level: "log" | "warn" | "error" | "missing"; text: string };
 
@@ -27,7 +32,7 @@ export type Checked = {
 export class PageRoom {
 	readonly #drafts = new Map<
 		string,
-		{ html: string; height: number; isBroken: boolean }
+		{ html: string; height: number; isBroken: boolean; isKept?: boolean }
 	>();
 	readonly #folder: string;
 	readonly #browser: HiddenBrowser;
@@ -43,12 +48,19 @@ export class PageRoom {
 		project: string,
 		width = COLUMN,
 	): Promise<Checked> {
-		const { html, missing } = await prepare(from, project);
+		const { html, missing, films } = await prepare(from, project);
+		if (films.size > 0) await mkdir(this.#folder, { recursive: true });
+		for (const [name, file] of films) {
+			await copyFile(file, join(this.#folder, name));
+		}
 		const id = randomUUID();
 		const draft = { html, height: 0, isBroken: false };
 		this.#drafts.set(id, draft);
 		for (const old of [...this.#drafts.keys()].slice(0, -DRAFTS)) {
+			const draft = this.#drafts.get(old);
 			this.#drafts.delete(old);
+			if (!draft || draft.isKept) continue;
+			for (const film of filmsIn(draft.html)) await this.#forget(film);
 		}
 		return this.#browser.open(
 			`${this.host.address}/pages/${id}`,
@@ -108,13 +120,45 @@ export class PageRoom {
 		}
 		await mkdir(this.#folder, { recursive: true });
 		await writeFile(join(this.#folder, `${id}.html`), draft.html);
+		draft.isKept = true;
 		return draft.height;
+	}
+
+	#forget(name: string) {
+		return rm(join(this.#folder, name), { force: true });
 	}
 
 	async remove(ids: string[]) {
 		for (const id of ids) {
-			await rm(join(this.#folder, `${id}.html`), { force: true });
+			const page = join(this.#folder, `${id}.html`);
+			const html = await readFile(page, "utf8").catch(() => "");
+			for (const film of filmsIn(html)) await this.#forget(film);
+			await rm(page, { force: true });
 		}
+	}
+
+	/** A film of a page, or the part of it that a player asks for. */
+	async film(name: string, range?: string) {
+		const type = filmTypes[extname(name)];
+		if (!type || !/^[\da-f-]{36}\.\w+$/.test(name)) return null;
+		const file = Bun.file(join(this.#folder, name));
+		if (!(await file.exists())) return null;
+		const { size } = file;
+		const [, from = "", to = ""] = range?.match(/^bytes=(\d*)-(\d*)$/) ?? [];
+		const headers = { "Content-Type": type, "Accept-Ranges": "bytes" };
+		if (!from && !to) return new Response(file, { headers });
+		// "-500" means the last 500.
+		const start = from ? Number(from) : Math.max(0, size - Number(to));
+		const end = from && to ? Math.min(Number(to), size - 1) : size - 1;
+		if (start > end) return new Response(null, { status: 416 });
+		return new Response(file.slice(start, end + 1), {
+			status: 206,
+			headers: {
+				...headers,
+				"Content-Range": `bytes ${start}-${end}/${size}`,
+				"Content-Length": String(end - start + 1),
+			},
+		});
 	}
 
 	/** Its address can't be guessed, and nothing in it reaches the app. */

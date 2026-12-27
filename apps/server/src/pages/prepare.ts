@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,15 @@ export function windowHeights(html: string) {
 	];
 }
 
+/** Films stay files, because inside the page they'd make it far too large. */
+export const filmTypes: Record<string, string> = {
+	".mp4": "video/mp4",
+	".webm": "video/webm",
+};
+export const MAX_FILM = 200_000_000;
+/** Where a page finds its films. */
+export const FILMS = "/pages/films/";
+
 const isElsewhere = (path: string) =>
 	/^(https?:|data:|blob:|#|\/\/)/i.test(path) || path === "";
 
@@ -33,6 +43,7 @@ const isElsewhere = (path: string) =>
 async function withPictures(html: string, folder: string) {
 	const missing: string[] = [];
 	const known = new Map<string, string>();
+	const films = new Map<string, string>();
 	const found = [
 		...html.matchAll(/\bsrc\s*=\s*"([^"]+)"|\bsrc\s*=\s*'([^']+)'/gi),
 		...html.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi),
@@ -44,12 +55,19 @@ async function withPictures(html: string, folder: string) {
 			: isAbsolute(path)
 				? path
 				: resolve(folder, path);
-		const type = types[extname(file).toLowerCase()];
-		// A script or a video of its own can't come along either.
+		const ending = extname(file).toLowerCase();
+		const type = types[ending];
+		// A script of its own can't come along either.
 		const size = await stat(file).then(
 			({ size }) => size,
 			() => -1,
 		);
+		if (ending in filmTypes && size >= 0 && size <= MAX_FILM) {
+			const name = `${randomUUID()}${ending}`;
+			films.set(name, file);
+			known.set(path, `${FILMS}${name}`);
+			continue;
+		}
 		if (!type || size < 0 || size > MAX_PICTURE) {
 			missing.push(path);
 			continue;
@@ -61,7 +79,7 @@ async function withPictures(html: string, folder: string) {
 	}
 	let whole = html;
 	for (const [path, data] of known) whole = whole.replaceAll(path, () => data);
-	return { html: whole, missing };
+	return { html: whole, missing, films };
 }
 
 /** Reads what the agent wrote, from its call or from a file, and makes it whole. */
@@ -80,7 +98,7 @@ export async function prepare(
 		: (html ?? "");
 	if (text.length > MOST) {
 		throw new Error(
-			"This page is too long. Show the part that matters, and use fewer embedded pictures.",
+			`This page has ${text.length.toLocaleString("en-US")} letters, and at most ${MOST.toLocaleString("en-US")} fit. Pictures and films inside it as base64 are the usual reason: give their path in \`src\` instead, and they don't count.`,
 		);
 	}
 	const heights = windowHeights(text);

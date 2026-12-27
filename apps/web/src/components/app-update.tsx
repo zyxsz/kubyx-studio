@@ -13,12 +13,14 @@ import {
 } from "@/lib/app-update";
 import { useOverview, useThreads } from "@/lib/overview";
 
-/** What's new in a newer version of the app, and the button that installs it. Never while an agent works. */
+/** What's new in a newer version of the app, and the button that installs it. Agents that work pause for it, and go on in the new version. */
 export function AppUpdate() {
 	// The welcome covers everything, and nobody wants an update before they know the app.
 	useUpdateLooks(useOverview().settings.isWelcomed);
 	const { found, step, loaded, problem, isShown } = useAppUpdate();
-	const isBusy = useThreads().some(({ status }) => isActive(status));
+	const busy = useThreads().filter(
+		({ status, parentId }) => isActive(status) && !parentId,
+	).length;
 	if (!found) return null;
 	const isRunning = step === "loading" || step === "installing";
 	return (
@@ -53,8 +55,10 @@ export function AppUpdate() {
 					? `It didn’t work: ${problem}`
 					: step === "installing"
 						? "Closing everything. The new version opens by itself."
-						: isBusy
-							? "Agents are still at work. You can load it now, and restart when they’re done."
+						: busy > 0
+							? busy === 1
+								? "An agent is at work. It pauses for the update, and goes on by itself in the new version, about a minute later. A command or a playtest that runs right now is cut off, and the agent starts it again."
+								: `${busy} agents are at work. They pause for the update, and go on by themselves in the new version, about a minute later. Commands and playtests that run right now are cut off, and the agents start them again.`
 							: "The app closes for about a minute, and opens again by itself. Your games, Threads and settings stay as they are."}
 			</p>
 			<DialogFooter>
@@ -63,10 +67,10 @@ export function AppUpdate() {
 				</Button>
 				{step === "loaded" || step === "installing" ? (
 					<Button
-						disabled={isBusy || step === "installing"}
-						onClick={restartToUpdate}
+						disabled={step === "installing"}
+						onClick={() => void restartToUpdate()}
 					>
-						Restart and update
+						{busy > 0 ? "Pause agents and update" : "Restart and update"}
 					</Button>
 				) : (
 					<Button

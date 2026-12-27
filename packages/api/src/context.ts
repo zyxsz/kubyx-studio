@@ -31,6 +31,7 @@ import type {
 	MoveModels,
 	OldFolder,
 	Overview,
+	PictureRef,
 	PlaceDetails,
 	PlaceVersion,
 	Playtest,
@@ -105,6 +106,18 @@ export type Studio = {
 	unqueue(id: string, send: boolean): Promise<void>;
 	/** Takes a message back that the agent hasn't read, or answers with null when it just did. */
 	withdraw(id: string, itemId: string): Promise<Message | null>;
+	/** Where a picture is on this PC. */
+	picturePath(picture: PictureRef): Promise<string>;
+	/** Puts a copy into the Downloads folder, and says where it is. */
+	savePicture(picture: PictureRef & { name: string }): Promise<string>;
+	/** Stops every agent where it is, before the app is updated. Says how many there were. */
+	pauseAll(): Promise<number>;
+	/** They go on, because the app wasn't updated. */
+	goOn(): Promise<void>;
+	/** The user doesn't want the goal of a Thread anymore. */
+	endGoal(id: string): Promise<void>;
+	/** Has the agent read a message right away. Says whether it still waited. */
+	hurry(id: string, itemId: string): Promise<boolean>;
 	/** A new Thread that knows everything up to the end of this turn. */
 	fork(id: string, itemId: string): Promise<{ id: string }>;
 	rewindPlan(id: string, itemId: string): Promise<RewindPlan>;

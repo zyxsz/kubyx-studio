@@ -1,5 +1,5 @@
 import { mkdir, readdir, stat } from "node:fs/promises";
-import { homedir, version as osVersion, release } from "node:os";
+import { homedir, version as osVersion, release, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Studio } from "@kubyx-studio/api/context";
 import type { AboutApp } from "@kubyx-studio/api/contract";
@@ -29,9 +29,12 @@ import {
 	type ModelWay,
 	type MoveModels,
 	type Overview,
+	type PictureRef,
 	type Place,
 	type PlaceDetails,
 	type PlaceVersion,
+	type Playtest,
+	type PlaytestComment,
 	type Preferences,
 	type Project,
 	type Provider,
@@ -72,9 +75,12 @@ import type {
 	SubagentEvent,
 	TurnEnd,
 } from "./agents/agent";
+import { languageReminder } from "./agents/agent";
 import { APP_NAME, withPictures } from "./agents/app-tools";
 import { askTool } from "./agents/ask-tool";
+import { goalTool } from "./agents/goal-tool";
 import { type Cut, estimateContext, fromItems, toJson } from "./agents/history";
+import { isOtherLanguage } from "./agents/language";
 import { toParts, toPlainText } from "./agents/message";
 import { cleanSuggestion, suggestNext, writeTitle } from "./agents/short-texts";
 import { studioServers } from "./agents/studio-servers";
@@ -82,6 +88,7 @@ import { toStopped } from "./agents/transcript";
 import { mergeUsage, type UsageNews } from "./agents/usage";
 import type { Attachments } from "./attachments";
 import { lookAtFolder } from "./bring/old-folder";
+import { type BesideHost, besideTool } from "./browser/beside";
 import { BrowserLink } from "./browser/link";
 import { ThreadPage } from "./browser/page";
 import { browserTools } from "./browser/tools";
@@ -128,7 +135,9 @@ import {
 import { saveWay, wayMemory, wayOf, wayOfFile } from "./models/way";
 import type { PageRoom } from "./pages/room";
 import { pageTools } from "./pages/tools";
+import { pathOf, saveIn } from "./pictures";
 import { Playtests } from "./playtests/playtests";
+import { userPlaytestTool } from "./playtests/tools";
 import type { Roblox } from "./roblox/roblox";
 import type { UpdateKind } from "./roblox/updates";
 import { ProjectFolders } from "./shared/folders";
@@ -204,6 +213,9 @@ const NOT_ALLOWED =
 
 const SKIPPED =
 	"The user didn't choose an answer. If they sent a message, follow it. Otherwise don't ask again: decide yourself if it's safe to, or leave it out, and say so.";
+
+/** Threads that were cut off for an update. */
+const PAUSED = "pausedThreads";
 
 /** What an agent hears when the app closed in the middle of its turn. */
 const CONTINUE = `Kubyx Studio closed while you were working, and just opened again. Continue where you left off.
@@ -525,6 +537,9 @@ export class KubyxStudio implements Studio {
 				places: () => studio.#places(),
 				about: (place) => studio.#aboutPlaytest(place),
 				title: (projectId, text) => studio.#titleFor(projectId, text),
+				commented: (playtest, comment) =>
+					void studio.#passOnPlaytest(playtest, comment),
+				ended: (playtest) => void studio.#passOnPlaytest(playtest),
 			},
 			robloxLogs,
 		);
@@ -550,12 +565,14 @@ export class KubyxStudio implements Studio {
 		for (const thread of await store.threads()) {
 			studio.#threads.set(thread.id, thread);
 		}
-		const going: string[] = [];
+		await studio.#goOn(
+			[...studio.#threads.values()].filter(
+				(thread) =>
+					!studio.#isRemoved(thread) && (isBusy(thread) || isPaused(thread)),
+			),
+		);
 		for (const thread of [...studio.#threads.values()]) {
 			if (studio.#isRemoved(thread)) continue;
-			if (isBusy(thread) || isPaused(thread)) {
-				if (await studio.#recover(thread)) going.push(thread.id);
-			}
 			// From before sub-agents had it.
 			if (thread.parentId && !thread.activity) {
 				studio.#track(thread.id, await studio.#open(thread.id));
@@ -563,13 +580,6 @@ export class KubyxStudio implements Studio {
 			if (thread.reason === "limit" && thread.resumeAt) {
 				studio.#resumeLater(thread.id, thread.resumeAt);
 			}
-		}
-		for (const id of going) {
-			// It still waits for a Delegate, which goes on and wakes it up.
-			const isWaiting =
-				isPaused(studio.#get(id)) &&
-				studio.#childrenOf(id).some((child) => going.includes(child.id));
-			if (!isWaiting) void studio.#continue(id);
 		}
 		studio.#settleOld();
 		setInterval(() => studio.#settleOld(), 10 * MINUTE).unref();
@@ -1415,14 +1425,6 @@ export class KubyxStudio implements Studio {
 				`Its meshes have ${Math.round(size / 1e6)} MB, and Roblox takes at most 20. Make it lighter, or repeat more of it as copies.`,
 			);
 		}
-		if (this.#get(threadId).accessMode === "ask") {
-			await this.#ask(
-				threadId,
-				"model_publish",
-				`Upload “${title}” to Roblox${group ? ` for the group ${group}` : ""}, and put it into the place.\n\n${plan.meshes.length} meshes, ${(size / 1e6).toFixed(1)} MB. What's uploaded stays on Roblox for good.`,
-				"Roblox",
-			);
-		}
 		const asset = await roblox.uploadModel(title, file, group);
 		const { said, place: name } = await roblox.runAll(
 			project,
@@ -1495,6 +1497,37 @@ export class KubyxStudio implements Studio {
 			branch: readBranch(project.path),
 			commit,
 		};
+	}
+
+	/** Agents that work on what the user writes while they still play, by Project. */
+	readonly #followers = new Map<string, string>();
+
+	async #passOnPlaytest(playtest: Playtest, comment?: PlaytestComment) {
+		const { id, projectId, title } = playtest;
+		const threadId = this.#followers.get(projectId);
+		if (!threadId || !this.#threads.has(threadId)) return;
+		if (!comment) {
+			this.#followers.delete(projectId);
+			await this.#tell(
+				threadId,
+				`[From Kubyx Studio, not the user] The user stopped playing. “${title}” (${id}) has ${playtest.comments.length} comments in all.`,
+			);
+			return;
+		}
+		const parts = await this.#playtests.toParts({
+			id,
+			title,
+			comments: [comment.id],
+		});
+		await this.#tell(
+			threadId,
+			`[From Kubyx Studio] The user wrote this while playing, and goes on playing:${parts.flatMap((part) => (part.type === "text" ? part.text : [])).join("")}`,
+			parts.flatMap((part) =>
+				part.type === "image"
+					? [{ mediaType: part.mediaType, data: part.data }]
+					: [],
+			),
+		);
 	}
 
 	async #titleFor(projectId: string, text: string) {
@@ -1582,6 +1615,59 @@ export class KubyxStudio implements Studio {
 				if (await this.#recover(this.#get(id))) void this.#continue(id);
 			}
 			throw error;
+		}
+	}
+
+	/**
+	 * Every agent stops where it is, because the app is about to be replaced. Their Threads count as working, so they go on
+	 * once it's open again, whatever the settings say.
+	 */
+	async pauseAll() {
+		const paused = [...this.#threads.values()].filter(
+			(thread) =>
+				thread.origin !== "subagent" && (isBusy(thread) || isPaused(thread)),
+		);
+		await this.store.saveValue(
+			PAUSED,
+			paused.map(({ id }) => id),
+		);
+		for (const { id } of paused) {
+			const live = await this.#open(id);
+			live.session?.close();
+			live.session = undefined;
+			this.#roblox?.stop(id);
+			this.#dropQuestions(id, live);
+		}
+		return paused.length;
+	}
+
+	/** The app stays open after all, so they go on right away. */
+	async goOn() {
+		const ids = (await this.store.value<string[]>(PAUSED)) ?? [];
+		await this.#goOn(
+			ids.flatMap((id) => {
+				const thread = this.#threads.get(id);
+				return thread && (isBusy(thread) || isPaused(thread)) ? thread : [];
+			}),
+		);
+	}
+
+	/** Threads whose agents were cut off go on, if they can. */
+	async #goOn(threads: SavedThread[]) {
+		const wanted = new Set(await this.store.value<string[]>(PAUSED));
+		await this.store.saveValue(PAUSED, []);
+		const going: string[] = [];
+		for (const thread of threads) {
+			if (await this.#recover(thread, wanted.has(thread.id))) {
+				going.push(thread.id);
+			}
+		}
+		for (const id of going) {
+			// It still waits for a Delegate, which goes on and wakes it up.
+			const isWaiting =
+				isPaused(this.#get(id)) &&
+				this.#childrenOf(id).some((child) => going.includes(child.id));
+			if (!isWaiting) void this.#continue(id);
 		}
 	}
 
@@ -1901,6 +1987,20 @@ export class KubyxStudio implements Studio {
 
 	// Feedback about the app
 
+	picturePath(picture: PictureRef) {
+		return plainly(
+			pathOf(this.attachments, picture, join(tmpdir(), "kubyx-studio")),
+		);
+	}
+
+	async savePicture({ name, ...picture }: PictureRef & { name: string }) {
+		return plainly(
+			this.picturePath(picture).then((path) =>
+				saveIn(exportFolder(), name, path),
+			),
+		);
+	}
+
 	async feedback() {
 		return this.#feedback.list();
 	}
@@ -2195,6 +2295,24 @@ export class KubyxStudio implements Studio {
 		this.#remove(live, [itemId]);
 		await this.#passComments(id, item, false);
 		return toMessage(item);
+	}
+
+	async endGoal(id: string) {
+		await this.#setGoal(id, null);
+	}
+
+	async #setGoal(id: string, text: string | null) {
+		const live = await this.#open(id);
+		const session = this.#session(id, live);
+		if (!session.setGoal) throw refuse("This agent has no goals.");
+		await session.setGoal(text);
+	}
+
+	async hurry(id: string, itemId: string) {
+		const live = await this.#open(id);
+		const item = live.items.find((other) => other.id === itemId);
+		if (item?.kind !== "user" || !item.isUnread) return false;
+		return (await live.session?.hurry?.(itemId)) ?? false;
 	}
 
 	/** Messages that were never read wait above the message box, so stopping loses none of them. */
@@ -2574,7 +2692,7 @@ export class KubyxStudio implements Studio {
 		if (known.has(what)) return;
 		known.add(what);
 		const names: Record<string, string> = {
-			studio_upload: "Uploading pictures to Roblox",
+			studio_publish: "Publishing the game",
 			open_cloud_invoke: "A change to your game or account on Roblox",
 			command: "A command",
 			edit: "Changing a file",
@@ -2597,7 +2715,9 @@ export class KubyxStudio implements Studio {
 		server = "Roblox Studio",
 	) {
 		const live = await this.#open(id);
-		if (live.allowed.has(tool)) return;
+		// Players get it at once, so one yes is only for one time.
+		const isEachTime = tool === "studio_publish";
+		if (!isEachTime && live.allowed.has(tool)) return;
 		if (this.#rootOf(id).alone) {
 			this.#sayRefused(id, tool);
 			throw new Error(
@@ -2611,7 +2731,7 @@ export class KubyxStudio implements Studio {
 				server,
 				input: input.slice(0, 20_000),
 			},
-			canAlwaysAllow: true,
+			canAlwaysAllow: !isEachTime,
 		});
 		if (answer === "always") live.allowed.add(tool);
 		if (answer === "deny") throw new Error(NOT_ALLOWED);
@@ -3061,7 +3181,7 @@ export class KubyxStudio implements Studio {
 				return [
 					"You're on your own now. Nothing waits for the user, and the PC stays awake.",
 					accessMode !== "full" &&
-						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away: publishing or changing the game on Roblox itself, uploads that cost Robux, making meshes or textures with Roblox, and commands that aren't clearly safe. If your work needs one of these, tell the user now, before they leave, and name it: they can give this Thread Full Access. Without it, find another way, or leave that part for them.`,
+						`Except this: the Access Mode is “${accessMode === "ask" ? "Ask" : "Auto"}”, so whatever needs a yes is refused right away: publishing or changing the game on Roblox itself, uploads that cost Robux, and commands that aren't clearly safe. If your work needs one of these, tell the user now, before they leave, and name it: they can give this Thread Full Access, except for publishing, which always waits for them. Without it, find another way, or leave that part for them.`,
 					describeUsage(this.#usage),
 				]
 					.filter(Boolean)
@@ -3115,6 +3235,20 @@ export class KubyxStudio implements Studio {
 				? [
 						trailTool({ update: (input) => this.#follow(id, input) }),
 						...attentionTools(this.#attentionHost(id)),
+						goalTool({
+							current: () => this.#get(id).goal,
+							set: (text) => this.#setGoal(id, text),
+						}),
+						...this.#showing([
+							userPlaytestTool(this.#playtests, {
+								projectId: project.id,
+								places: () => this.#roblox?.placesIn(project.id) ?? [],
+								follow: (isOn) => {
+									if (isOn) this.#followers.set(project.id, id);
+									else this.#followers.delete(project.id);
+								},
+							}),
+						]),
 						...(this.agents[thread.provider].asksLater
 							? []
 							: [askTool((questions) => this.#askUser(id, questions))]),
@@ -3132,6 +3266,7 @@ export class KubyxStudio implements Studio {
 							ask: (site, input) => this.#ask(id, site, input, "Browser"),
 						}),
 					])),
+			...(isUsers ? [besideTool(this.#besideHost(id, project))] : []),
 			...(isSync ? [] : issueTools(this.#issueHost(project.id, id))),
 			...(isSync || !this.#room
 				? []
@@ -3152,6 +3287,47 @@ export class KubyxStudio implements Studio {
 		];
 	}
 
+	#besideHost(threadId: string, project: Project): BesideHost {
+		return {
+			check: async (kind, { id, variant, animation, size }) => {
+				const found =
+					kind === "model"
+						? await this.#modelRoom?.models.get(project, id)
+						: (await this.designs(project.id)).designs.find(
+								(design) => design.id === id,
+							);
+				if (!found) {
+					throw new Error(`There's no ${kind} “${id}”. Look at ${kind}_list.`);
+				}
+				const ids = found.variants.map(({ id }) => id);
+				if (variant && !ids.includes(variant)) {
+					throw new Error(
+						`It has no variant “${variant}”. It has: ${ids.join(", ") || "none"}.`,
+					);
+				}
+				if ("sizes" in found) {
+					const clips = found.variants
+						.filter(({ id }) => !variant || id === variant)
+						.flatMap(({ clips }) => clips.map(({ name }) => name));
+					if (animation && !clips.includes(animation)) {
+						throw new Error(
+							`It has no animation “${animation}”. It has: ${[...new Set(clips)].join(", ") || "none"}.`,
+						);
+					}
+					if (size && !found.sizes.some(({ title }) => title === size)) {
+						throw new Error(
+							`It has no size “${size}”. It has: ${found.sizes.map(({ title }) => title).join(", ") || "only one"}.`,
+						);
+					}
+				}
+				return found.title;
+			},
+			show: async (kind, shown) => {
+				await this.#browser.call(threadId, { do: "show", kind, shown });
+			},
+		};
+	}
+
 	#follow(id: string, input: TrailInput) {
 		this.#sinceTrail.set(id, 0);
 		const trail = follow(this.#get(id).trail, input, Date.now());
@@ -3159,8 +3335,21 @@ export class KubyxStudio implements Studio {
 		return trail;
 	}
 
+	/** Agents whose last line for the user was in another language than the app. */
+	readonly #strayed = new Set<string>();
+
+	#checkLanguage(id: string, { action }: StepItem) {
+		if (!("about" in action) || typeof action.about !== "string") return;
+		const { language } = this.#settings;
+		if (action.type !== "command" || !language) return;
+		if (isOtherLanguage(action.about, language)) this.#strayed.add(id);
+	}
+
 	/** An agent that did a lot since it last said where it is may have forgotten to. */
 	#remind(id: string) {
+		if (this.#strayed.delete(id)) {
+			return languageReminder(this.#settings.language ?? "en");
+		}
 		const thread = this.#threads.get(id);
 		const count = this.#sinceTrail.get(id) ?? 0;
 		if (!thread || thread.origin !== "user") return undefined;
@@ -3228,6 +3417,7 @@ export class KubyxStudio implements Studio {
 					return;
 				}
 				if (event.final && event.item.kind === "step") {
+					this.#checkLanguage(id, event.item);
 					this.#sinceTrail.set(id, (this.#sinceTrail.get(id) ?? 0) + 1);
 				}
 				this.#put(id, live, this.#linked(id, event.item), event.final);
@@ -3451,7 +3641,7 @@ export class KubyxStudio implements Studio {
 	}
 
 	/** The app closed while this Thread's agent was working. Answers whether it can go on by itself. */
-	async #recover(thread: SavedThread): Promise<boolean> {
+	async #recover(thread: SavedThread, isWanted = false): Promise<boolean> {
 		const live = await this.#open(thread.id);
 		const lastAt = lastActive(thread, live);
 		live.away = Date.now() - lastAt;
@@ -3468,13 +3658,13 @@ export class KubyxStudio implements Studio {
 		}
 		const last = live.items.at(-1);
 		const canContinue =
-			this.#settings.continueWork &&
+			(isWanted || this.#settings.continueWork) &&
 			thread.origin !== "subagent" &&
 			thread.sessionId !== null &&
 			// Nobody waits for something from days ago anymore.
 			live.away < DAY &&
 			// It never got further than the last time.
-			!(last?.kind === "notice" && last.notice === "resumed");
+			(isWanted || !(last?.kind === "notice" && last.notice === "resumed"));
 		if (canContinue) return true;
 		this.#keepUnread(thread.id, live, this.#unread(live));
 		this.#note(thread.id, live, "interrupted");

@@ -146,7 +146,7 @@ test("one file has everything, and what's deleted is gone", async () => {
 	await box.fromUser("idea", "A dark blue theme\nwith stars");
 	const file = await Bun.file(await box.export(folder)).json();
 	expect(file).toMatchObject({
-		format: "kubyx-studio-feedback/1",
+		format: "kubyx-studio-feedback/2",
 		version: "1.2.0",
 		tools: [{ tool: "studio_run", failed: 1 }],
 	});
@@ -158,6 +158,16 @@ test("one file has everything, and what's deleted is gone", async () => {
 			text: "A dark blue theme\nwith stars",
 		}),
 	);
+	// The next file begins after this one, and what comes again is still the same report.
+	expect(box.list()).toMatchObject({
+		reports: [],
+		tools: [],
+		passedOn: { reports: 2 },
+	});
+	const again = box.fromAgent("b", report, who);
+	expect(again?.count).toBe(2);
+	expect(file.reports.map(({ id }: { id: string }) => id)).toContain(again?.id);
+	await box.fromUser("idea", "Another one");
 	const [first] = box.list().reports;
 	await box.remove(first?.id);
 	expect(box.list().reports).toHaveLength(1);

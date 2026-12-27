@@ -70,6 +70,12 @@ app.get("/attachments/:id", async (c) => {
 });
 
 app.get(
+	"/pages/films/:name",
+	async (c) =>
+		(await pages.film(c.req.param("name"), c.req.header("range"))) ??
+		c.notFound(),
+);
+app.get(
 	"/pages/:id",
 	async (c) => (await pages.answer(c.req.param("id"))) ?? c.notFound(),
 );

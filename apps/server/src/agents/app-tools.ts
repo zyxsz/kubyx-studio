@@ -321,6 +321,8 @@ function toStudioAction(
 			save: text(input.place),
 			reopen: text(input.place),
 			show: text(input.place),
+			publish: text(input.place),
+			close: text(input.place),
 			upload: Array.isArray(files)
 				? `${files.length} ${files.length === 1 ? "picture" : "pictures"}`
 				: "",

@@ -66,7 +66,7 @@ export function FeedbackSettings() {
 	);
 	React.useEffect(() => void load(), [load]);
 	if (!found) return <LoadingLine>Looking for feedback</LoadingLine>;
-	const { reports, tools } = found;
+	const { reports, tools, passedOn } = found;
 	const isEmpty = reports.length + tools.length === 0;
 
 	const exportAll = async () => {
@@ -74,6 +74,7 @@ export function FeedbackSettings() {
 		const file = await attempt(api.feedback.export.mutate());
 		setIsExporting(false);
 		if (!file) return;
+		await load();
 		showInFolder(file.path);
 		notify({
 			kind: "success",
@@ -101,7 +102,11 @@ export function FeedbackSettings() {
 				</SettingRow>
 				<SettingRow
 					title="Pass it on"
-					detail="Nothing is sent by itself. This puts everything below into one file, which you can send to whoever makes the app."
+					detail={
+						passedOn
+							? `Nothing is sent by itself. This puts everything below into one file and starts a new list. The last file was made ${formatWhen(passedOn.at)}.`
+							: "Nothing is sent by itself. This puts everything below into one file, which you can send to whoever makes the app, and starts a new list."
+					}
 				>
 					<Button
 						loading={isExporting}

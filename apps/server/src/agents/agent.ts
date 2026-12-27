@@ -42,7 +42,7 @@ const languageText = (language: Language) => {
 	return `
 The user's app is in ${name}.
 - Talk to them in ${name}, unless they write to you in another language: then use theirs. When it isn't clear, such as after a command, a picture or a few words that exist in both, stay with ${name}. A memory about the language they want to be spoken to in counts more than all of this.
-- What the app shows around your messages is always in ${name}, also while you talk in another language: descriptions of commands, the trail, titles of pages, plans, issues, Designs, 3D models and Delegates, and what you write into tools for the user to read.
+- What the app shows around your messages is always in ${name}, also while you talk in another language: descriptions of commands, the trail, titles of pages, plans, issues, Designs, 3D models and Delegates, and what you write into tools for the user to read. That stays so for the whole conversation, also after you loaded a skill or older messages were summarized. Never use a third language.
 - Code, file names, and what players read in the game follow the Project.`;
 };
 
@@ -103,6 +103,7 @@ const ISSUES = `
 
 The work on this Project is tracked in plans and issues, with the issue_ tools. The user sees them live.
 - Before you work on an issue, read it and its plan, and set it to in-progress. When it works, set it to done with a short note. One at a time. A Delegate that gets an issue only needs its number, and tracks it itself.
+- Talking about a plan isn't starting it. When the user remarks on one, changes it or asks about it, change the plan and stop. Work on it begins when they say so.
 - Asked to work on a plan: take its issues from the first to the last, and go on until none is left that you can do. Leave out what's blocked or ready-for-human, and say at the end what waits for the user. When only needs-info is left, or it blocks the rest, ask the user with your question tool, if you have one, write the answer into the issue, and go on with it.
 - Asked to plan work, such as from playtest comments: look into the code first, so every spec has facts instead of guesses. Then make one plan with a brief, and its issues in the order they should be done. Say which comment each one comes from. What needs a decision becomes needs-info with the question in it.
 - Something you notice on the way that isn't part of your task can become an issue. Small things the user asks for directly need none.`;
@@ -157,7 +158,9 @@ const memoryText = ({ rules, moreRules, others }: AgentMemory) => `
 
 All agents in this Project share one memory, whichever company made them.
 - Before work that isn't trivial, search it once with memory_search for the topic. ${others > 0 ? `It has ${others} notes besides the rules.` : "It's still nearly empty."}
-- When the user corrects you or says how they want something from now on, save it with memory_save before you answer. Agreeing isn't enough, because the next agent only knows what's saved. Also save what was hard to find out and the files don't show, and correct a memory that turned out wrong.${
+- When the user corrects you or says how they want something from now on, save it with memory_save before you answer. Agreeing isn't enough, because the next agent only knows what's saved.
+- Before the last message of anything bigger than a quick fix, look back once: what would have made this faster or better, if you had known it at the start? A way that worked, a dead end with its cause, a limit nobody wrote down, a result the user liked or didn't. Save what the next agent would need, one or two things and often none.
+- When a memory turned out wrong or out of date, correct it right then. When two say nearly the same, make one of them.${
 	rules.length > 0
 		? `
 - These rules are from the user. What they say in this conversation counts more.
@@ -179,6 +182,10 @@ function describeRare(tools: AgentTool[]) {
 }
 
 /** What every agent is told, and more for one that can use Studio or the shared memory. */
+/** What an agent hears when it wrote for the user in the wrong language. */
+export const languageReminder = (language: Language) =>
+	`[From Kubyx Studio, not the user] The user's app is in ${LANGUAGES[language]}. The description of your last command, or the last title you wrote for it, was in another language. Write all of them in ${LANGUAGES[language]} from now on. Don't mention this.`;
+
 export const instructionsFor = (
 	{
 		tools,
@@ -361,6 +368,16 @@ export type AgentSession = {
 	 * they're sent.
 	 */
 	withdraw?(id: string): Promise<boolean>;
+	/**
+	 * Has a message that waits be read right away. What the agent does at that moment goes on in the background. Says
+	 * whether it was still waiting.
+	 */
+	hurry?(id: string): Promise<boolean>;
+	/**
+	 * Gives the agent a goal of its Provider's own kind, which keeps it going until it's true. Another one takes the place of
+	 * the one before, and null ends it. While the agent works, it counts from the end of this turn on.
+	 */
+	setGoal?(text: string | null): Promise<void>;
 	/** Ends the turn, and what it runs in the background. */
 	stop(): Promise<void>;
 	stopJob?(id: string): void;

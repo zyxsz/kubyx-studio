@@ -392,6 +392,22 @@ for material in used:
         if name != "Base Color":
             for link in list(shader.inputs[name].links):
                 material.node_tree.links.remove(link)
+dark = []
+for material in used:
+    shader = next((n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if not shader:
+        continue
+    # Left alone, the exporter would write a white light over the whole shape.
+    glowing = [shader.inputs[name] for name in ("Emission Color", "Emission", "Emission Strength") if name in shader.inputs]
+    if any(is_made_up(socket) for socket in glowing):
+        for socket in glowing:
+            for link in list(socket.links):
+                material.node_tree.links.remove(link)
+        if "Emission Strength" in shader.inputs:
+            shader.inputs["Emission Strength"].default_value = 0
+        dark.append(material.name)
+if dark:
+    problems.append(f"What glows in these materials is made up by nodes, such as an attribute, so it's shown without any glow: {some(dark)}. Use a picture for the emission, or a material of its own for the parts that glow.")
 if strange:
     problems.append(f"These materials have no Principled BSDF, so they may look wrong: {some(strange)}.")
 if to_bake and not job.get("draft"):
@@ -711,6 +727,7 @@ def add_effects(path):
     file["buffers"][0]["byteLength"] = len(body)
     nodes = {node.get("name"): index for index, node in enumerate(file["nodes"])}
     animations = {animation["name"]: animation for animation in file.get("animations", [])}
+    on_bones = [nodes[one.name] for one in effect_slots if one.name in nodes]
 
     def add(values, kind):
         values = np.ascontiguousarray(values, dtype=np.float32)
@@ -752,6 +769,14 @@ def add_effects(path):
                 is_still = np.ptp(numbers, axis=0).max() < 1e-5
                 animation["samplers"].append({"input": start if is_still else times, "output": add(numbers[:1] if is_still else numbers, kind), "interpolation": "LINEAR"})
                 animation["channels"].append({"sampler": len(animation["samplers"]) - 1, "target": {"node": node, "path": what}})
+    # One on a bone is only there in its own clips. The exporter forgets that, and it would hang there in all the others.
+    for node in on_bones:
+        file["nodes"][node]["scale"] = [0, 0, 0]
+        for animation in animations.values():
+            if any(channel["target"].get("node") == node and channel["target"]["path"] == "scale" for channel in animation["channels"]):
+                continue
+            animation["samplers"].append({"input": add(np.zeros(1), "SCALAR"), "output": add(np.zeros((1, 3)), "VEC3"), "interpolation": "LINEAR"})
+            animation["channels"].append({"sampler": len(animation["samplers"]) - 1, "target": {"node": node, "path": "scale"}})
     while len(body) % 4:
         body.append(0)
     file["buffers"][0]["byteLength"] = len(body)
@@ -763,7 +788,7 @@ def add_effects(path):
         out.write(struct.pack("<I4s", len(body), b"BIN\0") + body)
 
 
-if effect_moves:
+if effect_moves or effect_slots:
     add_effects(job["out"])
 step(1, "Written")
 

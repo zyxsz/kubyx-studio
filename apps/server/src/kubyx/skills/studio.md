@@ -47,10 +47,10 @@ Take the picture, then name what's worst in it: a gap, something floating, a wro
 
 ## The user's own playtests
 
-The user plays the game themselves and writes comments on the way, with pictures. They become issues, or come with a message. A comment is about what they saw at that moment, so look at its picture first.
+The user plays the game themselves and writes comments on the way, with pictures. When they ask, `user_playtest` opens or closes the published game for them, reads their comments while they play, and with `follow` brings you each new one as a message. They become issues, or come with a message. A comment is about what they saw at that moment, so look at its picture first.
 
 ## Lasting things
 
-- `studio_save` keeps a copy of a local file first. On Roblox it makes a new version that players don't see.
-- Only the user publishes. When it's time, tell them with `notify_user`.
-- Uploads stay on Roblox, and some tools cost money. Use them for what's final.
+- `studio_save` keeps a copy of a local file first. On Roblox it makes a new version that players don't see. Roblox takes about 40 seconds for that however little changed, so save once after a piece of work. It goes on by itself, and you only hear if it fails.
+- `studio_publish` gives players what's in Studio now, and saves too. Only when the user asked for it, and the app asks them once more.
+- Uploads need no yes and stay on Roblox. Look at each file first, and upload only what's final, once.

@@ -133,7 +133,7 @@ Plan the trading feature and split it into issues.
 | 🟡 **Auto**        | It works by itself and judges what's safe. It only asks when it can't tell |
 | 🔴 **Full Access** | It never asks. Only use it when you trust the task                         |
 
-In Auto, models and pictures are uploaded to Roblox without asking, as long as they cost nothing. Publishing the game, deleting something there, passes, products and settings still need your yes.
+In every mode, models and pictures are uploaded to Roblox without asking, as long as they cost nothing. In Auto, deleting something there, passes, products and settings still need your yes. Publishing the game needs it every time, also with Full Access.
 
 ## 🧩 How it works
 
