@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { FOLDER } from "../shared/folders";
+import { replaceFile } from "../shared/replace";
 import { stepInput } from "./playtest";
 
 // How a playtest gets from Play to where a player can act: past the title screen, on a test save. It's found out once for
@@ -64,7 +65,7 @@ export function saveWayIn(folder: string, place: string, next: WayIn | null) {
 			`${path}.tmp`,
 			`${JSON.stringify(next ? { ...others, [place]: next } : others, null, "\t")}\n`,
 		);
-		await rename(`${path}.tmp`, path);
+		await replaceFile(`${path}.tmp`, path);
 	});
 	turn = saving.catch(() => {});
 	return saving;

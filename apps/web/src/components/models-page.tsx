@@ -139,7 +139,8 @@ function ModelCard({
 			: undefined;
 	const label = isFavorite ? "Not a favorite anymore" : "Make it a favorite";
 	return (
-		<div className="group/like relative">
+		// What's far outside of the view isn't laid out or painted.
+		<div className="group/like relative [contain-intrinsic-size:auto_230px] [content-visibility:auto]">
 			<button
 				type="button"
 				data-slot="model-card"
@@ -154,7 +155,14 @@ function ModelCard({
 					{variants.length === 0 && isMoving ? (
 						<MakingCanvas model={model} files={files} className="size-full" />
 					) : (
-						<ModelPicture model={model} projectId={projectId} />
+						<ModelPicture
+							projectId={projectId}
+							files={files}
+							id={model.id}
+							kind={kind}
+							thumb={model.thumb}
+							canBeDrawn={variants.length > 0}
+						/>
 					)}
 					{state === "review" && (
 						<span className="absolute top-2.5 left-2.5 flex h-6.5 items-center gap-1.5 rounded-full bg-[#151418]/85 pr-2.5 pl-2 text-xs font-medium">

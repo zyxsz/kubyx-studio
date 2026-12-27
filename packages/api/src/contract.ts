@@ -62,6 +62,8 @@ export type McpServer = {
 	/** Left out while that isn't known. */
 	tools?: number;
 	problem?: "sign-in" | "failed";
+	/** Where the user signs in to it, or changes the account: started from here, or on the Provider's own page. */
+	signIn?: "app" | "web";
 	/** It's Roblox Studio's own, which the app's tools take the place of. */
 	isReplaced?: boolean;
 	/** It's fastsh, which the app gives to agents itself. */
@@ -69,6 +71,70 @@ export type McpServer = {
 	/** The app brings it along, and the user's own apps don't know it. */
 	isFromApp?: boolean;
 };
+
+/** What happens while the user signs in to an MCP server in their browser. */
+export type SignInEvent =
+	| { type: "url"; url: string }
+	| { type: "done" }
+	| { type: "failed"; detail: string };
+
+/** Codex makes pictures too, on the user's plan. */
+export const CODEX_IMAGES = "codex";
+/** What the app suggests from OpenRouter. */
+export const RECOMMENDED_IMAGES = "google/gemini-nano-banana-3";
+
+/** A model on OpenRouter that makes pictures. */
+export type ImageModel = {
+	id: string;
+	/** Without its maker, such as "Nano Banana 3". */
+	name: string;
+	maker: string;
+	about: string;
+	madeAt: number;
+	/** For one picture of about 1K. Null when nobody says. */
+	price: { usd: number; unit: "image" | "megapixel" | "token" } | null;
+	/** What one picture of it cost the user on average. */
+	average: number | null;
+	maxReferences: number;
+	/** In one request. */
+	maxImages: number;
+	/** Empty when it can't be chosen. */
+	resolutions: string[];
+	aspects: string[];
+	qualities: string[];
+	canBeTransparent: boolean;
+};
+
+export type ImageModels = {
+	/** Codex is signed in and can make pictures. */
+	hasCodex: boolean;
+	hasKey: boolean;
+	/** The newest first. Empty when OpenRouter didn't answer. */
+	models: ImageModel[];
+};
+
+/** All in dollars, of what this app made with OpenRouter. */
+export type ImageCosts = {
+	today: number;
+	month: number;
+	all: number;
+	/** Pictures, also those on the Codex plan. */
+	pictures: number;
+	/** The most expensive first. */
+	models: { model: string; pictures: number; cost: number }[];
+};
+
+/** The user's key for OpenRouter, without the key itself. */
+export type OpenRouterKey = {
+	label: string;
+	/** What may still be spent with it. Null without a limit. */
+	remaining: number | null;
+	limit: number | null;
+	problem: string | null;
+};
+
+export const pictureTools = ["generate", "models", "choose", "costs"] as const;
+export type PictureTool = (typeof pictureTools)[number];
 
 /** How many pictures one message can have. */
 export const MAX_IMAGES = 50;
@@ -979,6 +1045,8 @@ export type ModelSummary = {
 	ownFiles: string[];
 	/** A rough version the agent showed on the way. Changes with it. */
 	draft: string | null;
+	/** Its small picture. Changes with it, and there's none until it's drawn. */
+	thumb: string | null;
 	/** While variants are exported. */
 	exporting: {
 		/** From 0 to 1, for all of them together. */
@@ -1006,7 +1074,14 @@ export type ModelComment = {
 	/** What it was put on, as it’s called in Blender. */
 	part: string | null;
 	bone: string | null;
-	camera: { position: ModelPoint; target: ModelPoint };
+	camera: {
+		position: ModelPoint;
+		target: ModelPoint;
+		/** From top to bottom, in degrees. */
+		fov?: number;
+		/** Width by height of the view. */
+		aspect?: number;
+	};
 	/** Whether it has a picture. */
 	picture: boolean;
 	isSent: boolean;
@@ -1172,6 +1247,28 @@ export type StepAction =
 			text?: string;
 			images?: Attachment[];
 	  }
+	/** Made pictures, or something around that. */
+	| {
+			type: "picture";
+			tool: PictureTool;
+			/** What's on it, in a few words. Codex' own tool doesn't say. */
+			about: string;
+			prompt?: string;
+			/** `codex`, or an id of OpenRouter. */
+			model?: string;
+			/** Such as "16:9" and "2K". */
+			facts?: string[];
+			/** What it was given to go by. */
+			references?: Attachment[];
+			images?: Attachment[];
+			/** Where they were saved. */
+			files?: string[];
+			/** Files it was given, until they're kept as `references`. */
+			from?: string[];
+			/** In dollars. Left out when it's part of a plan, or nobody said. */
+			cost?: number;
+			text?: string;
+	  }
 	/** Told the makers of the app what could be better about it. */
 	| { type: "feedback"; title: string; text: string }
 	/** A page of HTML that the agent made. Once it's shown, it stands in the conversation itself. */
@@ -1205,6 +1302,8 @@ export type StepAction =
 			questions: Question[];
 			/** One for each question, once the user answered. */
 			answers?: string[];
+			/** A Delegate asked the agent it works for, and not the user. */
+			isForAgent?: boolean;
 	  }
 	| { type: "tool"; name: string; server?: string };
 
@@ -1463,6 +1562,16 @@ export type Approval = {
 		| { type: "web"; url: string }
 		| { type: "tool"; name: string; server?: string; input: string }
 		| { type: "question"; questions: Question[] }
+		/** The user chooses what makes the pictures of this Thread. Answered like a question, with the model first. */
+		| {
+				type: "image-model";
+				title: string;
+				prompt: string;
+				references: Attachment[];
+				count: number;
+				/** Such as "16:9" and "2K". */
+				facts: string[];
+		  }
 		/** The user looks at a 3D model, and answers there. */
 		| {
 				type: "review";
@@ -1631,6 +1740,12 @@ export type Settings = {
 	askSound: boolean;
 	/** Agents write down what could be better about the app, and it counts what goes wrong with its tools. */
 	autoFeedback: boolean;
+	/** Agents may make pictures with the app's own tool. */
+	images: boolean;
+	/** What makes them in every Thread. Empty means that each Thread asks once. */
+	imageModel: string;
+	/** Kubyx puts some emojis into what it says to the user. */
+	emojis: boolean;
 };
 
 /** `problem`: something is wrong or misleading. `idea`: something is missing, or could be much easier. */
@@ -1719,6 +1834,9 @@ export const defaultSettings: Settings = {
 	doneSound: true,
 	askSound: true,
 	autoFeedback: true,
+	images: true,
+	imageModel: "",
+	emojis: false,
 };
 
 /** Everything outside a Thread's own conversation. Sent whole whenever it changes. */
@@ -1804,6 +1922,7 @@ export type Overview = {
 	signedIn: Partial<Record<Provider, boolean>>;
 	places: Place[];
 	robloxKey: RobloxKey | null;
+	openRouter: OpenRouterKey | null;
 	/** The newest first. The one without an end is being played right now. */
 	playtests: PlaytestSummary[];
 	/** Goes up whenever a plan or an issue changes. */
@@ -2005,6 +2124,12 @@ export const inputs = {
 		.partial()
 		.required({ id: true }),
 	skills: z.object({ projectId: id, provider: z.enum(providers) }),
+	signIn: z.object({
+		projectId: id,
+		provider: z.enum(providers),
+		name: z.string().min(1).max(200),
+	}),
+	openRouterKey: z.object({ key: z.string().trim().max(500) }),
 	addPlaces: z.object({
 		projectId: id,
 		/** All places of this game. */
@@ -2129,7 +2254,12 @@ export const inputs = {
 		point: modelPoint.nullable(),
 		part: z.string().max(300).nullable(),
 		bone: z.string().max(300).nullable(),
-		camera: z.object({ position: modelPoint, target: modelPoint }),
+		camera: z.object({
+			position: modelPoint,
+			target: modelPoint,
+			fov: z.number().min(1).max(170).optional(),
+			aspect: z.number().min(0.05).max(20).optional(),
+		}),
 		/** WebP, as Base64. */
 		picture: z.string().max(4_000_000).optional(),
 	}),
@@ -2204,12 +2334,6 @@ export const inputs = {
 		/** An agent looks at how models were made until now, and writes that down. */
 		learn: z.boolean().default(false),
 	}),
-	modelThumb: z.object({
-		id,
-		model: modelId,
-		/** WebP, as Base64. */
-		picture: z.string().max(1_000_000),
-	}),
 	runUpdate: z.object({ id, what: z.enum(["rojo", "rojo-plugin"]) }),
 	useFastsh: z.object({ provider: z.enum(providers), isOn: z.boolean() }),
 	robloxKey: z.object({ key: z.string().trim().max(5000) }),
@@ -2239,6 +2363,9 @@ export const inputs = {
 			doneSound: z.boolean(),
 			askSound: z.boolean(),
 			autoFeedback: z.boolean(),
+			images: z.boolean(),
+			emojis: z.boolean(),
+			imageModel: z.string().trim().max(200),
 			blender: z.string().trim().max(1000),
 			font,
 			codeFont: font,

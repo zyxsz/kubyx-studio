@@ -32,7 +32,16 @@ export type GameLight = {
 export const views = ["corner", "front", "side", "back", "top"] as const;
 export type StageView = (typeof views)[number];
 export type Point = [x: number, y: number, z: number];
-export type CameraSpot = { position: Point; target: Point };
+export type CameraSpot = {
+	position: Point;
+	target: Point;
+	/** From top to bottom, in degrees. */
+	fov?: number;
+	/** Width by height of what it saw. */
+	aspect?: number;
+};
+/** Of the page's own camera. Walking sees more at once. */
+export const LENS = 38;
 
 /** One picture for an agent. */
 export type LookShot = {

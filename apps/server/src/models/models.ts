@@ -4,7 +4,6 @@ import {
 	mkdir,
 	readdir,
 	readFile,
-	rename,
 	rm,
 	stat,
 	writeFile,
@@ -22,6 +21,7 @@ import {
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { FOLDER } from "../shared/folders";
+import { replaceFile } from "../shared/replace";
 import { wayOfFile } from "./way";
 
 // A 3D model is a folder in the Project: `model.json` with what's known about it, one GLB for each variant, and the pictures of
@@ -103,6 +103,8 @@ const comment = z.object({
 	camera: z.object({
 		position: z.tuple([z.number(), z.number(), z.number()]),
 		target: z.tuple([z.number(), z.number(), z.number()]),
+		fov: z.number().optional(),
+		aspect: z.number().optional(),
 	}),
 	picture: z.boolean().default(false),
 	/** The agent got it. */
@@ -164,7 +166,7 @@ export const toSlug = (title: string) =>
 async function writeWhole(path: string, content: string | Uint8Array) {
 	await mkdir(dirname(path), { recursive: true });
 	await writeFile(`${path}.tmp`, content);
-	await rename(`${path}.tmp`, path);
+	await replaceFile(`${path}.tmp`, path);
 }
 
 /** The 3D models of every Project. */
@@ -354,7 +356,9 @@ export class Models {
 		project: Pick<Project, "path">,
 		id: string,
 		model: SavedModel,
-	): Promise<Omit<ModelSummary, "isWorking" | "draft" | "exporting">> {
+	): Promise<
+		Omit<ModelSummary, "isWorking" | "draft" | "exporting" | "thumb">
+	> {
 		const {
 			comments,
 			variants,

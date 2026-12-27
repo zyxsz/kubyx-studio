@@ -28,6 +28,7 @@ import {
 	CommentIcon,
 	EffortIcon,
 	FontIcon,
+	ImageIcon,
 	InfoIcon,
 	PlayIcon,
 	PluginIcon,
@@ -50,6 +51,7 @@ import { playSound } from "@/lib/sounds";
 import { BlenderSettings } from "./blender-settings";
 import { FastshSettings } from "./fastsh-settings";
 import { FeedbackSettings } from "./feedback-settings";
+import { ImageSettings } from "./image-settings";
 import { InfoSettings } from "./info-settings";
 import { McpSettings } from "./mcp-settings";
 import { ModelPicker } from "./preference-pickers";
@@ -62,6 +64,7 @@ export type SettingsPage =
 	| "threads"
 	| "fastsh"
 	| "3d"
+	| "images"
 	| "mcp"
 	| "roblox"
 	| "feedback"
@@ -98,6 +101,13 @@ const pages: RailSection<SettingsPage>[] = [
 		label: "Blender",
 		about: "Agents use it in Projects that make their 3D models with Blender.",
 		icon: AssetIcon,
+	},
+	{
+		value: "images",
+		label: "Images",
+		about:
+			"What makes pictures for agents: Codex on your plan, or a model on OpenRouter.",
+		icon: ImageIcon,
 	},
 	{
 		value: "mcp",
@@ -537,6 +547,18 @@ function ThreadSettings() {
 					</div>
 				</SettingRow>
 			</SettingGroup>
+			<SettingGroup title="How Kubyx writes">
+				<SettingRow
+					title="Emojis in messages"
+					detail="Kubyx decides where they fit, so answers are more colorful. Never in your game or its code."
+				>
+					<Switch
+						aria-label="Emojis in messages"
+						checked={settings.emojis}
+						onCheckedChange={(emojis) => change({ emojis })}
+					/>
+				</SettingRow>
+			</SettingGroup>
 			<SettingGroup title="Short texts">
 				<SettingRow
 					title="Suggest the next message"
@@ -617,6 +639,7 @@ export function SettingsDialog({
 			{page === "threads" && <ThreadSettings />}
 			{page === "fastsh" && <FastshSettings />}
 			{page === "3d" && <BlenderSettings />}
+			{page === "images" && <ImageSettings />}
 			{page === "mcp" && <McpSettings />}
 			{page === "roblox" && <RobloxSettings />}
 			{page === "feedback" && <FeedbackSettings />}

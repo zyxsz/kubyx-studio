@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import {
 	type AccessMode,
 	type Answer,
@@ -11,6 +12,7 @@ import {
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { isInside, shortPath } from "../files";
+import { mediaTypeOf } from "../images/media";
 import {
 	type AgentMessage,
 	type AgentOptions,
@@ -30,6 +32,7 @@ import { codexHistory, codexTools, forkCodex } from "./codex-history";
 import { type CodexListener, CodexServer, hasCodex } from "./codex-server";
 import {
 	type CodexItem,
+	pictureProblem,
 	toAgentTitle,
 	toEdit,
 	toResult,
@@ -136,6 +139,12 @@ const isEffort = (value: string): value is Effort =>
 /** OpenAI keeps a conversation ready for at least this long after each request, and often longer without saying so. */
 const CACHED = 30 * 60_000;
 
+/** How long a server on the web gets to say who's signed in. */
+const ANSWERS_WITHIN = 8000;
+
+const PICTURES =
+	"You make pictures. Call your image generation tool exactly once, with the user's whole description word for word, and with every reference picture they gave you. Don't add ideas of your own, don't look at files, and don't call another tool. Then reply “Done”.";
+
 /** Codex itself: one process for all its Threads, started when it's first needed. */
 class Codex implements AgentProvider {
 	readonly asksLater = true;
@@ -215,18 +224,185 @@ class Codex implements AgentProvider {
 		}));
 	}
 
-	/** Only their names. Codex would wait long for the ones that never start. */
+	/** Of most, only their names. Codex would wait long for the ones that never start. */
 	async servers(folder: string): Promise<McpServer[]> {
 		const server = await this.server();
 		const { config } = await server.request<{
-			config: { mcp_servers?: Record<string, { enabled?: boolean }> };
+			config: {
+				mcp_servers?: Record<
+					string,
+					{
+						enabled?: boolean;
+						url?: string | null;
+						bearer_token_env_var?: string | null;
+					}
+				>;
+			};
 		}>("config/read", { cwd: folder });
-		return (
+		return Promise.all(
 			Object.entries(config.mcp_servers ?? {})
 				// The user already turned those off in Codex.
 				.filter(([, { enabled }]) => enabled !== false)
-				.map(([name]) => ({ name, source: "personal" }))
+				.map(async ([name, { url, bearer_token_env_var: token }]) => ({
+					name,
+					source: "personal" as const,
+					...(url && !token && (await this.#lookAtServer(server, name))),
+				})),
 		);
+	}
+
+	/** Whether the user is signed in to one that's on the web. */
+	async #lookAtServer(
+		server: CodexServer,
+		name: string,
+	): Promise<Partial<McpServer>> {
+		const found = await Promise.race([
+			server
+				.request<{
+					data: {
+						name: string;
+						authStatus: string;
+						tools: Record<string, unknown>;
+					}[];
+				}>("mcpServerStatus/list", {
+					detail: "toolsAndAuthOnly",
+					serverName: name,
+				})
+				.then(({ data }) => data.find((one) => one.name === name))
+				.catch(() => undefined),
+			Bun.sleep(ANSWERS_WITHIN).then(() => undefined),
+		]);
+		// It still may have accounts.
+		if (!found) return { signIn: "app" };
+		const { authStatus, tools } = found;
+		const count = Object.keys(tools ?? {}).length;
+		return {
+			...(count > 0 && { tools: count }),
+			...(authStatus === "notLoggedIn" && { problem: "sign-in" }),
+			...(authStatus !== "unsupported" &&
+				authStatus !== "bearerToken" && { signIn: "app" }),
+		};
+	}
+
+	async signIn(
+		_folder: string,
+		name: string,
+		onUrl: (url: string) => void,
+		signal: AbortSignal,
+	) {
+		const server = await this.server();
+		const { promise, resolve, reject } = Promise.withResolvers<void>();
+		let loginId: string | undefined;
+		const forget = server.watch((method, params) => {
+			if (method !== "mcpServer/oauthLogin/completed" || params.name !== name)
+				return;
+			// An earlier try that ran out of time.
+			if (loginId && params.loginId && params.loginId !== loginId) return;
+			if (params.success) resolve();
+			else reject(new Error(String(params.error ?? "It didn’t work.")));
+		});
+		signal.addEventListener("abort", () => resolve());
+		try {
+			const login = await server.request<{
+				authorizationUrl: string;
+				loginId?: string;
+			}>("mcpServer/oauth/login", { name, timeoutSecs: 600 });
+			loginId = login.loginId;
+			onUrl(login.authorizationUrl);
+			await promise;
+		} finally {
+			forget();
+		}
+	}
+
+	/** A small conversation of its own that does nothing else. Codex' own picture tool runs on the user's plan. */
+	async picture({
+		folder,
+		prompt,
+		references,
+		signal,
+	}: Parameters<NonNullable<AgentProvider["picture"]>>[0]) {
+		const server = await this.server();
+		const { data } = await server.request<{ data: CodexModel[] }>(
+			"model/list",
+			{},
+		);
+		const model =
+			data.find(({ id }) => id.endsWith("-luna")) ??
+			data.find(({ hidden }) => !hidden);
+		const { thread } = await server.request<{ thread: { id: string } }>(
+			"thread/start",
+			{
+				cwd: folder,
+				...(model && { model: model.id }),
+				approvalPolicy: "never",
+				sandbox: "read-only",
+				ephemeral: true,
+				baseInstructions: PICTURES,
+				developerInstructions: PICTURES,
+				config: { web_search: "disabled" },
+				environments: [],
+				dynamicTools: [],
+			},
+		);
+		const { promise, resolve, reject } =
+			Promise.withResolvers<Extract<CodexItem, { type: "imageGeneration" }>>();
+		let said = "";
+		const stop = () => {
+			reject(new Error("Stopped."));
+			server
+				.request("thread/unsubscribe", { threadId: thread.id })
+				.catch(() => {});
+		};
+		signal.addEventListener("abort", stop);
+		server.follow(thread.id, {
+			onNotice: (method, params) => {
+				if (method === "item/completed") {
+					const item = params.item as CodexItem;
+					if (item.type === "agentMessage") said = item.text;
+					if (item.type !== "imageGeneration") return;
+					if (item.result) resolve(item);
+					else reject(new Error(pictureProblem(item)));
+				}
+				if (method === "turn/completed") {
+					const { error } = params.turn as CodexTurn;
+					reject(
+						new Error(error?.message || said || "Codex didn’t make a picture."),
+					);
+				}
+			},
+			onRequest: async () => {
+				throw new Error("This isn't supported here.");
+			},
+			onExit: (detail) => reject(new Error(detail)),
+		});
+		try {
+			// A problem can come before the turn has even answered.
+			promise.catch(() => {});
+			await server.request("turn/start", {
+				threadId: thread.id,
+				effort: "low",
+				input: [
+					...references.map((path) => ({ type: "localImage", path })),
+					{
+						type: "text",
+						text: `${prompt}${references.length > 0 ? `\n\nThe reference pictures above are these files, in this order:\n${references.join("\n")}` : ""}`,
+						text_elements: [],
+					},
+				],
+			});
+			const { result = "", revisedPrompt, savedPath } = await promise;
+			// The app keeps it from here on.
+			if (savedPath) await rm(savedPath, { force: true }).catch(() => {});
+			return {
+				mediaType: mediaTypeOf(result),
+				data: result,
+				...(revisedPrompt && { prompt: revisedPrompt }),
+			};
+		} finally {
+			signal.removeEventListener("abort", stop);
+			server.unfollow(thread.id);
+		}
 	}
 
 	/** Codex wants to know where a skill is, not only its name. */

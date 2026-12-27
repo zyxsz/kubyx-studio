@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Plan } from "@kubyx-studio/viewer/plan";
 import { quote } from "../roblox/luau";
+import { replaceFile } from "../shared/replace";
 import player from "./player.luau" with { type: "text" };
 
 // The movements of a published model, as Luau in the Project. Roblox only plays an animation asset after somebody published
@@ -158,7 +159,7 @@ export async function writeMotion(
 		const target = join(folder, path);
 		await mkdir(join(target, ".."), { recursive: true });
 		await writeFile(`${target}.tmp`, text);
-		await rename(`${target}.tmp`, target);
+		await replaceFile(`${target}.tmp`, target);
 	};
 	for (const [path, text] of Object.entries(files)) await write(path, text);
 	const isNew = !existsSync(join(folder, `${PLAYER}.luau`));

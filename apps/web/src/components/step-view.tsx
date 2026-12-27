@@ -1,7 +1,8 @@
-import type {
-	Attachment,
-	IssueStatus,
-	StepAction,
+import {
+	type Attachment,
+	CODEX_IMAGES,
+	type IssueStatus,
+	type StepAction,
 } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import {
@@ -58,6 +59,7 @@ import * as React from "react";
 import { attachmentUrl } from "@/lib/api";
 import { batchOf, labelFrom, labelOf } from "@/lib/command";
 import type { StepItem, StepRow } from "@/lib/conversation";
+import { imageModelName, toDollars } from "@/lib/image-models";
 import { fileProps } from "@/lib/open-file";
 import { usePanelActions } from "@/lib/panel";
 import { CommandBatch, CommandResult, commandIcons } from "./command-batch";
@@ -342,6 +344,89 @@ function designLook({ tool, about }: DesignStep): Look {
 	}
 }
 
+type PictureStep = Extract<StepAction, { type: "picture" }>;
+
+function pictureLook({ tool, about, model, prompt }: PictureStep): Look {
+	const icon = ImageIcon;
+	switch (tool) {
+		case "generate":
+			return {
+				icon,
+				verb: ["Making a picture of", "Made a picture of", "make a picture of"],
+				target: about || prompt?.split("\n")[0] || "something new",
+			};
+		case "models":
+			return {
+				icon,
+				verb: ["Looking at", "Looked at", "look at"],
+				target: "what can make pictures",
+			};
+		case "choose":
+			return {
+				icon,
+				verb: [
+					"Choosing what makes pictures:",
+					"Pictures are made with",
+					"choose what makes pictures",
+				],
+				target: model ? imageModelName(model) : about,
+			};
+		case "costs":
+			return {
+				icon,
+				verb: ["Adding up", "Added up", "add up"],
+				target: "what pictures cost",
+			};
+	}
+}
+
+/** The pictures, what they were made from and with, and what they cost. */
+function PictureBody({ action }: { action: PictureStep }) {
+	const { images = [], references = [], files = [], prompt, text } = action;
+	const { model, cost, facts = [] } = action;
+	const about = [
+		model && imageModelName(model),
+		...facts,
+		typeof cost === "number" && toDollars(cost),
+		model === CODEX_IMAGES && "On your Codex plan",
+	].filter(Boolean);
+	return (
+		<div className="flex flex-col gap-1.5">
+			{images.length > 0 && <Pictures images={images} />}
+			<div className="bg-card flex flex-col gap-2.5 rounded-lg px-3.5 py-2.5 text-xs">
+				{about.length > 0 && (
+					<p className="text-soft tabular-nums">{about.join(" · ")}</p>
+				)}
+				{prompt && (
+					<p className="text-foreground/85 max-h-48 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap select-text">
+						{prompt}
+					</p>
+				)}
+				{references.length > 0 && (
+					<div className="flex flex-col gap-1.5">
+						<span className="text-soft">Made from</span>
+						<Previews images={references} />
+					</div>
+				)}
+				{files.length > 0 && (
+					<Names
+						names={files.map((path) => ({
+							name: fileName(path.replaceAll("\\", "/")),
+							detail: path,
+							isPath: true,
+						}))}
+					/>
+				)}
+				{text && (
+					<p className="text-muted-foreground [overflow-wrap:anywhere] whitespace-pre-wrap select-text">
+						{text}
+					</p>
+				)}
+			</div>
+		</div>
+	);
+}
+
 type ModelStep = Extract<StepAction, { type: "model" }>;
 
 function modelLook({ tool, about }: ModelStep): Look {
@@ -624,11 +709,15 @@ export function lookOf(action: StepAction): Look {
 					: ["Coming back", "Works", "work"],
 				target: action.on ? "without you" : "with you again",
 			};
+		case "picture":
+			return pictureLook(action);
 		case "ask": {
 			const [first] = action.questions;
 			return {
 				icon: QuestionIcon,
-				verb: ["Asking you", "Asked you", "ask you"],
+				verb: action.isForAgent
+					? ["Asking the main agent", "Asked the main agent", "ask"]
+					: ["Asking you", "Asked you", "ask you"],
 				target:
 					action.questions.length > 1
 						? `${action.questions.length} questions`
@@ -891,6 +980,28 @@ function bodyOf({ action, error }: StepItem): React.ReactNode {
 			</p>
 		);
 	}
+	if (action.type === "picture" && !error) {
+		const { images, prompt, text } = action;
+		return (
+			(images?.length || prompt || text) && <PictureBody action={action} />
+		);
+	}
+	if (action.type === "ask" && action.isForAgent) {
+		return (
+			<div className="bg-card flex flex-col gap-2.5 rounded-lg px-3.5 py-2.5 text-xs select-text">
+				{action.questions.map(({ question, options }) => (
+					<div key={question} className="text-pretty">
+						<p className="text-foreground/85">{question}</p>
+						{options.map(({ label }) => (
+							<p key={label} className="text-soft">
+								{label}
+							</p>
+						))}
+					</div>
+				))}
+			</div>
+		);
+	}
 	if (action.type === "ask" && action.answers) {
 		return (
 			<div className="bg-card flex flex-col gap-2.5 rounded-lg px-3.5 py-2.5 text-xs select-text">
@@ -1043,6 +1154,7 @@ const ActionStep = React.memo(function ActionStep({
 		action.type === "design" ||
 		action.type === "model" ||
 		action.type === "page" ||
+		action.type === "picture" ||
 		action.type === "browser"
 			? action.images?.at(-1)
 			: undefined;
@@ -1081,7 +1193,11 @@ const ActionStep = React.memo(function ActionStep({
 			}
 			// Pictures are there to be seen.
 			// So is what the user answered, until they close it.
-			defaultOpen={action.type === "images" || action.type === "ask"}
+			defaultOpen={
+				action.type === "images" ||
+				action.type === "ask" ||
+				(action.type === "picture" && action.tool === "generate")
+			}
 			open={isWriting ? true : undefined}
 			body={live || bodyOf(step) || undefined}
 		>

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelReview, Project } from "@kubyx-studio/api/contract";
 import type { ToolResult } from "../agents/agent";
-import { readGlb } from "./glb";
+import { rateOf, readGlb } from "./glb";
 import { toSlug } from "./models";
 import { ModelRoom, spoken, toPaces } from "./room";
 import { describeCamera, describeComment, modelTools } from "./tools";
@@ -98,6 +98,31 @@ test("a file says what's in it, and effects don't count as the model", async () 
 	expect(facts.clips).toMatchObject([{ name: "Pet_Walk", seconds: 0.5 }]);
 	await writeFile(path, glb(0.5));
 	expect((await readGlb(path)).clips[0]?.stamp).not.toBe(facts.clips[0]?.stamp);
+});
+
+test("a GLB says how many frames a second it has, or its keys do", async () => {
+	const at = (fps: number, count: number) =>
+		Array.from({ length: count }, (_, index) => Math.fround(index / fps));
+	expect(rateOf(at(60, 91))).toBe(60);
+	expect(rateOf(at(30, 20))).toBe(30);
+	expect(rateOf(at(60, 4))).toBeNull();
+	expect(rateOf([0, 0.1, 0.15, 0.4, 0.5, 0.8, 0.9, 1.2, 1.3])).toBeNull();
+	// A pose every half second is no frame rate.
+	expect(rateOf(at(2, 12))).toBeNull();
+
+	const path = join(folder, "said.glb");
+	const said = glb().toString("latin1");
+	const own = '"name":"Pet_Walk",';
+	const more = `${own}"extras":{"fps":60,"start":1},`;
+	// The spaces after its description make room for it.
+	await writeFile(
+		path,
+		Buffer.from(
+			said.replace(own, more).replace(" ".repeat(more.length - own.length), ""),
+			"latin1",
+		),
+	);
+	expect((await readGlb(path)).clips).toMatchObject([{ fps: 60, start: 1 }]);
 });
 
 test("nobody chose yet, so the agent has to ask before it starts", async () => {

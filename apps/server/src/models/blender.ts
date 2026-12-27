@@ -234,7 +234,8 @@ export type Source = {
 };
 
 export type Exported = {
-	fps: number;
+	/** Null for a GLB, which says it for each animation. */
+	fps: number | null;
 	/** The first and last frame of each clip, as in Blender. */
 	clips: Record<string, [number, number]>;
 	/** In studs a second, for the clips whose Action has a property “speed”. */
@@ -327,7 +328,7 @@ export async function exportModel(
 		await Bun.write(out, Bun.file(source.file));
 		onProgress?.(1, "Copied");
 		return {
-			fps: 30,
+			fps: null,
 			clips: {},
 			speeds: {},
 			size: null,

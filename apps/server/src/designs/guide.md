@@ -136,7 +136,7 @@ Uploaded pictures load by their id. Roblox only gives out a smaller copy, so spr
 
 If the Project has the original, add it there, and the Design is as sharp as the game: `"123": {"size":[512,512],"file":"assets/ui/panel.png"}`.
 
-New art is made and uploaded like any picture of the game. Until then, build the shape from Frames, UICorner, UIStroke and UIGradient, and say what art is missing.
+Art that isn't uploaded yet works by its path from the Project's folder, in every `Image`: `Image = "assets/icons/coin.png"`. PNG, JPEG and WebP. That only works here, so keep those paths in one table: when the Design is built into the game, upload the files and put their ids in. `design_look` names every picture that didn't load. Without any art yet, build the shape from Frames, UICorner, UIStroke and UIGradient, and say what's missing.
 
 ## Motion that glides
 

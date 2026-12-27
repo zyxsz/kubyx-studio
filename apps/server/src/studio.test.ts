@@ -28,6 +28,7 @@ import { cleanSuggestion, cleanTitle } from "./agents/short-texts";
 import { Attachments } from "./attachments";
 import { DesignRoom } from "./designs/room";
 import type { Memory } from "./memory/memory";
+import { ModelRoom } from "./models/room";
 import { Store } from "./store";
 import { KubyxStudio, toTitle } from "./studio";
 
@@ -130,10 +131,12 @@ let agents: FakeAgent[];
 /** Agents that only write a short text. */
 let writers: FakeAgent[];
 let hasWriter = false;
+/** What Codex was asked to make pictures of. */
+let drawn: string[] = [];
 let forks: { sessionId: string; cut: { id: string } | null }[] = [];
 let studio: KubyxStudio;
 
-async function open(memory?: Memory, hasDesigns = false) {
+async function open(memory?: Memory, hasDesigns = false, hasModels = false) {
 	const db = createDb({
 		DATABASE_URL: `file:${join(folder, "test.db").replaceAll("\\", "/")}`,
 	});
@@ -152,26 +155,32 @@ async function open(memory?: Memory, hasDesigns = false) {
 					hasFast: false,
 				},
 			]),
-			codex: fake([
-				{
-					id: "gpt-6.3-astra",
-					provider: "codex",
-					name: "GPT-6.3 Astra",
-					efforts: ["low", "medium", "high", "ultra"],
-					hasFast: true,
+			codex: {
+				picture: async ({ prompt }) => {
+					drawn.push(prompt);
+					return { mediaType: "image/png", data: "iVBORw0KGgo=" };
 				},
-				...(hasWriter
-					? [
-							{
-								id: "gpt-6-luna",
-								provider: "codex" as const,
-								name: "GPT-6 Luna",
-								efforts: ["low" as const, "medium" as const],
-								hasFast: true,
-							},
-						]
-					: []),
-			]),
+				...fake([
+					{
+						id: "gpt-6.3-astra",
+						provider: "codex",
+						name: "GPT-6.3 Astra",
+						efforts: ["low", "medium", "high", "ultra"],
+						hasFast: true,
+					},
+					...(hasWriter
+						? [
+								{
+									id: "gpt-6-luna",
+									provider: "codex" as const,
+									name: "GPT-6 Luna",
+									efforts: ["low" as const, "medium" as const],
+									hasFast: true,
+								},
+							]
+						: []),
+				]),
+			},
 		},
 		folder,
 		undefined,
@@ -180,6 +189,9 @@ async function open(memory?: Memory, hasDesigns = false) {
 		undefined,
 		hasDesigns
 			? (host) => new DesignRoom({ ...host, dataFolder: folder, address: "" })
+			: undefined,
+		hasModels
+			? (host) => new ModelRoom({ ...host, dataFolder: folder, address: "" })
 			: undefined,
 	);
 }
@@ -245,6 +257,7 @@ beforeEach(async () => {
 	agents = [];
 	writers = [];
 	hasWriter = false;
+	drawn = [];
 	databases = [];
 	studio = await open();
 });
@@ -582,6 +595,156 @@ test("a question that doesn't hold the agent up is answered with a message", asy
 	expect(await approvalOf()).toBeNull();
 });
 
+test("a Delegate asks the agent it works for, and never the user", async () => {
+	const { id, agent } = await start();
+	const started = await agent.use("delegate", {
+		title: "Shop",
+		task: "Build the shop",
+		model: "opus",
+	});
+	const childId = started.match(/"delegate_id":\s*"([^"]+)"/)?.[1] ?? "";
+	const child = agents.at(-1) as FakeAgent;
+	expect(child.options.isDelegate).toBe(true);
+	agent.end({ type: "done" });
+	const ask = () =>
+		child.options.onEvent({
+			type: "question",
+			questions: [
+				{
+					question: "One or two?",
+					options: [{ label: "One" }, { label: "Two" }],
+				},
+			],
+		});
+	ask();
+	await settle();
+	expect((await thread(childId)).status).toBe("working");
+	expect((await thread(id)).status).toBe("working");
+	expect(agent.heard.at(-1)).toContain('Your Delegate "Shop"');
+	expect(agent.heard.at(-1)).toContain("One or two?\n- One\n- Two");
+	expect(
+		(await items(childId)).find(({ kind }) => kind === "step"),
+	).toMatchObject({
+		status: "done",
+		action: { type: "ask", isForAgent: true },
+	});
+
+	// It ends its turn without an answer, and then gets one.
+	child.end({ type: "done" });
+	await settle();
+	expect(JSON.parse(await agent.use("check_delegates", {}))).toMatchObject([
+		{
+			status: "waiting for your answer",
+			asks_you: [{ question: "One or two?", options: ["One", "Two"] }],
+		},
+	]);
+	expect(agent.heard.at(-1)).toContain(
+		"waits for your answer to: “One or two?”",
+	);
+	await agent.use("message_delegate", { delegate_id: childId, message: "Two" });
+	expect(child.heard.at(-1)).toBe("Two");
+	child.talk("Built two.");
+	child.end({ type: "done" });
+	await settle();
+	expect(agent.heard.at(-1)).toContain("is done. The last thing it said");
+});
+
+test("the user chooses once what makes the pictures, and Delegates follow", async () => {
+	const { fetch } = globalThis;
+	globalThis.fetch = (async () => {
+		throw new Error("offline");
+	}) as unknown as typeof fetch;
+	try {
+		const { id, agent } = await start();
+		const run = (from: FakeAgent, input: Record<string, unknown>) => {
+			const tool = from.options.tools.find(
+				({ name }) => name === "image_generate",
+			);
+			if (!tool) throw new Error("no tool");
+			return tool.run(input) as Promise<{ text: string }>;
+		};
+		await agent.use("delegate", {
+			title: "Icons",
+			task: "Draw",
+			model: "opus",
+		});
+		const child = agents.at(-1) as FakeAgent;
+		expect(run(child, { title: "Coin", prompt: "A coin" })).rejects.toThrow(
+			"image_choose",
+		);
+
+		const making = run(agent, {
+			title: "Coin",
+			prompt: "A coin",
+			save_to: "icons/coin.png",
+		});
+		await settle();
+		const event = await look((signal) => studio.watchThread(id, signal));
+		const approval = event.type === "all" ? event.approval : null;
+		expect(approval?.request).toMatchObject({
+			type: "image-model",
+			title: "Coin",
+		});
+		await studio.reply(id, approval?.id ?? "", ["codex"]);
+		expect((await making).text).toContain("icons/coin.png");
+		expect(existsSync(join(folder, "icons/coin.png"))).toBe(true);
+
+		// Nobody is asked again.
+		await run(child, { title: "Gem", prompt: "A gem", aspect: "1:1" });
+		expect(drawn).toEqual(["A coin", "A gem\nAspect ratio: 1:1."]);
+		expect((await studio.imageCosts()).pictures).toBe(2);
+		expect(
+			run(agent, { title: "X", prompt: "X", save_to: "../x.png" }),
+		).rejects.toThrow("inside of the Project");
+	} finally {
+		globalThis.fetch = fetch;
+	}
+});
+
+test("3D models stop waiting for the user, and no agent hears about it", async () => {
+	await studio.close();
+	studio = await open(undefined, false, true);
+	const { id, agent } = await start();
+	const { projectId } = await thread(id);
+	const own = join(folder, ".kubyx-studio/models/fox");
+	mkdirSync(own, { recursive: true });
+	writeFileSync(join(own, "red.glb"), "");
+	const facts = {
+		triangles: 1,
+		parts: 1,
+		materials: 1,
+		bones: 0,
+		effects: 0,
+		bytes: 1,
+		size: null,
+	};
+	writeFileSync(
+		join(own, "model.json"),
+		JSON.stringify({
+			title: "Fox",
+			kind: "object",
+			createdAt: 1,
+			updatedAt: 1,
+			status: "ready",
+			threadId: id,
+			variants: [{ id: "red", title: "Red", facts, madeAt: 1 }],
+		}),
+	);
+	await agent.use("model_review", { model: "fox", ask: "Good?" });
+	agent.end({ type: "done" });
+	await settle();
+	expect((await thread(id)).status).toBe("needs-you");
+	const heard = agent.heard.length;
+	expect(await studio.putReviewsAside(projectId)).toBe(1);
+	expect((await thread(id)).status).toBe("done");
+	expect((await studio.models(projectId)).models[0]).toMatchObject({
+		review: null,
+		variants: [{ isApproved: false }],
+	});
+	expect(agent.heard.length).toBe(heard);
+	expect(await studio.putReviewsAside(projectId)).toBe(0);
+});
+
 test("Kubyx leads others, and goes on without the user when told to", async () => {
 	const project = await studio.openProject(folder);
 	const begin = async (agent?: "kubyx" | "plain") => {
@@ -608,6 +771,7 @@ test("Kubyx leads others, and goes on without the user when told to", async () =
 	const main = await begin();
 	expect((await thread(main.id)).agent).toBe("kubyx");
 	expect(main.agent.options.character).toStartWith("You are Kubyx");
+	expect(main.agent.options.character).not.toContain("# Emojis");
 	const delegate = async (from: FakeAgent, leads?: boolean) => {
 		await from.use("delegate", {
 			title: "Part",
@@ -625,6 +789,11 @@ test("Kubyx leads others, and goes on without the user when told to", async () =
 	expect(toolsOf(helper)).not.toContain("delegate");
 	expect(toolsOf(helper)).toContain("kubyx_skill");
 	expect(helper.options.character).toContain("Another agent leads this work");
+	await studio.changeSettings({ emojis: true });
+	expect((await begin()).agent.options.character).toContain("# Emojis");
+	expect((await delegate(main.agent)).options.character).not.toContain(
+		"# Emojis",
+	);
 
 	const said = await main.agent.use("work_alone", { on: true });
 	expect(said).toContain("Full Access");

@@ -11,7 +11,9 @@ import {
 	memoryTools,
 	modelTools,
 	type PageTool,
+	type PictureTool,
 	pageTools,
+	pictureTools,
 	type StepAction,
 	type StudioTool,
 	studioTools,
@@ -77,6 +79,10 @@ export function toAppAction(
 			...(text(input.note) && { text: text(input.note) }),
 		};
 	}
+	const picture = name.replace(/^image_/, "") as PictureTool;
+	if (name.startsWith("image_") && pictureTools.includes(picture)) {
+		return toPictureAction(picture, input);
+	}
 	if (name === "kubyx_skill") {
 		const skill = kubyxSkills[input.name as keyof typeof kubyxSkills];
 		return { type: "skill", name: skill?.title ?? text(input.name) };
@@ -127,6 +133,68 @@ function toDesignAction(
 		// With several, none of them is the one it’s about.
 		...(variant && others.length === 0 && { variant }),
 	};
+}
+
+function toPictureAction(
+	tool: PictureTool,
+	input: Record<string, unknown>,
+): StepAction {
+	const count = typeof input.count === "number" ? input.count : 1;
+	const facts = [
+		text(input.aspect),
+		text(input.resolution),
+		text(input.quality),
+		input.transparent === true ? "transparent" : "",
+		count > 1 ? `${count}×` : "",
+	].filter(Boolean);
+	return {
+		type: "picture",
+		tool,
+		about:
+			tool === "generate"
+				? text(input.title)
+				: text(input.search) || text(input.model),
+		...(text(input.prompt) && { prompt: text(input.prompt) }),
+		...(facts.length > 0 && { facts }),
+	};
+}
+
+/** What it was made with, where it is, and what it cost. */
+function withPicture(
+	action: Extract<StepAction, { type: "picture" }>,
+	output: string,
+): StepAction {
+	if (action.tool === "choose") {
+		const model = output.match(/^Chosen: (\S+)/)?.[1];
+		return model ? { ...action, model } : action;
+	}
+	if (action.tool !== "generate") {
+		return { ...action, text: output.slice(0, MAX_OUTPUT) };
+	}
+	const named = (ids: unknown, name: string) =>
+		list(ids).map((id, index) => ({
+			id: String(id),
+			name: `${name}${list(ids).length > 1 ? ` ${index + 1}` : ""}`,
+		}));
+	try {
+		const said = JSON.parse(output.replace(SHOWN, "")) as Record<
+			string,
+			unknown
+		>;
+		const references = named(said.reference_ids, "Reference");
+		const notes = list(said.notes).map(String);
+		return {
+			...action,
+			model: text(said.model),
+			files: list(said.files).map(String),
+			images: named(said.ids, action.about || "Picture"),
+			...(typeof said.cost_usd === "number" && { cost: said.cost_usd }),
+			...(references.length > 0 && { references }),
+			...(notes.length > 0 && { text: notes.join("\n") }),
+		};
+	} catch {
+		return action;
+	}
 }
 
 function toModelAction(
@@ -442,6 +510,7 @@ export function withAppResult(action: StepAction, output: string): StepAction {
 	if (action.type === "memory") return withMemory(action, output);
 	if (action.type === "design") return withLook(action, output);
 	if (action.type === "model") return withModel(action, output);
+	if (action.type === "picture") return withPicture(action, output);
 	if (action.type === "page") return withPage(action, output);
 	if (action.type === "browser") return withSite(action, output);
 	if (action.type === "issue") return withIssues(action, output);

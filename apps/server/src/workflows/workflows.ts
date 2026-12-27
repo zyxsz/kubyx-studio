@@ -1,13 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-	mkdir,
-	readdir,
-	readFile,
-	rename,
-	rm,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
 	Project,
@@ -18,6 +11,7 @@ import type {
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { FOLDER } from "../shared/folders";
+import { replaceFile } from "../shared/replace";
 import { fromFile, toFile } from "../shared/sections";
 
 // A workflow is work that comes up again and again, written down as steps. Each is one Markdown file in the Project, so people
@@ -203,7 +197,7 @@ export class Workflows {
 				writeSteps(next.steps),
 			),
 		);
-		await rename(`${path}.tmp`, path);
+		await replaceFile(`${path}.tmp`, path);
 		this.#tell();
 		return id;
 	}

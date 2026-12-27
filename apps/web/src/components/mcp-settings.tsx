@@ -10,11 +10,15 @@ import {
 	SegmentedControl,
 	SegmentedControlItem,
 } from "@kubyx-studio/ui/components/segmented-control";
+import { notify } from "@kubyx-studio/ui/components/sonner";
 import { StepThinking } from "@kubyx-studio/ui/components/step";
 import { Switch } from "@kubyx-studio/ui/components/switch";
+import { OpenOutsideIcon } from "@kubyx-studio/ui/lib/icons";
+import { tr } from "@kubyx-studio/ui/lib/language";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
+import { openOutside } from "@/lib/desktop";
 import { providerLooks } from "@/lib/models";
 import { useOverview, useProject } from "@/lib/overview";
 import { changeSettings } from "./settings-parts";
@@ -56,6 +60,66 @@ const aboutOf = ({
 							? `${tools} ${tools === 1 ? "tool" : "tools"}`
 							: undefined;
 
+const CONNECTORS = "https://claude.ai/settings/connectors";
+
+/** The user signs in on the server's own page, in their browser. The app waits for it. */
+function useSignIn(
+	projectId: string | undefined,
+	provider: Provider,
+	onDone: () => void,
+) {
+	const [now, setNow] = React.useState<{ name: string; url?: string }>();
+	const running = React.useRef<{ unsubscribe: () => void }>(undefined);
+	const cancel = () => {
+		running.current?.unsubscribe();
+		running.current = undefined;
+		setNow(undefined);
+	};
+	// Another Provider, or the settings closed.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it only ends what began for this one.
+	React.useEffect(() => cancel, [projectId, provider]);
+	const start = (name: string) => {
+		if (!projectId) return;
+		cancel();
+		setNow({ name });
+		const end = (
+			kind: "success" | "error",
+			title: string,
+			description?: string,
+		) => {
+			cancel();
+			notify({ kind, title, description });
+			onDone();
+		};
+		running.current = api.project.signIn.subscribe(
+			{ projectId, provider, name },
+			{
+				onData: (event) => {
+					if (event.type === "url") {
+						setNow({ name, url: event.url });
+						openOutside(event.url);
+					} else if (event.type === "done") {
+						end("success", `Signed in to ${name}`);
+					} else {
+						end("error", `Couldn’t sign in to ${name}`, tr(event.detail));
+					}
+				},
+				onError: (error) =>
+					end("error", `Couldn’t sign in to ${name}`, tr(error.message)),
+			},
+		);
+	};
+	return {
+		now,
+		start,
+		cancel: () => {
+			cancel();
+			// It may be signed out by now.
+			onDone();
+		},
+	};
+}
+
 /** Which of the user's MCP servers agents get inside the app. */
 export function McpSettings() {
 	const { settings } = useOverview();
@@ -78,6 +142,22 @@ export function McpSettings() {
 			isCurrent = false;
 		};
 	}, [projectId, provider, servers]);
+	const [looks, lookAgain] = React.useReducer((count: number) => count + 1, 0);
+	React.useEffect(() => {
+		if (!projectId || looks === 0) return;
+		let isCurrent = true;
+		// The old list stays until the new one is there.
+		void attempt(api.project.servers.query({ projectId, provider })).then(
+			(found) =>
+				isCurrent &&
+				found &&
+				setAll((before) => ({ ...before, [provider]: found })),
+		);
+		return () => {
+			isCurrent = false;
+		};
+	}, [looks, projectId, provider]);
+	const signIn = useSignIn(projectId, provider, lookAgain);
 	const change = (names: string[]) =>
 		changeSettings({
 			disabledServers: { ...settings.disabledServers, [provider]: names },
@@ -140,7 +220,12 @@ export function McpSettings() {
 							const { name, isReplaced, isFastsh, problem } = server;
 							const { title, plugin } = labelOf(server);
 							const isOn = !isReplaced && !off.includes(name);
-							const about = aboutOf(server);
+							const isSigningIn = signIn.now?.name === name;
+							const about = isSigningIn
+								? signIn.now?.url
+									? "Go on in your browser. For another account, sign out on that page first, or open the link in a private window."
+									: "Getting the page to sign in"
+								: aboutOf(server);
 							return (
 								<label
 									key={name}
@@ -156,8 +241,11 @@ export function McpSettings() {
 										{(about || (plugin && plugin !== title)) && (
 											<span
 												className={cn(
-													"block truncate text-xs",
-													isOn && problem ? "text-warning" : "text-soft",
+													"block text-xs",
+													isSigningIn ? "text-pretty" : "truncate",
+													isOn && problem && !isSigningIn
+														? "text-warning"
+														: "text-soft",
 												)}
 											>
 												{[plugin !== title && plugin, about]
@@ -166,6 +254,55 @@ export function McpSettings() {
 											</span>
 										)}
 									</span>
+									{isSigningIn ? (
+										<span className="flex shrink-0 gap-1">
+											{signIn.now?.url && (
+												<Button
+													variant="ghost"
+													onClick={() => {
+														void navigator.clipboard
+															.writeText(signIn.now?.url ?? "")
+															.then(() =>
+																notify({
+																	kind: "success",
+																	title: "Link copied",
+																}),
+															);
+													}}
+												>
+													Copy link
+												</Button>
+											)}
+											<Button variant="secondary" onClick={signIn.cancel}>
+												Cancel
+											</Button>
+										</span>
+									) : (
+										server.signIn && (
+											<Button
+												variant={problem === "sign-in" ? "secondary" : "ghost"}
+												className="shrink-0"
+												disabled={signIn.now !== undefined}
+												title={
+													server.signIn === "web"
+														? "Opens the connectors of your Claude account"
+														: problem === "sign-in"
+															? undefined
+															: "Signs you out of it, and opens the page to sign in again"
+												}
+												onClick={() =>
+													server.signIn === "web"
+														? openOutside(CONNECTORS)
+														: signIn.start(name)
+												}
+											>
+												{problem === "sign-in" ? "Sign in" : "Switch account"}
+												{server.signIn === "web" && (
+													<Icon icon={OpenOutsideIcon} size={13} />
+												)}
+											</Button>
+										)
+									)}
 									<Switch
 										id={`mcp-${name}`}
 										checked={isOn}

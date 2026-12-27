@@ -4,7 +4,6 @@ import {
 	mkdir,
 	readdir,
 	readFile,
-	rename,
 	rm,
 	stat,
 	writeFile,
@@ -12,6 +11,7 @@ import {
 import { dirname, join } from "node:path";
 import type { Project } from "@kubyx-studio/api/contract";
 import type { Store } from "../store";
+import { replaceFile } from "./replace";
 
 // What belongs to a Project and not to one person is also kept as files in its folder, so everyone who gets the Project
 // gets it too. The app works with its own copy, and keeps both the same. When a file was changed from outside, such as
@@ -77,7 +77,7 @@ async function write(root: string, path: string, content: Buffer) {
 	const target = join(root, path);
 	await mkdir(dirname(target), { recursive: true });
 	await writeFile(`${target}.tmp`, content);
-	await rename(`${target}.tmp`, target);
+	await replaceFile(`${target}.tmp`, target);
 }
 
 const LOOK = 2500;

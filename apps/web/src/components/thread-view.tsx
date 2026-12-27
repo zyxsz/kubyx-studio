@@ -74,6 +74,7 @@ import { ApprovalView } from "./approval-view";
 import { BlockView } from "./conversation-items";
 import { Earlier, useNewest } from "./earlier";
 import { GoalStrip } from "./goal-strip";
+import { ImageModelRequest } from "./image-model-request";
 import { MessageBox } from "./message-box";
 import { QuoteSelection } from "./quote-selection";
 import { ReviewRequest } from "./review-request";
@@ -509,6 +510,29 @@ export function ThreadView({
 			key={approval.id}
 			request={approval.request}
 			onLater={() =>
+				void attempt(
+					api.thread.answer.mutate({
+						id: threadId,
+						approvalId: approval.id,
+						answer: "deny",
+					}),
+				)
+			}
+		/>
+	) : approval?.request.type === "image-model" && threadId ? (
+		<ImageModelRequest
+			key={approval.id}
+			request={approval.request}
+			onAnswer={(model, isStandard) =>
+				void attempt(
+					api.thread.reply.mutate({
+						id: threadId,
+						approvalId: approval.id,
+						answers: [model, ...(isStandard ? ["always"] : [])],
+					}),
+				)
+			}
+			onSkip={() =>
 				void attempt(
 					api.thread.answer.mutate({
 						id: threadId,

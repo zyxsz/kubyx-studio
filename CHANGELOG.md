@@ -2,6 +2,23 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.4
+
+- **Agents can make pictures**: icons, thumbnails, textures and concept art, also from pictures you give them. In each Thread you choose once what makes them: Codex on your plan, or one of about 65 models on OpenRouter, such as Nano Banana 3. Your key goes into the settings, under Images.
+- **What pictures cost** is kept: in the settings, on each picture, and for agents that you ask.
+- **Pictures from Codex can be opened** in the conversation, with what they were made from.
+- **F3 takes a photo while you walk through a map**: of the whole view or a part of it, with a comment.
+- **The 3D page no longer slows the app down.** Its small pictures are drawn in the background, and only the ones you look at.
+- **Sub-agents don't ask you anymore.** Their questions go to the agent that started them. When something needs your OK, such as a command in the Access Mode Ask, you still see it.
+- **Sign in to MCP servers** in the settings, or switch the account, such as for Tripo.
+- **Emojis**, if you like: a setting under Threads lets Kubyx use them in its messages.
+- **Right-click 3D** at the side to mark all models that wait for you as done. Agents aren't told.
+- **Comments on 3D models keep the exact camera**, so agents can compare before and after from your view. Comments you write while walking now have the right direction.
+- **Finished .glb files keep their own frame rate**, such as 60 frames a second.
+- **Designs** can show pictures that aren't uploaded yet, and agents can look at them in any window size.
+- Saving 3D models no longer fails when Windows holds a file for a moment.
+- In a playtest, Escape no longer leaves Roblox's own menu open.
+
 ## 0.2.3
 
 - **Send now.** A message that Claude hasn't read yet has this button. Claude reads it right away, and the command or tool it was busy with goes on in the background.

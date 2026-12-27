@@ -61,6 +61,8 @@ export function toRequestLine({ request, reason }: Approval) {
 		}
 		case "review":
 			return request.ask;
+		case "image-model":
+			return "What should make the pictures?";
 		case "command":
 			return `Wants to run: ${request.command}`;
 		case "edit":

@@ -9,7 +9,7 @@ import {
 	whyStuck,
 } from "./engine";
 import { isOnPage } from "./info";
-import { guessedPictures, isLoadingPictures } from "./painter";
+import { guessedPictures, isLoadingPictures, lostPictures } from "./painter";
 import { folderOf, idsOfPart, spotOf } from "./parts";
 import type { Seen, Shot } from "./types";
 
@@ -239,6 +239,9 @@ const kubyx = {
 
 	/** Pictures whose real size nobody knows, where it matters. */
 	guessed: () => (engine ? guessedPictures(engine.painter) : []),
+
+	/** Pictures that couldn't be loaded. */
+	lost: () => (engine ? lostPictures(engine.painter) : []),
 };
 
 /** Whether anything is drawn at all. A frame that nobody can see counts too: then the Design at least got that far. */

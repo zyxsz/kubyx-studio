@@ -29,6 +29,7 @@ type Json = {
 		max?: number[];
 		bufferView?: number;
 		byteOffset?: number;
+		componentType?: number;
 	}[];
 	bufferViews?: { byteOffset?: number; byteLength: number }[];
 	materials?: unknown[];
@@ -38,6 +39,7 @@ type Json = {
 		name?: string;
 		samplers: { input: number; output: number }[];
 		channels: { target: { node?: number; path: string } }[];
+		extras?: Record<string, unknown>;
 	}[];
 };
 
@@ -54,12 +56,35 @@ export type GlbFacts = {
 	clips: {
 		name: string;
 		seconds: number;
+		/** What the file says, or how far its keys are apart. Null when neither tells. */
+		fps: number | null;
+		/** The number of its first frame, if the file says it. */
+		start: number | null;
 		/** Changes when the movement does. */
 		stamp: string;
 	}[];
 };
 
 const HEADER = 20;
+const FLOAT = 5126;
+/** Fewer keys than this can be poses that happen to lie evenly. */
+const ENOUGH_KEYS = 8;
+
+/** The rate of keys that lie evenly, such as 60 for one every 1/60 second. */
+export function rateOf(times: number[]): number | null {
+	const [first = 0] = times;
+	const last = times.at(-1) ?? 0;
+	if (times.length < ENOUGH_KEYS || last <= first) return null;
+	const step = (last - first) / (times.length - 1);
+	const isEven = times.every(
+		(time, index) => Math.abs(time - first - index * step) < step * 0.05,
+	);
+	const rate = 1 / step;
+	const whole = Math.round(rate);
+	return isEven && whole >= 12 && whole <= 240 && Math.abs(rate - whole) < 0.15
+		? whole
+		: null;
+}
 
 /** How large all of it is, from the corners of each mesh. A turned mesh can come out a little larger than it is. */
 function sizeOf({
@@ -134,7 +159,37 @@ export async function readGlb(path: string): Promise<GlbFacts> {
 		const shown = nodes.filter(({ mesh }) => mesh !== undefined);
 		const own = shown.filter(({ extras }) => !extras?.fx);
 		const clips = [];
-		for (const { name = "", samplers, channels } of animations) {
+		const timesOf = async (index: number) => {
+			const {
+				bufferView = -1,
+				byteOffset = 0,
+				count = 0,
+				componentType = FLOAT,
+			} = accessors[index] ?? {};
+			const view = bufferViews[bufferView];
+			if (!view || componentType !== FLOAT || count < ENOUGH_KEYS) return [];
+			const data = Buffer.alloc(count * 4);
+			await file.read(
+				data,
+				0,
+				data.length,
+				body + (view.byteOffset ?? 0) + byteOffset,
+			);
+			return Array.from({ length: count }, (_, at) => data.readFloatLE(at * 4));
+		};
+		for (const { name = "", samplers, channels, extras = {} } of animations) {
+			// Still parts can have only two keys, so the one with the most tells.
+			const densest = Math.max(
+				-1,
+				...samplers
+					.map(({ input }) => input)
+					.sort(
+						(a, b) => (accessors[a]?.count ?? 0) - (accessors[b]?.count ?? 0),
+					)
+					.slice(-1),
+			);
+			const said = Number(extras.fps ?? Number.NaN);
+			const start = Number(extras.start ?? Number.NaN);
 			const sum = createHash("sha1");
 			const views = new Set(
 				samplers.flatMap(({ input, output }) =>
@@ -162,6 +217,8 @@ export async function readGlb(path: string): Promise<GlbFacts> {
 					0,
 					...samplers.map(({ input }) => accessors[input]?.max?.[0] ?? 0),
 				),
+				fps: said >= 1 && said <= 240 ? said : rateOf(await timesOf(densest)),
+				start: Number.isFinite(start) ? start : null,
 				stamp: sum.digest("hex").slice(0, 12),
 			});
 		}

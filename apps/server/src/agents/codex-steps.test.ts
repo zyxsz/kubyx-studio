@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { type CodexItem, toAgentTitle, toEdit, toSteps } from "./codex-steps";
+import {
+	type CodexItem,
+	toAgentTitle,
+	toEdit,
+	toResult,
+	toSteps,
+} from "./codex-steps";
 
 const folder = "C:\\games\\sky";
 
@@ -29,6 +35,42 @@ test("a command shows without the shell around it", () => {
 		command: "bun test",
 		output: "a\nb",
 	});
+});
+
+test("Codex' own pictures show what they were made from", () => {
+	const item = {
+		id: "1",
+		type: "imageGeneration",
+		status: "completed",
+		revisedPrompt: "A red apple",
+		savedPath: "C:\\codex\\apple.png",
+		inputImages: [{ path: "C:\\style.png" }],
+		failure: null,
+	} as const;
+	expect(
+		toSteps({ ...item, inputImages: [...item.inputImages] }, folder),
+	).toEqual([
+		{
+			id: "1",
+			action: {
+				type: "picture",
+				tool: "generate",
+				about: "",
+				model: "codex",
+				prompt: "A red apple",
+				files: ["C:\\codex\\apple.png"],
+				from: ["C:\\style.png"],
+			},
+		},
+	]);
+	expect(
+		toResult({
+			id: "1",
+			type: "imageGeneration",
+			status: "completed",
+			failure: { type: "usageLimitExceeded", resetsAt: null },
+		}),
+	).toMatchObject({ status: "failed" });
 });
 
 test("commands that only look around count as exploring", () => {

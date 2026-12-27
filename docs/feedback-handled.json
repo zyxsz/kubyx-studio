@@ -148,5 +148,110 @@
 		"done": "studio_reopen opens a local copy again, with Rojo.",
 		"version": "0.2.1",
 		"count": 1
+	},
+	"f77dc04c-38b5-44c9-a891-bc8194823639": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 3
+	},
+	"26df9931-b79b-4899-b7e0-bce160db20a7": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 3
+	},
+	"cda6fdf0-41cc-4f66-ba3a-01f5b5c4f2a3": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 2
+	},
+	"8870df35-6dea-40a7-ae68-f72a0feeb53d": {
+		"done": "model_comments says where the camera was, what it looked at, its field of view and the shape of the view, and model_look with `comment` takes the same view. Comments written while walking had the wrong direction, which is fixed too.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"199a9413-472c-4185-83c1-db19b1a2f116": {
+		"done": "model_comments says where the camera was, what it looked at, its field of view and the shape of the view, and model_look with `comment` takes the same view. Comments written while walking had the wrong direction, which is fixed too. The part of the view that a picture was cut from isn't kept.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"841eb8d2-a862-498f-bb81-930e070938a6": {
+		"done": "Questions of a Delegate go to the agent that started it, and check_delegates says when one waits for an answer.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"bb41e745-672a-4ab3-b642-10d5cd087246": {
+		"done": "Replacing a file is tried again for about two seconds while Windows still holds it.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"5d4cb758-3436-47e2-9cab-aeb1097d0659": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"78e7166a-e074-4c14-9f96-c20ed8098b79": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"ad04ef0c-e790-484e-80bd-b18faab9b563": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"49684e46-05b8-4b54-b702-b722d8129ecd": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"2d5b0656-8c95-457b-8c25-53fe438afb98": {
+		"done": "The description of `seconds` says both limits.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"687792ca-89ad-4306-8e74-cc5cb0daf99d": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"14632dfd-43ac-454f-9b93-74b7cbd4d6fd": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"7ad1607a-a99b-4ec1-899a-9b94b276b4f2": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"4a830b5e-12dd-4f46-a2b1-c29053a1a959": {
+		"done": "design_look takes the exact size of the window.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"dd8b9f10-651c-47e5-b8dd-af6999c6de8c": {
+		"done": "An Image can be a picture file of the Project, the guide says so, and design_look names pictures that didn't load.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"1210606a-5642-493b-b3be-37f4b3558388": {
+		"done": "studio_reopen says why Rojo isn't connected, and the description of `place` says that only copies made with studio_copy are synced.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"130526f2-80d9-4d78-90d6-32c5e2d9180e": {
+		"done": "After Escape, the app looks whether Roblox's own menu is open, closes it and says so. Not tried in a real Studio yet.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"cfb513df-bb3d-42f0-b976-3354cf9ac52f": {
+		"done": "The limit is in the sentence that asks for all variants, with what happens to the rest.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"9008c2f9-574d-4cca-85a0-62e1940ca39b": {
+		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
+		"version": "0.2.4",
+		"count": 1
 	}
 }

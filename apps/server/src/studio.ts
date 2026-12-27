@@ -2,16 +2,18 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import { homedir, version as osVersion, release, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Studio } from "@kubyx-studio/api/context";
-import type { AboutApp } from "@kubyx-studio/api/contract";
+import type { AboutApp, SignInEvent } from "@kubyx-studio/api/contract";
 import {
 	type Activity,
 	type Answer,
 	type AnswerReview,
 	type Approval,
+	ATTACHMENT,
 	type Attachment,
 	type ChangeDesignComment,
 	type ChangeIssue,
 	type ChangeModelComment,
+	CODEX_IMAGES,
 	type CommentDesign,
 	type CommentModel,
 	type ContextUsage,
@@ -93,7 +95,12 @@ import { BrowserLink } from "./browser/link";
 import { ThreadPage } from "./browser/page";
 import { browserTools } from "./browser/tools";
 import { Channel, throttle } from "./channel";
-import { type DelegateHost, delegateTools, toReport } from "./delegates";
+import {
+	type DelegateHost,
+	delegateTools,
+	toDelegateQuestion,
+	toReport,
+} from "./delegates";
 import type { DesignRoom } from "./designs/room";
 import { describeDesignComment, designTools } from "./designs/tools";
 import { DesignUse } from "./designs/use";
@@ -101,6 +108,8 @@ import type { Fastsh } from "./fastsh";
 import { exportFolder, FeedbackBox } from "./feedback/feedback";
 import { counted, feedbackTool } from "./feedback/tools";
 import { readBranch, readCommit } from "./files";
+import { Images, toCosts } from "./images/images";
+import { type ImageToolHost, imageTools } from "./images/tools";
 import { Issues } from "./issues/issues";
 import {
 	describeIssue,
@@ -187,6 +196,8 @@ type Live = {
 	reports: string[];
 	/** What the user wrote to this Delegate since its last report. */
 	fromUser: string[];
+	/** What this Delegate asked the agent it works for, until that one writes to it. */
+	openQuestions: Question[];
 	/** Questions of the app's own tools. They're shown one after another. */
 	asking: {
 		approval: Approval;
@@ -266,6 +277,7 @@ const newLive = (saved: { data: Item; position: number }[]): Live => ({
 	away: 0,
 	reports: [],
 	fromUser: [],
+	openQuestions: [],
 	asking: [],
 	allowed: new Set(),
 	suggestion: null,
@@ -386,7 +398,9 @@ const picturesIn = (items: Item[]) => [
 						item.action.type === "browser" ||
 						item.action.type === "images")
 				? (item.action.images ?? [])
-				: []
+				: item.kind === "step" && item.action.type === "picture"
+					? [...(item.action.images ?? []), ...(item.action.references ?? [])]
+					: []
 		).map((image) => image.id),
 	),
 ];
@@ -421,6 +435,7 @@ export class KubyxStudio implements Studio {
 	#usage: Overview["usage"] = {};
 	#isAwake = false;
 	#signedIn: Overview["signedIn"] = {};
+	#images!: Images;
 	#settings!: Settings;
 	#roblox: Roblox | undefined;
 	#playtests!: Playtests;
@@ -514,6 +529,9 @@ export class KubyxStudio implements Studio {
 				);
 			},
 		});
+		studio.#images = await Images.open(store, agents.codex, () =>
+			studio.#changed.request(),
+		);
 		studio.#workflows = await Workflows.open(store, () =>
 			studio.#changed.request(),
 		);
@@ -658,6 +676,7 @@ export class KubyxStudio implements Studio {
 			signedIn: this.#signedIn,
 			places: this.#places(),
 			robloxKey: this.#roblox?.key ?? null,
+			openRouter: this.#images.key,
 			playtests: this.#playtests
 				.list()
 				.filter((playtest) => !this.#isRemoved(playtest)),
@@ -1082,6 +1101,8 @@ export class KubyxStudio implements Studio {
 	async chooseModel(projectId: string, model: string, variant: string | null) {
 		const { models } = this.#models3d();
 		await plainly(models.choose(this.#project(projectId), model, variant));
+		// The small picture shows the chosen one.
+		await this.#models3d().forgetThumb(this.#project(projectId), model);
 	}
 
 	commentModel(input: CommentModel) {
@@ -1130,9 +1151,8 @@ export class KubyxStudio implements Studio {
 		await plainly(this.#models3d().favor(this.#project(id), model, isOn));
 	}
 
-	async saveModelThumb(projectId: string, model: string, picture: string) {
-		const project = this.#project(projectId);
-		await plainly(this.#models3d().saveThumb(project, model, picture));
+	drawModelThumb(projectId: string, model: string) {
+		this.#models3d().thumbs.want(this.#project(projectId), model);
 	}
 
 	async workflows(projectId: string) {
@@ -1292,17 +1312,7 @@ export class KubyxStudio implements Studio {
 		].filter(Boolean);
 		// Whoever asked for the review doesn't wait for it anymore, also when somebody else gets the answer.
 		const asker = before.review?.threadId;
-		if (asker && asker !== threadId && this.#threads.has(asker)) {
-			const asking = await this.#open(asker);
-			if (this.#dropReview(asking, input.model)) {
-				if (asking.asking.length > 0) this.#showQuestion(asker, asking);
-				else {
-					// Without a message, so it doesn't read its whole conversation again for nothing.
-					asking.isAnswerDue = false;
-					this.#finish(asker, asking);
-				}
-			}
-		}
+		if (asker && asker !== threadId) await this.#stopAsking(asker, input.model);
 		const live = await this.#open(threadId);
 		const now = Date.now();
 		this.#put(threadId, live, {
@@ -1341,6 +1351,40 @@ export class KubyxStudio implements Studio {
 			pictures.found,
 		);
 		return { threadId };
+	}
+
+	/**
+	 * A Thread doesn't wait for a review of this model anymore, and its agent hears nothing about that: it would only read its
+	 * whole conversation again.
+	 */
+	async #stopAsking(threadId: string, modelId: string) {
+		if (!this.#threads.has(threadId)) return;
+		const live = await this.#open(threadId);
+		if (!this.#dropReview(live, modelId)) return;
+		if (live.asking.length > 0) this.#showQuestion(threadId, live);
+		else if (live.isAnswerDue) {
+			live.isAnswerDue = false;
+			this.#finish(threadId, live);
+		} else this.#setStatus(threadId, "working");
+	}
+
+	/** The user is done with every 3D model that waits for them. Nothing is approved, and comments stay. */
+	async putReviewsAside(projectId: string) {
+		const project = this.#project(projectId);
+		const { models } = this.#models3d();
+		const waiting = (await models.all(project)).filter(
+			({ model }) => model.review !== null,
+		);
+		for (const { id, model } of waiting) {
+			const asker = model.review?.threadId;
+			await plainly(
+				models.change(project, id, (one) => {
+					one.review = null;
+				}),
+			);
+			if (asker) await this.#stopAsking(asker, id);
+		}
+		return waiting.length;
 	}
 
 	/** Who made the model, for an agent that gets the comments instead of them. */
@@ -1680,6 +1724,50 @@ export class KubyxStudio implements Studio {
 	runUpdate(projectId: string, what: UpdateKind, signal: AbortSignal) {
 		if (!this.#roblox) throw noRoblox();
 		return this.#roblox.runUpdate(this.#project(projectId), what, signal);
+	}
+
+	async setOpenRouterKey(key: string) {
+		await plainly(this.#images.setKey(key));
+	}
+
+	imageModels() {
+		return this.#images.models(this.#signedIn.codex === true);
+	}
+
+	async imageCosts() {
+		// What's left on the key changes elsewhere too.
+		void this.#images.refreshKey();
+		return toCosts(this.#images.bills());
+	}
+
+	async *signInServer(
+		{
+			projectId,
+			provider,
+			name,
+		}: { projectId: string; provider: Provider; name: string },
+		signal: AbortSignal,
+	): AsyncGenerator<SignInEvent> {
+		const { path } = this.#project(projectId);
+		const agent = this.agents[provider];
+		if (!agent.signIn) throw refuse("This can’t be done from here.");
+		const url = Promise.withResolvers<string>();
+		const over = agent.signIn(path, name, url.resolve, signal).then(
+			() => null,
+			(error: Error) => error.message || "It didn’t work.",
+		);
+		const first = await Promise.race([url.promise, over.then(() => null)]);
+		if (first) yield { type: "url", url: first };
+		const problem = await over;
+		if (signal.aborted) return;
+		if (problem !== null) {
+			yield { type: "failed", detail: problem };
+			return;
+		}
+		// Agents that wait connect again with the new account.
+		await agent.reload?.(path).catch(() => {});
+		void this.#restartIdle();
+		yield { type: "done" };
 	}
 
 	async setRobloxKey(key: string) {
@@ -2756,6 +2844,11 @@ export class KubyxStudio implements Studio {
 
 	/** The agent asked without waiting. What the user chooses is sent to it as a message. */
 	#askLater(id: string, live: Live, questions: Question[]) {
+		const { origin, parentId } = this.#get(id);
+		if (origin === "delegate" && parentId && this.#threads.has(parentId)) {
+			this.#askLeader(id, parentId, live, questions);
+			return;
+		}
 		if (this.#rootOf(id).alone) {
 			this.#put(id, live, {
 				id: newId(),
@@ -2800,6 +2893,23 @@ export class KubyxStudio implements Studio {
 			},
 		});
 		this.#showQuestion(id, live);
+	}
+
+	/** A Delegate never holds the user up. The agent that gave it the task answers. */
+	#askLeader(id: string, parentId: string, live: Live, questions: Question[]) {
+		const at = Date.now();
+		this.#put(id, live, {
+			id: newId(),
+			kind: "step",
+			at,
+			endedAt: at,
+			status: "done",
+			action: { type: "ask", questions, isForAgent: true },
+		});
+		live.openQuestions.push(...questions);
+		// The answer may start it again, and then it reports once more.
+		this.#update(id, { owesReport: true });
+		void this.#tell(parentId, toDelegateQuestion(this.#get(id), questions));
 	}
 
 	#showQuestion(id: string, live: Live) {
@@ -2885,6 +2995,7 @@ export class KubyxStudio implements Studio {
 		const pictures: string[] = [];
 		for (const one of all) {
 			await this.store.deleteValue(contextKey(one));
+			await this.#images.forget(one);
 			this.#workflows.forgetThread(one);
 			const live = await this.#open(one);
 			clearTimeout(live.closing);
@@ -2943,7 +3054,9 @@ export class KubyxStudio implements Studio {
 			settings.disabledServers ||
 			settings.fastsh ||
 			settings.blender !== undefined ||
-			settings.autoFeedback !== undefined
+			settings.autoFeedback !== undefined ||
+			settings.images !== undefined ||
+			settings.emojis !== undefined
 		) {
 			void this.#restartIdle();
 		}
@@ -3024,6 +3137,7 @@ export class KubyxStudio implements Studio {
 			...(steered && live.session?.withdraw && { isUnread: true }),
 		});
 		this.#suggest(live, null);
+		live.openQuestions = [];
 		if (!steered) {
 			live.turnStartedAt = Date.now();
 			live.away = 0;
@@ -3092,7 +3206,8 @@ export class KubyxStudio implements Studio {
 			tools: this.#toolsFor(id, project),
 			language: this.#settings.language ?? "en",
 			...(this.#modelRoom && !isSync && { modelWay: wayOf(project) }),
-			character: role && kubyxPrompt(role),
+			character: role && kubyxPrompt(role, this.#settings.emojis),
+			isDelegate: thread.origin === "delegate",
 			...this.#serversFor(thread.provider, project),
 			memory: memory?.forAgent(project),
 			hasMemory: memory && (memory.isOn || memory.isUsedIn(project)),
@@ -3282,9 +3397,80 @@ export class KubyxStudio implements Studio {
 						),
 					)),
 			...(isSync ? [] : this.#modelTools(id, project)),
+			...(isSync || !this.#settings.images
+				? []
+				: imageTools(this.#imageHost(id, project))),
 			...(isSync ? [] : workflowTools(this.#workflows, project, id)),
 			...(this.memory?.toolsFor(project, id) ?? []),
 		];
+	}
+
+	#imageHost(id: string, project: Project): ImageToolHost {
+		const root = this.#rootOf(id).id;
+		return {
+			images: this.#images,
+			projectId: project.id,
+			folder: project.path,
+			threadId: root,
+			isDelegate: this.#get(id).origin !== "user",
+			isAlone: () => this.#rootOf(id).alone,
+			models: () => this.imageModels(),
+			standard: () => this.#settings.imageModel,
+			setStandard: (imageModel) => this.changeSettings({ imageModel }),
+			ask: async (wanted) => {
+				const answer = await this.#waitForUser(id, await this.#open(id), {
+					request: { type: "image-model", ...wanted },
+					canAlwaysAllow: false,
+				});
+				if (typeof answer === "string") return null;
+				const [model, always] = answer;
+				return model ? { model, isStandard: always === "always" } : null;
+			},
+			reference: async (name) => {
+				const found = await this.#findPicture([id, root], project, name);
+				const file = found && (await this.attachments.find(found.id));
+				const path = found && (await this.attachments.pathOf(found.id));
+				return file && path
+					? {
+							...found,
+							path,
+							mediaType: file.type,
+							data: file.data.toString("base64"),
+						}
+					: null;
+			},
+			keep: async (pictures) => {
+				const ids = await this.attachments.keep(pictures);
+				return Promise.all(
+					ids.map(async (id) => ({
+						id,
+						path: (await this.attachments.pathOf(id)) ?? "",
+					})),
+				);
+			},
+		};
+	}
+
+	/** One the user sent, one that was made here, or a file. */
+	async #findPicture(
+		threads: string[],
+		project: Project,
+		name: string,
+	): Promise<Attachment | null> {
+		const wanted = name.trim().replace(ATTACHMENT, "");
+		if (/^[\da-f]{8}-[\da-f-]{27}$/i.test(wanted)) {
+			return (await this.attachments.pathOf(wanted))
+				? { id: wanted, name: "Reference" }
+				: null;
+		}
+		for (const id of new Set(threads)) {
+			const { items } = await this.#open(id);
+			const sent = items
+				.flatMap((item) => (item.kind === "user" ? item.images : []))
+				.findLast((image) => image.name.toLowerCase() === wanted.toLowerCase());
+			if (sent) return sent;
+		}
+		return this.attachments.keepFile(resolve(project.path, wanted));
 	}
 
 	#besideHost(threadId: string, project: Project): BesideHost {
@@ -3871,10 +4057,14 @@ export class KubyxStudio implements Studio {
 				Promise.all(
 					this.#childrenOf(parentId)
 						.filter(({ origin }) => origin === "delegate")
-						.map(async (child) => ({
-							...child,
-							lastMessage: lastWordsOf(await this.#open(child.id)),
-						})),
+						.map(async (child) => {
+							const live = await this.#open(child.id);
+							return {
+								...child,
+								lastMessage: lastWordsOf(live),
+								asks: live.openQuestions,
+							};
+						}),
 				),
 		};
 	}
@@ -3890,6 +4080,7 @@ export class KubyxStudio implements Studio {
 			result,
 			lastWordsOf(childLive),
 			childLive.fromUser.splice(0),
+			childLive.openQuestions,
 		);
 		void this.#open(parentId).then(async (live) => {
 			this.#put(parentId, live, {
@@ -4073,6 +4264,9 @@ export class KubyxStudio implements Studio {
 		if (item.kind === "step" && item.action.type === "images") {
 			void this.#keepLooked(id, live, item);
 		}
+		if (item.kind === "step" && item.action.type === "picture") {
+			void this.#keepMade(id, live, item);
+		}
 	}
 
 	#tellEdit(
@@ -4116,6 +4310,32 @@ export class KubyxStudio implements Studio {
 		const now = live.items.find((one) => one.id === item.id);
 		if (now !== item || kept.length <= images.length) return;
 		this.#put(id, live, { ...item, action: { ...item.action, images: kept } });
+	}
+
+	/** Codex' own picture tool only says where its pictures are. */
+	async #keepMade(id: string, live: Live, item: StepItem) {
+		const { action, status } = item;
+		if (action.type !== "picture" || action.model !== CODEX_IMAGES) return;
+		if (status !== "done" || action.images || !action.files?.length) return;
+		const keep = async (files: string[] = []) =>
+			(
+				await Promise.all(files.map((file) => this.attachments.keepFile(file)))
+			).filter((one) => one !== null);
+		const [images, references] = await Promise.all([
+			keep(action.files),
+			keep(action.from),
+		]);
+		const now = live.items.find((one) => one.id === item.id);
+		if (now !== item || images.length === 0) return;
+		const { from: _, ...rest } = action;
+		this.#put(id, live, {
+			...item,
+			action: {
+				...rest,
+				images,
+				...(references.length > 0 && { references }),
+			},
+		});
 	}
 
 	/** Keeps a sub-agent's card up to date. */

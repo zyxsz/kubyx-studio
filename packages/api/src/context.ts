@@ -18,6 +18,8 @@ import type {
 	FavoriteModel,
 	Feedback,
 	FeedbackKind,
+	ImageCosts,
+	ImageModels,
 	Issue,
 	McpServer,
 	MemoryDraft,
@@ -47,6 +49,7 @@ import type {
 	SaveWorkflow,
 	Send,
 	Settings,
+	SignInEvent,
 	Skill,
 	SortModels,
 	StartThread,
@@ -156,6 +159,17 @@ export type Studio = {
 	skills(projectId: string, provider: Provider): Promise<Skill[]>;
 	/** The user's MCP servers, also those that are turned off. */
 	servers(projectId: string, provider: Provider): Promise<McpServer[]>;
+	/** Signs in to an MCP server, or to another account of it. Stops when nobody listens anymore. */
+	signInServer(
+		input: { projectId: string; provider: Provider; name: string },
+		signal: AbortSignal,
+	): AsyncIterable<SignInEvent>;
+	/** What can make pictures, with prices. */
+	imageModels(): Promise<ImageModels>;
+	/** What pictures cost so far. */
+	imageCosts(): Promise<ImageCosts>;
+	/** An empty key removes it. */
+	setOpenRouterKey(key: string): Promise<void>;
 	/** What could be better about the app. It only leaves this PC as a file. */
 	feedback(): Promise<Feedback>;
 	writeFeedback(kind: FeedbackKind, text: string): Promise<void>;
@@ -229,6 +243,8 @@ export type Studio = {
 	): Promise<void>;
 	/** Sends what the user thinks to the agent, and answers with its Thread. */
 	answerReview(input: AnswerReview): Promise<{ threadId: string }>;
+	/** No 3D model waits for the user anymore, and no agent hears about it. Says how many there were. */
+	putReviewsAside(projectId: string): Promise<number>;
 	/** Its files are gone, with every variant. The Blender files stay. */
 	deleteModel(projectId: string, model: string): Promise<void>;
 	/** Answers with the group’s id. */
@@ -239,12 +255,8 @@ export type Studio = {
 	/** Keeps the order the user put them in. */
 	sortModels(input: SortModels): Promise<void>;
 	favoriteModel(input: FavoriteModel): Promise<void>;
-	/** Keeps a small picture for the list. */
-	saveModelThumb(
-		projectId: string,
-		model: string,
-		picture: string,
-	): Promise<void>;
+	/** Somebody looks at this model in a list, so its small picture is drawn next. It doesn't wait for it. */
+	drawModelThumb(projectId: string, model: string): void;
 	/** How new models are made. With `learn`, an agent writes down how it was done until now, and its Thread is given back. */
 	chooseModelWay(
 		projectId: string,

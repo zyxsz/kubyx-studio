@@ -33,14 +33,15 @@ import { Avatar, HEIGHT } from "./avatar";
 import { StageLights } from "./light";
 import { paceOf } from "./pace";
 import { advance, type Clip, type Position, type Range } from "./playback";
-import type {
-	CameraSpot,
-	GameLight,
-	Point,
-	StageKind,
-	StageLight,
-	StageLook,
-	StageView,
+import {
+	type CameraSpot,
+	type GameLight,
+	LENS,
+	type Point,
+	type StageKind,
+	type StageLight,
+	type StageLook,
+	type StageView,
 } from "./shot";
 import { Walker } from "./walker";
 
@@ -164,7 +165,7 @@ export function groundOf({ min, max }: Box3) {
 export class ModelStage {
 	readonly #renderer: WebGLRenderer;
 	readonly #scene = new Scene();
-	readonly #camera = new PerspectiveCamera(38, 1, 0.05, 2000);
+	readonly #camera = new PerspectiveCamera(LENS, 1, 0.05, 2000);
 	readonly #controls: OrbitControls;
 	readonly #lights: StageLights;
 	readonly #holder = new Group();
@@ -257,10 +258,29 @@ export class ModelStage {
 	}
 
 	get camera(): CameraSpot {
+		const { position, fov, aspect } = this.#camera;
 		return {
-			position: toPoint(this.#camera.position),
-			target: toPoint(this.#controls.target),
+			position: toPoint(position),
+			// While somebody walks, the camera follows the player and not the controls.
+			target: toPoint(
+				this.#walker
+					? this.#camera
+							.getWorldDirection(new Vector3())
+							.multiplyScalar(10)
+							.add(position)
+					: this.#controls.target,
+			),
+			fov,
+			aspect: Math.round(aspect * 1000) / 1000,
 		};
+	}
+
+	/** How much it sees at once, in degrees from top to bottom. */
+	setLens(fov = LENS) {
+		if (this.#camera.fov === fov) return;
+		this.#camera.fov = fov;
+		this.#camera.updateProjectionMatrix();
+		this.redraw();
 	}
 
 	resize(width: number, height: number, density = 1) {
@@ -934,7 +954,7 @@ export class ModelStage {
 		this.#walker.dispose();
 		this.#walker = undefined;
 		this.#controls.enabled = true;
-		this.#camera.fov = 38;
+		this.#camera.fov = LENS;
 		this.#light();
 		// Above where it stood, so nobody loses the place.
 		this.#place({

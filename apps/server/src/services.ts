@@ -7,6 +7,7 @@ import { installed } from "@kubyx-studio/db/installed";
 import {
 	ClaudeSession,
 	claudeServers,
+	claudeSignIn,
 	claudeSkills,
 	claudeUsage,
 	discoverClaude,
@@ -66,6 +67,7 @@ export const studio: KubyxStudio = await KubyxStudio.open(
 			usage: claudeUsage,
 			skills: claudeSkills,
 			servers: claudeServers,
+			signIn: claudeSignIn,
 			history: (_folder, sessionId) => claudeHistory(sessionId),
 			tools: (_folder, sessionId) => claudeTools(sessionId),
 			fork: forkClaude,

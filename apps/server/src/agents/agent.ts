@@ -59,6 +59,10 @@ When you need a decision that only the user can make, ask it with request_user_i
 const NOT_ASKING = `
 When you need a decision that only the user can make, ask in your last message and end your turn.`;
 
+/** The user follows the main agent, and shouldn't have to answer for work they never handed out. */
+const ASKING_LEADER = `
+You can't ask the user anything. When you need a decision, it belongs to the agent that gave you this task: first do everything that can go on without it, then write the question into your last message, with the options and the one you'd choose, and end your turn. The answer comes as a message. This counts for every way of asking, also request_user_input, request_user_input_async and other tools you may have. What you can decide yourself and undo later, decide, and say so in your report.`;
+
 const TRAIL = `
 
 The user sees where you are without reading the conversation: your steps float beside it, joined by a path, and each shows its state. You keep them true with trail_update. It takes the place of any other list or plan tool you have, which the user can't see.
@@ -121,6 +125,12 @@ const MODELS = `
 The app has a 3D page, where the user watches models come together, turns them, plays their animations, walks through maps, compares variants, and comments on parts and frames. You build them in Blender or as a script, whichever the Project chose, and the model_ tools show them.
 - Before you make or change a 3D model, load the skill “3d” with kubyx_skill, and “animation” before you give one bones or movement.
 - Call model_start before you build anything, and model_show when there's something to see. Never send the user rendered pictures or videos of a model: they see it on the page, and model_review asks them about it.`;
+
+const IMAGES = `
+
+You can make pictures with image_generate: icons, thumbnails, textures, decals, concept art, references for 3D models.
+- Load the skill “images” with kubyx_skill before the first one. The user chooses in the app what makes them, and a model on OpenRouter costs their money for each picture, so make few and good ones.
+- When you have a picture tool of your own as well, use image_generate instead: the user chose what makes their pictures, and sees what they cost.`;
 
 /** Whoever talks about 3D models knows it from the first message on. */
 const wayText = (way: ModelWay | null) => `
@@ -194,9 +204,16 @@ export const instructionsFor = (
 		fastsh,
 		language = "en",
 		modelWay,
+		isDelegate,
 	}: Pick<
 		AgentOptions,
-		"tools" | "memory" | "character" | "fastsh" | "language" | "modelWay"
+		| "tools"
+		| "memory"
+		| "character"
+		| "fastsh"
+		| "language"
+		| "modelWay"
+		| "isDelegate"
 	>,
 	asksLater = false,
 ) =>
@@ -204,12 +221,13 @@ export const instructionsFor = (
 	INSTRUCTIONS +
 	languageText(language) +
 	(fastsh ? FASTSH : "") +
-	(tools.some(({ name }) => name === "ask_user")
-		? ASKING
-		: // Delegates ask the agent they work for.
-			asksLater && tools.some(({ name }) => name === "notify_user")
-			? ASKING_LATER
-			: NOT_ASKING) +
+	(isDelegate
+		? ASKING_LEADER
+		: tools.some(({ name }) => name === "ask_user")
+			? ASKING
+			: asksLater && tools.some(({ name }) => name === "notify_user")
+				? ASKING_LATER
+				: NOT_ASKING) +
 	describeRare(tools) +
 	(tools.some(({ name }) => name === "trail_update") ? TRAIL : "") +
 	(tools.some(({ name }) => name === "page_show") ? PAGES : "") +
@@ -224,6 +242,7 @@ export const instructionsFor = (
 	(!character && tools.some(({ name }) => name.startsWith("model_"))
 		? MODELS
 		: "") +
+	(tools.some(({ name }) => name === "image_generate") ? IMAGES : "") +
 	(modelWay !== undefined ? wayText(modelWay) : "") +
 	(tools.some(({ name }) => name === "app_feedback") ? FEEDBACK_ON_APP : "") +
 	(memory ? memoryText(memory) : "");
@@ -349,6 +368,8 @@ export type AgentOptions = AgentSettings & {
 	fastsh?: string | null;
 	/** Who it is and how it works, before what every agent is told. */
 	character?: string;
+	/** Another agent gave it its task, and answers its questions. */
+	isDelegate?: boolean;
 	/** Only writes a short text: no tools, and nothing from the user's own setup. */
 	isBare?: boolean;
 	/** Says what the user may want to write next, if the Provider can. */
@@ -410,6 +431,24 @@ export type AgentProvider = {
 	skills(folder: string): Promise<Skill[]>;
 	/** The MCP servers of the user's setup, whether or not the app uses them. */
 	servers?(folder: string): Promise<McpServer[]>;
+	/**
+	 * Signs in to one of them, or to another account. The user does that on the page that `onUrl` gets. Resolves when it's
+	 * done.
+	 */
+	signIn?(
+		folder: string,
+		name: string,
+		onUrl: (url: string) => void,
+		signal: AbortSignal,
+	): Promise<void>;
+	/** Makes one picture on the user's plan. */
+	picture?(wanted: {
+		folder: string;
+		prompt: string;
+		/** Files on this PC. */
+		references: string[];
+		signal: AbortSignal;
+	}): Promise<{ mediaType: string; data: string; prompt?: string }>;
 	/** What it kept about a conversation, or null when it's gone. */
 	history?(folder: string, sessionId: string): Promise<History | null>;
 	/** What the agent of a conversation can use, besides the app's own tools. */

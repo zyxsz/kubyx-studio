@@ -191,3 +191,8 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 - 2026-12-26: A message the agent hasn't read has "Send now" as a word, not an icon, because it's looked for when something seems stuck.
 - 2026-12-26: Pictures have one menu everywhere, on a right click: copy, copy the path, save, show the folder. In full size, Copy and Save are buttons. Cards that have a menu of their own keep it. The user's request.
 - 2026-12-26: Two sounds, one family: finished ends on rest, and needs-you lifts like a question. They play also while the app is in front, and Windows' own notification is silent then. The user's request.
+- 2026-12-27: What makes the pictures of a Thread is chosen in a strip above the message box, like a question, with the price on the right of each model. The recommended one stands first and is chosen already. Without a key, it leads to the settings. The user's request.
+- 2026-12-27: A step that made a picture is open from the start: the picture, then the model, its settings and the cost in one quiet line, the prompt, and what it was made from. The user's request.
+- 2026-12-27: Questions of a Delegate never reach the user. They go to the agent that started it, and only show as a step in its Thread. An OK for an action still comes from the user, because no agent may give another one more rights. The user's rule.
+- 2026-12-27: Small pictures of 3D models are never drawn in the app's own window. The hidden browser does it, for what's in view first.
+- 2026-12-27: A right click on 3D in the rail marks all models that wait for the user as done. Nothing is approved, comments stay, and no agent is told. The user's request.

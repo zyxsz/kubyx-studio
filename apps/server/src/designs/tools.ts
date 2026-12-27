@@ -120,7 +120,7 @@ const named = ({
 	`${id ?? name}${page === undefined ? "" : ` (on ${[page].flat().join(", ")})`}`;
 
 function describeLook(design: string, look: Look) {
-	const { info, shots, problems, notes, guessed } = look;
+	const { info, shots, problems, notes, guessed, lost } = look;
 	const stepping = [...new Set(shots.flatMap((shot) => shot.stepping))].slice(
 		0,
 		12,
@@ -158,6 +158,7 @@ function describeLook(design: string, look: Look) {
 			.map(({ wanted, events, isEmpty }, index) => {
 				const about = [
 					designDevices[wanted.device ?? "pc"].name,
+					wanted.window && `${wanted.window.width} × ${wanted.window.height}`,
 					wanted.variant && `variant ${wanted.variant}`,
 					wanted.page,
 					wanted.situation,
@@ -175,6 +176,8 @@ function describeLook(design: string, look: Look) {
 				.slice(0, 25)
 				.map((note) => `- ${note.split("\n")[0]}`)
 				.join("\n")}`,
+		lost.length > 0 &&
+			`**These pictures didn't load,** and show as pink stripes or not at all: ${lost.slice(0, 20).join(", ")}. An uploaded one may belong to someone else. A file needs its path from the Project's folder, and has to be PNG, JPEG or WebP.`,
 		guessed.length > 0 &&
 			`Nobody knows the real size of these pictures, so they may be cut wrong: ${guessed.slice(0, 20).join(", ")}. Measure them once with design_pictures.`,
 	]
@@ -259,6 +262,15 @@ export function designTools(
 						z.object({
 							variant: z.string().max(61).optional(),
 							device: z.enum(devices).optional().describe("PC if left out."),
+							window: z
+								.object({
+									width: z.number().int().min(320).max(5120),
+									height: z.number().int().min(240).max(2880),
+								})
+								.optional()
+								.describe(
+									"The exact size of the game's window in pixels, such as 2560 × 1080. The device then only says whether it's touch.",
+								),
 							page: z
 								.string()
 								.max(200)

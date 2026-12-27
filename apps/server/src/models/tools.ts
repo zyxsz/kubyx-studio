@@ -158,6 +158,24 @@ export function describeCamera({ position, target }: ModelComment["camera"]) {
 	return `from ${side}${height > 25 ? ", from above" : height < -10 ? ", from below" : ""}`;
 }
 
+/** Exact enough to put a camera of one's own in the same place. */
+function describeLens(
+	{ position, target, fov, aspect }: ModelComment["camera"],
+	way: ModelWay | null,
+	source: string,
+) {
+	return `camera ${describePoint(position, way, source)}, looking at the point ${describePoint(
+		target,
+		way,
+		source,
+	)
+		.replace(/^at /, "")
+		.replace(
+			/ \(X, Y up.*$/,
+			"",
+		)}${fov ? `, perspective with a vertical field of view of ${Math.round(fov * 10) / 10}°` : ""}${aspect ? `, view ${aspect.toFixed(2)}:1` : ""}`;
+}
+
 export function describeComment(
 	comment: ModelComment,
 	index: number,
@@ -186,10 +204,14 @@ export function describeComment(
 		]
 			.filter(Boolean)
 			.join(", ")}`,
+		!comment.isDone &&
+			`   ${describeLens(comment.camera, wayOfFile(variant?.source ?? ""), variant?.source ?? "")}`,
 		comment.isDone
 			? `   Done.${comment.note ? ` ${comment.note}` : ""}`
-			: `   id: ${comment.id}`,
-	].join("\n");
+			: `   id: ${comment.id}. model_look with \`comment\` shows it from the same view.`,
+	]
+		.filter(Boolean)
+		.join("\n");
 }
 
 function describeVariant(
@@ -512,8 +534,7 @@ export function modelTools(
 		defineTool({
 			name: "model_show",
 			rare: "shows a finished 3D model with its variants and animations in the app, from a Blender file or a script",
-			description:
-				"Shows the model on the 3D page, with every variant and animation. It opens the saved file in a Blender of its own, which takes from a few seconds to a few minutes, or runs your script, which takes seconds. The user sees a progress bar. Put all variants into one call. Ones you don't name stay as they are. Gives back sizes, triangles, frames, and what Roblox can't use.",
+			description: `Shows the model on the 3D page, with every variant and animation. It opens the saved file in a Blender of its own, which takes from a few seconds to a few minutes, or runs your script, which takes seconds. The user sees a progress bar. Put all variants into one call, up to ${MOST_VARIANTS}, and the rest into another one: each call adds to what's there, and variants you don't name stay as they are. Gives back sizes, triangles, frames, and what Roblox can't use.`,
 			input: {
 				model,
 				variants: z
@@ -545,6 +566,14 @@ export function modelTools(
 							title: line(40).optional(),
 							about: z.string().trim().max(200).optional(),
 							loops: z.boolean().optional(),
+							fps: z
+								.number()
+								.min(1)
+								.max(240)
+								.optional()
+								.describe(
+									"Only for a finished .glb whose frames come out numbered wrong. Usually the app reads it from `extras.fps` of the animation, or from keys that lie evenly.",
+								),
 							speed: z
 								.number()
 								.min(0)
@@ -703,6 +732,13 @@ export function modelTools(
 							view: z
 								.enum(["corner", "front", "side", "back", "top"])
 								.optional(),
+							comment: z
+								.string()
+								.max(100)
+								.optional()
+								.describe(
+									"The id of a comment: the same camera, animation and frame as when the user wrote it, to compare before and after. Instead of `view`.",
+								),
 							animation: line(200).optional(),
 							frames: z
 								.array(z.number())
@@ -759,11 +795,29 @@ export function modelTools(
 				}
 				const wanted = shots.map(
 					({
-						animation,
-						frames = [],
-						view,
+						comment: commentId,
+						animation: named,
+						frames: asked = [],
+						view: side,
 						...rest
 					}): Omit<LookShot, "url"> => {
+						const comment =
+							commentId === undefined
+								? undefined
+								: known.comments.find(({ id }) => id === commentId);
+						if (commentId !== undefined && !comment) {
+							throw new Error(
+								`It has no comment “${commentId}”. Look at model_comments.`,
+							);
+						}
+						const view = comment?.camera ?? side;
+						// The animation may have been renamed since then.
+						const then = findClip(found.clips, comment?.clip ?? undefined);
+						const animation = named ?? then?.name;
+						const frames =
+							asked.length === 0 && !named && comment?.frame != null && then
+								? [Math.round(comment.frame)]
+								: asked;
 						const clip = findClip(found.clips, animation);
 						if (animation && !clip) {
 							throw new Error(
@@ -784,7 +838,11 @@ export function modelTools(
 								),
 							}),
 							width: 960,
-							height: 660,
+							height: comment?.camera.aspect
+								? Math.round(
+										960 / Math.min(4, Math.max(0.6, comment.camera.aspect)),
+									)
+								: 660,
 						};
 					},
 				);
@@ -793,7 +851,7 @@ export function modelTools(
 					text: `“${known.title}”, variant \`${found.id}\`:\n${wanted
 						.map(
 							({ view = "corner", clip, frames }, index) =>
-								`Picture ${index + 1}: ${view}${clip ? `, ${clip}, ${frames && frames.length > 1 ? "frames" : "frame"} ${frames?.map(({ name }) => name).join(", ")}` : ""}`,
+								`Picture ${index + 1}: ${typeof view === "string" ? view : "the view of the comment"}${clip ? `, ${clip}, ${frames && frames.length > 1 ? "frames" : "frame"} ${frames?.map(({ name }) => name).join(", ")}` : ""}`,
 						)
 						.join("\n")}`,
 					pictures,

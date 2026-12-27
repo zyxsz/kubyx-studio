@@ -2,6 +2,7 @@ import {
 	efforts,
 	type Model,
 	type Provider,
+	type Question,
 	type Thread,
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
@@ -28,7 +29,7 @@ export type DelegateHost = {
 	message(id: string, text: string, title?: string): Promise<void>;
 	stop(id: string): Promise<void>;
 	/** Its Delegates, with the last thing each one said. */
-	list(): Promise<(Thread & { lastMessage: string })[]>;
+	list(): Promise<(Thread & { lastMessage: string; asks: Question[] })[]>;
 };
 
 const providerNames: Record<Provider, string> = {
@@ -159,12 +160,22 @@ ${describe(host.models())}`,
 			run: async () =>
 				JSON.stringify(
 					(await host.list()).map(
-						({ id, title, model, status, reason, lastMessage }) => ({
+						({ id, title, model, status, reason, lastMessage, asks }) => ({
 							delegate_id: id,
 							title,
 							model,
 							status:
-								reason === "limit" ? "waiting for its usage limit" : status,
+								reason === "limit"
+									? "waiting for its usage limit"
+									: asks.length > 0 && status !== "working"
+										? "waiting for your answer"
+										: status,
+							...(asks.length > 0 && {
+								asks_you: asks.map(({ question, options }) => ({
+									question,
+									options: options.map(({ label }) => label),
+								})),
+							}),
 							last_message: lastMessage,
 						}),
 					),
@@ -187,6 +198,26 @@ ${describe(host.models())}`,
 export const clock = (at = new Date()) =>
 	`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
 
+/** What the agent that started a Delegate reads when that one asks something. */
+export const toDelegateQuestion = (
+	{ id, title }: Thread,
+	questions: Question[],
+) =>
+	`[From Kubyx Studio, not the user, at ${clock()}] Your Delegate "${title}" (${id}) asks you:
+
+${questions
+	.map(({ question, options }) =>
+		[
+			question,
+			...options.map(
+				({ label, detail }) => `- ${label}${detail ? `: ${detail}` : ""}`,
+			),
+		].join("\n"),
+	)
+	.join("\n\n")}
+
+Answer now with message_delegate. It's yours to decide, from what you know about the task and the user. An option may ask for more than its task allows, such as changing something outside of its folder or that others use: say no to that, unless the user already allowed it. Only when nobody but the user can decide, ask them yourself, and pass the answer on.`;
+
 /** What the agent that started a Delegate reads once it's over. */
 export const toReport = (
 	{ id, title }: Thread,
@@ -194,10 +225,15 @@ export const toReport = (
 	lastMessage: string,
 	/** What the user wrote to it directly. The agent that started it hasn't seen that. */
 	fromUser: string[] = [],
+	/** What it asked, and nobody answered yet. */
+	open: Question[] = [],
 ) =>
 	`[From Kubyx Studio, not the user, at ${clock()}] Your Delegate "${title}" (${id}) ${
 		{
-			done: "is done",
+			done:
+				open.length > 0
+					? `ended its turn and waits for your answer to: ${open.map(({ question }) => `“${question}”`).join(" ")} Answer with message_delegate`
+					: "is done",
 			failed: "ran into a problem and stopped",
 			stopped: "was stopped by the user",
 		}[result]

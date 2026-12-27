@@ -5,7 +5,6 @@ import {
 	mkdir,
 	readdir,
 	readFile,
-	rename,
 	rm,
 	stat,
 	writeFile,
@@ -24,6 +23,7 @@ import {
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { FOLDER } from "../shared/folders";
+import { replaceFile } from "../shared/replace";
 import { fromFile, toFile } from "../shared/sections";
 
 // A Design is a folder in the Project: `design.luau` with what can be set, one file for each variant, and `design.json` with
@@ -136,7 +136,7 @@ const readText = (path: string) => readFile(path, "utf8").catch(() => null);
 export async function writeWhole(path: string, content: string | Uint8Array) {
 	await mkdir(dirname(path), { recursive: true });
 	await writeFile(`${path}.tmp`, content);
-	await rename(`${path}.tmp`, path);
+	await replaceFile(`${path}.tmp`, path);
 }
 
 const nameOf = (file: string) => file.replace(/\.luau$/, "");

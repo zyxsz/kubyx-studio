@@ -516,7 +516,9 @@ function Viewer({
 	);
 	const [range, setRange] = React.useState<Range | null>(null);
 	const [walk, setWalk] = React.useState<"off" | "on" | "paused">("off");
-	const [isMarking, setIsMarking] = React.useState(false);
+	/** What the next click or box is for: a part to comment on, or a photo of the view. */
+	const [marking, setMarking] = React.useState<"part" | "photo" | null>(null);
+	const isMarking = marking !== null;
 	const [box, setBox] = React.useState<Box | null>(null);
 	const [note, setNote] = React.useState<Note | null>(null);
 	const [shownComment, setShownComment] = React.useState<string | null>(null);
@@ -849,7 +851,23 @@ function Viewer({
 			? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 			: at;
 		setNote({ at, box, picked: stage.pick(middle.x, middle.y) });
-		setIsMarking(false);
+		setMarking(null);
+		setBox(null);
+	};
+	const wholeView = (): Box => ({
+		x: 0,
+		y: 0,
+		width: frame.current?.clientWidth ?? 0,
+		height: frame.current?.clientHeight ?? 0,
+	});
+	/** Everything stands still, and the user chooses how much of the view belongs to the picture. */
+	const takePhoto = () => {
+		if (!stage || !isLoaded) return;
+		if (walk === "on") {
+			stage.pauseWalk();
+			setWalk("paused");
+		}
+		setMarking((now) => (now === "photo" ? null : "photo"));
 		setBox(null);
 	};
 	/** The user wants something changed about an animation. It stops there, and waits for the words. */
@@ -864,7 +882,7 @@ function Viewer({
 			stage.seek(name, 0);
 		}
 		setIsPlaying(false);
-		setIsMarking(false);
+		setMarking(null);
 		setNote({
 			at: {
 				x: (frame.current?.clientWidth ?? 400) / 2 - 144,
@@ -935,7 +953,7 @@ function Viewer({
 	};
 	const startWalk = () => {
 		setNote(null);
-		setIsMarking(false);
+		setMarking(null);
 		setWalk("on");
 		stage?.startWalk();
 	};
@@ -956,17 +974,27 @@ function Viewer({
 			x: (frame.current?.clientWidth ?? 0) / 2,
 			y: (frame.current?.clientHeight ?? 0) / 2,
 		};
-		if (key === "F2" || key === "F3") {
+		if (key === "F2") {
 			event.preventDefault();
 			// While walking, there's no mouse to click with.
 			if (walk === "on") startNote(middle, null);
-			else if (!note) setIsMarking((value) => !value);
+			else if (!note) setMarking((now) => (now === "part" ? null : "part"));
+			return;
+		}
+		if (key === "F3") {
+			event.preventDefault();
+			if (!note && !repeat) takePhoto();
+			return;
+		}
+		if (key === "Enter" && marking === "photo") {
+			event.preventDefault();
+			startNote(middle, wholeView());
 			return;
 		}
 		if (walk === "on") return;
 		if (key === "Escape") {
 			if (note) setNote(null);
-			else if (isMarking) setIsMarking(false);
+			else if (isMarking) setMarking(null);
 			else if (walk === "paused") leaveWalk();
 			else if (lock.length > 0) changeLock([]);
 			else return;
@@ -1051,7 +1079,11 @@ function Viewer({
 								const at = placeOf(event);
 								from.current = null;
 								const isBox = drawn && drawn.width > 12 && drawn.height > 12;
-								startNote(at, isBox ? drawn : null);
+								// Without a box, a photo has all of it.
+								startNote(
+									at,
+									isBox ? drawn : marking === "photo" ? wholeView() : null,
+								);
 							}}
 						>
 							{box && (
@@ -1298,8 +1330,14 @@ function Viewer({
 								{problem}
 							</motion.p>
 						)}
-						{isMarking && !box && (
+						{marking === "part" && !box && (
 							<Hint key="marking">Click a part, or drag a box around it</Hint>
+						)}
+						{marking === "photo" && !box && (
+							<Hint key="photo">
+								Drag a box for a part of it <Kbd>Enter</Kbd> all of it{" "}
+								<Kbd>Esc</Kbd> cancel
+							</Hint>
 						)}
 						{walk === "on" && (
 							<Hint key="walking" isQuiet>
@@ -1307,14 +1345,15 @@ function Viewer({
 								<Kbd>A</Kbd>
 								<Kbd>S</Kbd>
 								<Kbd>D</Kbd> walk <Kbd>Space</Kbd> jump <Kbd>Shift</Kbd> faster{" "}
-								<Kbd>F2</Kbd> comment <Kbd>Esc</Kbd> mouse
+								<Kbd>F2</Kbd> comment <Kbd>F3</Kbd> photo and comment{" "}
+								<Kbd>Esc</Kbd> mouse
 							</Hint>
 						)}
 					</AnimatePresence>
 					{walk === "on" && (
 						<span className="pointer-events-none absolute top-1/2 left-1/2 size-1.5 -translate-1/2 rounded-full bg-white/80 shadow-[0_0_0_1px_rgb(0_0_0/40%)]" />
 					)}
-					{walk === "paused" && !note && (
+					{walk === "paused" && !note && !isMarking && (
 						<div className="absolute inset-0 grid place-items-center bg-black/35">
 							<motion.div
 								initial={{ opacity: 0, scale: 0.97 }}
@@ -1338,6 +1377,9 @@ function Viewer({
 								>
 									Comment
 								</Button>
+								<Button variant="secondary" onClick={takePhoto}>
+									Photo
+								</Button>
 								<Button onClick={startWalk}>Go on</Button>
 							</motion.div>
 						</div>
@@ -1349,7 +1391,10 @@ function Viewer({
 					)}
 					{!isWalking && clips.length === 0 && (
 						<div className="absolute inset-x-0 bottom-5 flex justify-center gap-2">
-							<CommentButton isOn={isMarking} onChange={setIsMarking} />
+							<CommentButton
+								isOn={marking === "part"}
+								onChange={(isOn) => setMarking(isOn ? "part" : null)}
+							/>
 							{kind === "map" && (
 								<Button size="lg" disabled={!isLoaded} onClick={startWalk}>
 									<Icon icon={WalkIcon} />
@@ -1389,7 +1434,10 @@ function Viewer({
 						onLock={changeLock}
 						onSpeed={setSpeed}
 					>
-						<CommentButton isOn={isMarking} onChange={setIsMarking} />
+						<CommentButton
+							isOn={marking === "part"}
+							onChange={(isOn) => setMarking(isOn ? "part" : null)}
+						/>
 						{kind === "map" && (
 							<Button disabled={!isLoaded} onClick={startWalk}>
 								<Icon icon={WalkIcon} size={14} />

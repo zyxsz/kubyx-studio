@@ -1,4 +1,8 @@
-import type { StepAction, StepStatus } from "@kubyx-studio/api/contract";
+import {
+	CODEX_IMAGES,
+	type StepAction,
+	type StepStatus,
+} from "@kubyx-studio/api/contract";
 import { shortPath, toRead } from "../files";
 import { toAppAction, withAppResult } from "./app-tools";
 import { MAX_OUTPUT, MAX_PATCH, toAction, toPatch } from "./claude-steps";
@@ -55,7 +59,16 @@ export type CodexItem = { id: string } & (
 			action?: { url?: string | null } | null;
 	  }
 	| { type: "imageView"; path: string }
-	| { type: "imageGeneration" }
+	| {
+			type: "imageGeneration";
+			status: string;
+			/** The picture itself, as Base64. */
+			result?: string;
+			revisedPrompt?: string | null;
+			savedPath?: string;
+			inputImages?: { path: string }[];
+			failure?: { type: string; resetsAt: number | null } | null;
+	  }
 	| { type: "contextCompaction" }
 	| {
 			type: "subAgentActivity";
@@ -206,11 +219,28 @@ export function toSteps(item: CodexItem, folder: string): Step[] {
 		case "imageView":
 			return step(toRead([shortPath(folder, item.path)]));
 		case "imageGeneration":
-			return step({ type: "tool", name: "image_generation" });
+			return step({
+				type: "picture",
+				tool: "generate",
+				about: "",
+				model: CODEX_IMAGES,
+				...(item.revisedPrompt && { prompt: item.revisedPrompt }),
+				...(item.savedPath && { files: [item.savedPath] }),
+				...(item.inputImages?.length && {
+					from: item.inputImages.map(({ path }) => path),
+				}),
+			});
 		default:
 			return [];
 	}
 }
+
+export const pictureProblem = ({
+	failure,
+}: Extract<CodexItem, { type: "imageGeneration" }>) =>
+	failure?.type === "usageLimitExceeded"
+		? `Codex’ limit for pictures is used up.${failure.resetsAt ? ` It starts again ${new Date(failure.resetsAt * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}`
+		: "Codex couldn’t make this picture.";
 
 /** How an item that's over went, and what to say when it went wrong. */
 export function toResult(item: CodexItem): {
@@ -218,6 +248,11 @@ export function toResult(item: CodexItem): {
 	error?: string;
 } {
 	if (!("status" in item)) return { status: "done" };
+	if (item.type === "imageGeneration") {
+		return item.failure || item.status === "failed"
+			? { status: "failed", error: pictureProblem(item) }
+			: { status: "done" };
+	}
 	if (item.status === "declined") return { status: "skipped" };
 	if (item.status !== "failed") return { status: "done" };
 	const error =

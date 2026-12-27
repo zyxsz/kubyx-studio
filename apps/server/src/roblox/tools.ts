@@ -153,7 +153,7 @@ export function studioTools(host: StudioHost): AgentTool[] {
 		.string()
 		.optional()
 		.describe(
-			"A place's name, or the path of a place file. Leave it out for the one you used last, or the start place.",
+			"A place's name, or the path of a place file. Of files, only copies made with studio_copy get the Project's scripts by Rojo. Leave it out for the one you used last, or the start place.",
 		);
 	const mayChange = async (tool: StudioTool, input: string) => {
 		if (host.accessMode() === "ask") await host.ask(toolName(tool), input);
@@ -548,7 +548,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			name: toolName("reopen"),
 			rare: "closes a place and opens it again, with its plugins and Rojo",
 			description:
-				"Closes the Studio of a place, opens the place again and connects Rojo. For a plugin you just installed, or when Studio behaves strangely. Local copies work too. Nothing else is needed after a crash or when Studio sleeps: the other tools open it by themselves. Never open or close places another way.",
+				"Closes the Studio of a place, opens the place again and connects Rojo, or says why it didn't. For a plugin you just installed, or when Studio behaves strangely. Local copies work too. Nothing else is needed after a crash or when Studio sleeps: the other tools open it by themselves. Never open or close places another way.",
 			input: {
 				place,
 				discard: z

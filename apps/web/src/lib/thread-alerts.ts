@@ -94,7 +94,8 @@ export function useThreadAlerts() {
 			return notifyUser({
 				title,
 				line:
-					found?.approval?.request.type === "question"
+					found?.approval?.request.type === "question" ||
+					found?.approval?.request.type === "image-model"
 						? "Has a question for you"
 						: "Needs your OK",
 				text: found?.approval

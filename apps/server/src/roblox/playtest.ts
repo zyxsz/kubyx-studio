@@ -29,6 +29,10 @@ export const pictureInput = {
 	look_at: point.optional().describe("…looking at x, y, z."),
 };
 
+/** Waits that only guess. In the end they cost more than everything else in a playtest. */
+const FIXED_WAIT = 8;
+const FIXED_WAITS = 16;
+
 export const stepInput = z.object({
 	do: z.enum(["walk", "press", "type", "click", "wait", "run", "picture"]),
 	to: z
@@ -38,7 +42,9 @@ export const stepInput = z.object({
 	key: z
 		.string()
 		.optional()
-		.describe('press: such as "E", "Space" or "W". Digits are "One", "Two"…'),
+		.describe(
+			'press: such as "E", "Space" or "W". Digits are "One", "Two"… "Escape" also opens Roblox\'s own menu, which the app then closes again.',
+		),
 	text: z.string().optional().describe("type: into the focused text box."),
 	on: z
 		.string()
@@ -52,7 +58,7 @@ export const stepInput = z.object({
 		.max(600)
 		.optional()
 		.describe(
-			"wait: with until or output, at most how long (20). Without them, how long, up to 8. press and click: hold it this long.",
+			`wait: with until or output, at most how long (20). Without them, how long: up to ${FIXED_WAIT} for one, and up to ${FIXED_WAITS} for all such waits of the call together. press and click: hold it this long.`,
 		),
 	until: z
 		.string()
@@ -366,10 +372,25 @@ async function runStep(
 			const key = need(step.key, "key");
 			const key_code = /^[a-z]$/.test(key) ? key.toUpperCase() : key;
 			if (!hold) {
-				await ask("user_keyboard_input", {
-					actions: [{ action: "keyPress", key_code }],
-				});
-				return `pressed ${key}`;
+				const press = () =>
+					ask("user_keyboard_input", {
+						actions: [{ action: "keyPress", key_code }],
+					});
+				await press();
+				if (key_code !== "Escape") return `pressed ${key}`;
+				// No picture shows it, and it swallows every key after this one.
+				const isMenuOpen = async () => {
+					await pause(400);
+					const said = await ask("execute_luau", {
+						code: 'return tostring(game:GetService("GuiService").MenuIsOpen)',
+					}).catch(() => "");
+					return /\btrue\b/.test(said);
+				};
+				if (!(await isMenuOpen())) return `pressed ${key}`;
+				await press();
+				return (await isMenuOpen())
+					? `pressed ${key}. It also opened Roblox's own menu, which isn't in pictures and swallows other keys, and that didn't close again`
+					: `pressed ${key}. It also opened Roblox's own menu, so that was closed again`;
 			}
 			// Studio lets go of every key when a call ends, and one wait can't be longer than ten seconds.
 			const waits = Array.from(
@@ -513,10 +534,6 @@ const argsOf = ({ args }: PlaytestStep) =>
 	args
 		? `local args = game:GetService("HttpService"):JSONDecode(${quote(JSON.stringify(args))}) `
 		: "";
-
-/** Waits that only guess. In the end they cost more than everything else in a playtest. */
-const FIXED_WAIT = 8;
-const FIXED_WAITS = 16;
 
 export function checkWaits(steps: PlaytestStep[]) {
 	const fixed = steps.filter(

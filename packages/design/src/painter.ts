@@ -218,6 +218,11 @@ let base = "";
 
 /** Where pictures come from. Another address forgets the ones that couldn't be loaded. */
 export function setPictures(next: string) {
+	// Files of the Project change while somebody draws them.
+	for (const id of [...pictures.keys()].filter(isFile)) {
+		pictures.delete(id);
+		waiting.delete(id);
+	}
 	if (base === next) return;
 	base = next;
 	for (const [id, known] of pictures) {
@@ -227,7 +232,13 @@ export function setPictures(next: string) {
 	}
 }
 
-const idOf = (content: string) => /(\d{5,})/.exec(content)?.[1] ?? "";
+/** Art that isn't uploaded yet, by its path in the Project. */
+const isFile = (content: string) =>
+	/\.(png|jpe?g|webp)$/i.test(content) && !/^[a-z]+:/i.test(content);
+const idOf = (content: string) =>
+	isFile(content)
+		? content.replaceAll("\\", "/").replace(/^(\.?\/)+/, "")
+		: (/(\d{5,})/.exec(content)?.[1] ?? "");
 
 function canvasOf(width: number, height: number) {
 	const canvas = document.createElement("canvas");
@@ -239,7 +250,11 @@ function canvasOf(width: number, height: number) {
 }
 
 async function load(id: string): Promise<Picture | null> {
-	const answer = await fetch(`${base}picture/${id}`).catch(() => null);
+	const answer = await fetch(
+		isFile(id)
+			? `${base}image?path=${encodeURIComponent(id)}`
+			: `${base}picture/${id}`,
+	).catch(() => null);
 	if (!answer?.ok) return null;
 	const blob = await answer.blob();
 	const bitmap = await createImageBitmap(blob);
@@ -286,6 +301,19 @@ export function picture(content: string): Promise<Picture | null> {
 
 /** Pictures that are on their way. */
 export const isLoadingPictures = () => waiting.size > pictures.size;
+
+/** Pictures on screen that nobody could load, as the Design names them. */
+export const lostPictures = ({ nodes }: Painter) => [
+	...new Set(
+		[...nodes.values()].flatMap(({ look }) => {
+			const content = look?.img?.id;
+			// Roblox's own textures are never here.
+			if (!content || content.startsWith("rbxasset://")) return [];
+			const id = idOf(content);
+			return !id || pictures.get(id) === null ? [content] : [];
+		}),
+	),
+];
 
 /** Pictures whose size is a guess, and where that shows: cut from a sheet, or stretched from the middle. */
 export const guessedPictures = ({ nodes }: Painter) => [

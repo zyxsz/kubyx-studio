@@ -334,7 +334,10 @@ export function Shell({
 	});
 	appActions.current.newThread = () => void goToNew();
 	appActions.current.openSettings = () => setIsInSettings(true);
-	useAskedSettings(() => setIsInSettings(true));
+	useAskedSettings((asked) => {
+		if (asked) setSettingsPage(asked);
+		setIsInSettings(true);
+	});
 
 	return (
 		<PanelProvider value={panel}>

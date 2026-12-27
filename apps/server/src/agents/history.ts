@@ -141,6 +141,12 @@ function toCall(action: StepAction): {
 				input: action.about,
 				output: action.text,
 			};
+		case "picture":
+			return {
+				name: `image_${action.tool}`,
+				input: action.prompt ?? action.about,
+				output: action.files?.join("\n") ?? action.text,
+			};
 		case "issue":
 			return {
 				name: `issue_${action.tool}`,

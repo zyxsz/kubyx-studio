@@ -496,9 +496,9 @@ export class Roblox {
 			reopen: async (wanted, isDiscarding) => {
 				const target = this.#find(project, threadId, wanted);
 				await this.#studios.reopen(threadId, target, isDiscarding);
-				const problem = this.#warnings.get(target.name) ?? null;
+				const problem = this.#warnings.get(target.name);
 				this.#warnings.delete(target.name);
-				return problem;
+				return problem ?? this.#whyNotSynced(target);
 			},
 			close: async (wanted, isDiscarding) => {
 				const target = this.#find(project, threadId, wanted);
@@ -578,6 +578,19 @@ export class Roblox {
 		return `Studio asks something in the hidden window of ${target.name}${title ? `: “${title}”` : ""}. It may change the place, so don't answer it yourself. Tell the user, and bring it to them with studio_show when they're ready. Until then, some things in this Studio may not work.`;
 	}
 
+	/** Why the scripts in a place aren't the Project's, or null when they are. */
+	#whyNotSynced({ kind, name, rojo, ...target }: Target) {
+		if (rojo && this.#studios.connectedTo(rojo).includes(name)) return null;
+		if (!rojo) {
+			return kind === "file"
+				? "Rojo isn't connected, because there's no default.project.json beside the file: its scripts are the ones saved in it."
+				: null;
+		}
+		return kind === "file" && !("isCopy" in target && target.isCopy)
+			? "Rojo isn't connected, though there's a Rojo project beside the file: its scripts are the ones saved in it, not the Project's newest. The app only syncs into files it copied itself, so it never changes one of the user's. For a copy to work in, use studio_copy. Otherwise build the file again with Rojo."
+			: "Rojo isn't connected, so its scripts may be old. Look at the Studios page, or call this again in a moment.";
+	}
+
 	/** Told once: in a place file, scripts don't change together with the Project's files. */
 	#aboutFile(threadId: string, target: Target) {
 		const { kind, rojo, name } = target;
@@ -585,7 +598,7 @@ export class Roblox {
 		if (kind !== "file" || !rojo || this.#toldAboutFiles.has(key)) return;
 		this.#toldAboutFiles.add(key);
 		if (this.#studios.connectedTo(rojo).includes(name)) return;
-		return "This place is a local file, so Rojo isn't connected: its scripts are the ones in the file, not the Project's newest. Build the file again with Rojo, or ask the user to connect Rojo on the Studios page.";
+		return "This place is a local file, so Rojo isn't connected: its scripts are the ones in the file, not the Project's newest. Only copies made with studio_copy are synced. Otherwise build the file again with Rojo, or ask the user to connect Rojo on the Studios page.";
 	}
 
 	/** Runs Luau that only looks, in the place an agent used last or the start place. It asks nobody, so it must change nothing. */
@@ -690,9 +703,11 @@ export class Roblox {
 		if (/\.rbxlx?$/.test(name)) {
 			// Such as a test copy an agent just built.
 			const path = isAbsolute(wanted) ? wanted : resolve(project.path, wanted);
+			const beside = join(dirname(path), "default.project.json");
 			return {
 				kind: "file",
 				path,
+				...(existsSync(beside) && { rojo: beside }),
 				name: basename(path).replace(/\.rbxlx?$/i, ""),
 				projectId: project.id,
 			};

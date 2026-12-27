@@ -44,6 +44,18 @@ export const appRouter = router({
 			.query(({ ctx, input }) =>
 				ctx.studio.servers(input.projectId, input.provider),
 			),
+		signIn: publicProcedure
+			.input(inputs.signIn)
+			.subscription(({ ctx, input, signal }) =>
+				ctx.studio.signInServer(input, signal ?? new AbortController().signal),
+			),
+	}),
+	image: router({
+		models: publicProcedure.query(({ ctx }) => ctx.studio.imageModels()),
+		costs: publicProcedure.query(({ ctx }) => ctx.studio.imageCosts()),
+		key: publicProcedure
+			.input(inputs.openRouterKey)
+			.mutation(({ ctx, input }) => ctx.studio.setOpenRouterKey(input.key)),
 	}),
 	thread: router({
 		watch: publicProcedure
@@ -236,6 +248,9 @@ export const appRouter = router({
 		answer: publicProcedure
 			.input(inputs.answerReview)
 			.mutation(({ ctx, input }) => ctx.studio.answerReview(input)),
+		putReviewsAside: publicProcedure
+			.input(inputs.id)
+			.mutation(({ ctx, input }) => ctx.studio.putReviewsAside(input.id)),
 		delete: publicProcedure
 			.input(inputs.model)
 			.mutation(({ ctx, input }) =>
@@ -259,9 +274,9 @@ export const appRouter = router({
 			.input(inputs.favoriteModel)
 			.mutation(({ ctx, input }) => ctx.studio.favoriteModel(input)),
 		thumb: publicProcedure
-			.input(inputs.modelThumb)
+			.input(inputs.model)
 			.mutation(({ ctx, input }) =>
-				ctx.studio.saveModelThumb(input.id, input.model, input.picture),
+				ctx.studio.drawModelThumb(input.id, input.model),
 			),
 		work: publicProcedure.query(({ ctx }) => ctx.studio.blenderWork()),
 		way: publicProcedure

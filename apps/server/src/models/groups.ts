@@ -3,7 +3,6 @@ import {
 	mkdir,
 	readdir,
 	readFile,
-	rename,
 	rm,
 	stat,
 	writeFile,
@@ -16,6 +15,7 @@ import type {
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { FOLDER } from "../shared/folders";
+import { replaceFile } from "../shared/replace";
 import { toSlug } from "./models";
 
 // Groups of 3D models, which can lie in each other. Each is one small file beside the models, and a model says itself which one
@@ -40,7 +40,7 @@ type Saved = z.infer<typeof saved>;
 async function writeWhole(path: string, content: string | Uint8Array) {
 	await mkdir(dirname(path), { recursive: true });
 	await writeFile(`${path}.tmp`, content);
-	await rename(`${path}.tmp`, path);
+	await replaceFile(`${path}.tmp`, path);
 }
 
 /** From the outermost to this one. */

@@ -1,10 +1,20 @@
 import type { IssueSummary } from "@kubyx-studio/api/contract";
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuTrigger,
+} from "@kubyx-studio/ui/components/context-menu";
+import { DropdownMenuItem } from "@kubyx-studio/ui/components/dropdown-menu";
+import { Icon } from "@kubyx-studio/ui/components/icon";
 import { KubyxMark } from "@kubyx-studio/ui/components/kubyx-mark";
 import { formatClock } from "@kubyx-studio/ui/components/playtest";
 import { Rail, RailItem } from "@kubyx-studio/ui/components/rail";
+import { notify } from "@kubyx-studio/ui/components/sonner";
 import { useElapsed } from "@kubyx-studio/ui/hooks/use-elapsed";
+import { CheckIcon } from "@kubyx-studio/ui/lib/icons";
 import { tt } from "@kubyx-studio/ui/lib/language";
 import { useNavigate } from "@tanstack/react-router";
+import { api, attempt } from "@/lib/api";
 import { useAppUpdate } from "@/lib/app-update";
 import { stateOf, useModels } from "@/lib/models-3d";
 import { useOverview, useProject, useThreads } from "@/lib/overview";
@@ -42,6 +52,22 @@ export function AppRail({
 	const isMaking = models.some(
 		(state) => state === "working" || state === "exporting",
 	);
+	/** They only stop waiting. Nothing is approved, and no agent is told. */
+	const markDone = async () => {
+		if (!project) return;
+		const many = await attempt(
+			api.model.putReviewsAside.mutate({ id: project.id }),
+		);
+		if (!many) return;
+		notify({
+			kind: "success",
+			title:
+				many === 1
+					? "1 model no longer waits for you"
+					: `${many} models no longer wait for you`,
+			description: "Nothing was sent to the agents.",
+		});
+	};
 	const { workflows = [], runs = [] } = useWorkflows() ?? {};
 	const running = runs.filter(
 		({ state, threadId }) =>
@@ -76,22 +102,37 @@ export function AppRail({
 			>
 				Designs
 			</RailItem>
-			<RailItem
-				icon="models"
-				order={2}
-				about={
-					count(reviews, "model waits for you", "models wait for you") ??
-					(isMaking
-						? "A model is being made"
-						: count(models.length, "model", "models"))
-				}
-				dot={isMaking ? "on" : reviews > 0 ? "some" : undefined}
-				disabled={!project}
-				aria-current={current("3d")}
-				onClick={() => void navigate({ to: "/3d" })}
-			>
-				3D
-			</RailItem>
+			<ContextMenu>
+				<ContextMenuTrigger className="flex flex-col rounded-xl">
+					<RailItem
+						icon="models"
+						order={2}
+						about={
+							count(reviews, "model waits for you", "models wait for you") ??
+							(isMaking
+								? "A model is being made"
+								: count(models.length, "model", "models"))
+						}
+						dot={isMaking ? "on" : reviews > 0 ? "some" : undefined}
+						disabled={!project}
+						aria-current={current("3d")}
+						onClick={() => void navigate({ to: "/3d" })}
+					>
+						3D
+					</RailItem>
+				</ContextMenuTrigger>
+				<ContextMenuContent>
+					<DropdownMenuItem
+						disabled={!project || reviews === 0}
+						onClick={() => void markDone()}
+					>
+						<Icon icon={CheckIcon} className="text-muted-foreground" />
+						{reviews === 0
+							? "No model waits for you"
+							: "Mark all that wait for you as done"}
+					</DropdownMenuItem>
+				</ContextMenuContent>
+			</ContextMenu>
 			<RailItem
 				icon="workflows"
 				order={3}

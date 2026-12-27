@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -15,12 +15,14 @@ import type {
 import type { Plan } from "@kubyx-studio/viewer/plan";
 import type { LookShot } from "@kubyx-studio/viewer/shot";
 import { Hono } from "hono";
-import { HiddenBrowser } from "../designs/browser";
+import { HiddenBrowser, type Tab } from "../designs/browser";
+import { replaceFile } from "../shared/replace";
 import { exportModel, runBlender, type Source } from "./blender";
 import { readGameLight } from "./game-light";
 import { readGlb } from "./glb";
 import { ModelGroups } from "./groups";
 import { Models, type SavedClip, type SavedVariant, toSlug } from "./models";
+import { ThumbQueue } from "./thumbs";
 import { blenderUsage } from "./usage";
 import { wayOf, wayOfFile } from "./way";
 
@@ -49,6 +51,9 @@ const decoder = () => {
 		"examples/jsm/libs/draco/gltf",
 	);
 };
+
+/** One that hangs shouldn't keep the others from their pictures. */
+const SLOWEST_THUMB = 90_000;
 
 /** More at once would only make each of them slower. */
 const AT_ONCE = 2;
@@ -93,8 +98,13 @@ export const toPaces = (
 			: [{ title, speed: pace.speed, rate: toRate(1), size: null }];
 	});
 
+/** For a GLB with only a few keys that says nothing about it. */
+const USUAL_FPS = 30;
+
 export type WantedClip = {
 	name: string;
+	/** Only for a GLB, when the file itself doesn't tell. */
+	fps?: number;
 	title?: string;
 	about?: string;
 	loops?: boolean;
@@ -108,6 +118,10 @@ type Exporting = { share: number; doing: string; at: number; of: number };
 export class ModelRoom {
 	readonly models: Models;
 	readonly groups: ModelGroups;
+	readonly thumbs = new ThumbQueue<Project>(
+		(project, next) => this.#drawThumbs(project, next),
+		() => this.models.tell(),
+	);
 	/** Part of every address, so only the app and its hidden browser find them. */
 	readonly #token = randomUUID();
 	readonly #cache: string;
@@ -173,6 +187,7 @@ export class ModelRoom {
 							? String(Math.round(draft.mtimeMs))
 							: null,
 					exporting,
+					thumb: await this.#thumbOf(project, id),
 				};
 			}),
 		);
@@ -243,7 +258,7 @@ export class ModelRoom {
 					next,
 					{ folder: join(this.#cache, "jobs"), isDraft: true },
 				);
-				await rename(next, out);
+				await replaceFile(next, out);
 				this.models.tell();
 			} finally {
 				await rm(next, { force: true });
@@ -329,7 +344,7 @@ export class ModelRoom {
 					}
 					// Copied first: it may lie on another drive.
 					await writeFile(next, await readFile(fresh));
-					await rename(next, out);
+					await replaceFile(next, out);
 					const old = before.variants.find(({ id }) => id === variant.id);
 					const problems = [...result.problems];
 					if (facts.bytes > 95_000_000) {
@@ -343,7 +358,8 @@ export class ModelRoom {
 							id: variant.id,
 							title: variant.title,
 							about: variant.about ?? old?.about ?? "",
-							clips: facts.clips.map(({ name, seconds, stamp }): SavedClip => {
+							clips: facts.clips.map((clip): SavedClip => {
+								const { name, seconds, stamp } = clip;
 								const said = clips?.find((clip) => clip.name === name);
 								const known = old?.clips.find((clip) => clip.name === name);
 								const speed =
@@ -362,8 +378,11 @@ export class ModelRoom {
 										? toPaces(said.paces, speed, before.sizes)
 										: (known?.paces ?? []),
 									seconds,
-									fps,
-									start: result.clips[name]?.[0] ?? 0,
+									fps: fps ?? said?.fps ?? clip.fps ?? USUAL_FPS,
+									start:
+										result.clips[name]?.[0] ??
+										(fps === null ? clip.start : null) ??
+										0,
 									stamp,
 									approved: known?.approved ?? null,
 								};
@@ -439,7 +458,7 @@ export class ModelRoom {
 				await rm(this.models.file(project, id, one), { force: true });
 			}
 			await rm(this.#own(project, id, "draft.glb"), { force: true });
-			await rm(this.#own(project, id, "thumb.webp"), { force: true });
+			await this.forgetThumb(project, id);
 			return { made, failed, before, after };
 		} finally {
 			this.#stops.delete(stop);
@@ -583,12 +602,67 @@ export class ModelRoom {
 		return { path, plan: packed.plan };
 	}
 
-	async saveThumb(project: Project, id: string, picture: string) {
-		// Only for models that are there.
-		await this.models.get(project, id);
+	async #thumbOf(project: Pick<Project, "id">, id: string) {
+		const file = await stat(this.#own(project, id, "thumb.webp")).catch(
+			() => null,
+		);
+		return file && String(Math.round(file.mtimeMs));
+	}
+
+	/** It looks different now. */
+	async forgetThumb(project: Project, id: string) {
+		this.thumbs.forget(project, id);
+		await rm(this.#own(project, id, "thumb.webp"), { force: true });
+		this.models.tell();
+	}
+
+	/** Draws the small pictures of several models of one Project, in a browser of its own, so the app's window never waits. */
+	#drawThumbs(project: Project, next: () => string | undefined) {
+		return this.#browser.open(
+			`${this.host.address}/${this.path(project)}look`,
+			async (tab) => {
+				const game = await readGameLight(project.path);
+				for (let id = next(); id; id = next()) {
+					await this.#drawThumb(project, id, game, tab).catch((error) =>
+						console.error(`Couldn't draw the model ${id}`, error),
+					);
+				}
+			},
+			// Large maps take half a minute each.
+			30 * 60_000,
+		);
+	}
+
+	async #drawThumb(
+		project: Project,
+		id: string,
+		game: Awaited<ReturnType<typeof readGameLight>>,
+		tab: Tab,
+	) {
+		if (await this.#thumbOf(project, id)) return;
+		const { kind, variants, chosen } = await this.models.get(project, id);
+		const variant = variants.find(({ id }) => id === chosen) ?? variants[0];
+		if (!variant) return;
+		const info = await stat(this.models.file(project, id, variant.id));
+		const shot: LookShot = {
+			url: `./file/${id}/${variant.id}.glb?v=${Math.round(info.mtimeMs)}`,
+			kind,
+			game,
+			width: 480,
+			height: 360,
+		};
+		const data = await Promise.race([
+			tab.run<string>(`window.kubyx.shoot(${JSON.stringify(shot)})`),
+			Bun.sleep(SLOWEST_THUMB).then(() => {
+				throw new Error("It took too long.");
+			}),
+		]);
+		const now = await stat(this.models.file(project, id, variant.id));
+		// It was exported again meanwhile, so this picture is old already.
+		if (now.mtimeMs !== info.mtimeMs) return;
 		const path = this.#own(project, id, "thumb.webp");
 		await mkdir(dirname(path), { recursive: true });
-		await writeFile(path, Buffer.from(picture, "base64"));
+		await writeFile(path, Buffer.from(data, "base64"));
 	}
 
 	async delete(project: Project, id: string) {
@@ -601,6 +675,7 @@ export class ModelRoom {
 
 	close() {
 		for (const stop of this.#stops) stop.abort();
+		this.thumbs.close();
 		this.models.close();
 		return this.#browser.close();
 	}
@@ -649,7 +724,7 @@ export class ModelRoom {
 			const { model } = c.req.param();
 			this.models.folder(c.get("project"), model);
 			const path = this.#own(c.get("project"), model, "thumb.webp");
-			return send(path, "image/webp");
+			return send(path, "image/webp", c.req.query("v") !== undefined);
 		});
 		app.get("/:token/:project/group/:group", (c) =>
 			send(

@@ -38,6 +38,7 @@ async function shoot({
 	stage.setEffects(effects);
 	stage.setBones(bones);
 	stage.setPlayer(player);
+	stage.setLens(typeof view === "string" ? undefined : view.fov);
 	// One zoom for all of its frames, wide enough for a leap or an effect.
 	if (clip && typeof view === "string") {
 		stage.goToReach(

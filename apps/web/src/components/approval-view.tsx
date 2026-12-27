@@ -63,6 +63,7 @@ function describe({ request }: Approval): {
 		case "question":
 			return { title: request.questions[0]?.question ?? "" };
 		case "review":
+		case "image-model":
 			return { title: request.title };
 		case "web":
 			return {

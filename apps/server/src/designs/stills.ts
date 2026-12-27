@@ -15,7 +15,12 @@ export const BACKDROP = "#6f7b74";
 /** Larger pictures only cost an agent more, and show it nothing new. */
 const WIDEST = 1536;
 
-export type Wanted = Shot & { device?: DesignDevice; variant?: string };
+export type Wanted = Shot & {
+	device?: DesignDevice;
+	/** Another size than that of the device. */
+	window?: { width: number; height: number };
+	variant?: string;
+};
 
 export type Look = {
 	pictures: { mediaType: string; data: string }[];
@@ -26,6 +31,8 @@ export type Look = {
 	problems: string[];
 	notes: string[];
 	guessed: string[];
+	/** Pictures that couldn't be loaded. */
+	lost: string[];
 };
 
 type Opened = {
@@ -65,19 +72,23 @@ export class Stills {
 			problems: [],
 			notes: [],
 			guessed: [],
+			lost: [],
 		};
 		/** Opening takes longest, so pictures of the same variant on the same device share it. */
 		const groups = Map.groupBy(
 			wanted.map((shot, index) => ({ shot, index })),
-			({ shot }) => `${shot.variant ?? ""}|${shot.device ?? "pc"}`,
+			({ shot: { variant, device = "pc", window } }) =>
+				`${variant ?? ""}|${device}|${window ? `${window.width}x${window.height}` : ""}`,
 		);
 		const taken: { index: number; seen: Seen; data: Buffer; shot: Wanted }[] =
 			[];
 		for (const group of groups.values()) {
 			const [first] = group;
 			if (!first) continue;
-			const { variant, device = "pc" } = first.shot;
-			const { w, h, inset, touch } = designDevices[device];
+			const { variant, device = "pc", window } = first.shot;
+			const { inset, touch, ...usualSize } = designDevices[device];
+			const w = window?.width ?? usualSize.w;
+			const h = window?.height ?? usualSize.h;
 			await this.browser.open(`${base}still`, async (tab) => {
 				const usual = Math.min(2, WIDEST / w);
 				await tab.resize(w, h, usual);
@@ -108,6 +119,7 @@ export class Stills {
 					}
 				}
 				all.guessed.push(...(await tab.run<string[]>(call("guessed"))));
+				all.lost.push(...(await tab.run<string[]>(call("lost"))));
 			});
 		}
 		taken.sort((a, b) => a.index - b.index);
@@ -119,6 +131,7 @@ export class Stills {
 		all.problems = [...new Set(all.problems)];
 		all.notes = [...new Set(all.notes)];
 		all.guessed = [...new Set(all.guessed)];
+		all.lost = [...new Set(all.lost)];
 		return all;
 	}
 

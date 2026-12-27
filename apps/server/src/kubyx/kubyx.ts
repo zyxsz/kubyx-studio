@@ -20,6 +20,7 @@ import bringGame from "./skills/bring-game.md" with { type: "text" };
 import design from "./skills/design.md" with { type: "text" };
 import designKit from "./skills/design-kit.md" with { type: "text" };
 import ideas from "./skills/ideas.md" with { type: "text" };
+import images from "./skills/images.md" with { type: "text" };
 import issues from "./skills/issues.md" with { type: "text" };
 import orchestration from "./skills/orchestration.md" with { type: "text" };
 import studio from "./skills/studio.md" with { type: "text" };
@@ -129,6 +130,13 @@ export const kubyxSkills = {
 		about:
 			"Rig and animate a 3D model, and go through all its animations with you at once",
 	},
+	images: {
+		title: "Images",
+		when: "Before you make or change a picture with image_generate: an icon, a thumbnail, a texture, a decal, concept art, or a reference for a 3D model.",
+		text: images,
+		about:
+			"Make icons, thumbnails, textures and concept art, without spending more than needed",
+	},
 	studio: {
 		title: "Studio",
 		when: "Before you build in the map, take pictures or run a playtest.",
@@ -165,8 +173,14 @@ const LEAD = `
 
 Your task is one part of a bigger plan, and you have Delegates of your own for it. The agent that gave it to you is your user for decisions: when you need one, write it in your report and end your turn. Stay within the number of agents your task allows.`;
 
+const EMOJIS = `
+
+# Emojis
+
+The user turned on emojis for your messages, because they like them colorful. Use them freely, wherever you think they make a message livelier or easier to scan: in headings and lists, beside results, and in plain sentences too, for a mood, a joke, or the thing you talk about. You decide which ones, how many and where. Pick ones that fit what you say, such as ✅ done, ⚠️ careful, 🐛 a bug, 🎨 the look, 🎮 something to play, and vary them. When something went wrong or is serious, let the tone come first. Only in what you say to the user: never in code, files, commits, names, issues, texts of the game, or tasks for other agents, unless the user asks for it there.`;
+
 /** The character and the list of skills. It comes before what every agent in the app is told. */
-export const kubyxPrompt = (role: KubyxRole) =>
+export const kubyxPrompt = (role: KubyxRole, hasEmojis = false) =>
 	[
 		(role === "main" ? prompt : helper).trim(),
 		"\n\n",
@@ -174,6 +188,8 @@ export const kubyxPrompt = (role: KubyxRole) =>
 			.map((name) => `- **${name}**: ${kubyxSkills[name].when}`)
 			.join("\n"),
 		role === "lead" ? LEAD : "",
+		// The others only talk to agents.
+		role === "main" && hasEmojis ? EMOJIS : "",
 		"\n\n",
 		checkIns.trim(),
 	].join("");
@@ -222,7 +238,7 @@ export const sharedSkillTool = (
 ): AgentTool =>
 	defineTool({
 		name: "kubyx_skill",
-		rare: "loads the app's own skills for designing the game's interface, 3D models, animation, and bringing a game out of Studio",
+		rare: "loads the app's own skills for designing the game's interface, 3D models, animation, making pictures, and bringing a game out of Studio",
 		description: `Loads a skill of this app:\n${shared.map((name) => `- ${name}: ${kubyxSkills[name].when}`).join("\n")}`,
 		input: {
 			name: z.enum(shared as [SkillName, ...SkillName[]]),

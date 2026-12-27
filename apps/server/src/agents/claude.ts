@@ -1410,14 +1410,79 @@ export async function claudeServers(folder: string): Promise<McpServer[]> {
 		plugin: "plugin",
 		claudeai: "connector",
 	};
-	return [...first, ...hidden].map(({ name, status, source, tools }) => ({
-		name,
-		source: sources[source ?? ""] ?? "built-in",
-		...(tools && { tools: tools.length }),
-		...(status === "needs-auth" && { problem: "sign-in" }),
-		...(status === "failed" && { problem: "failed" }),
-	}));
+	return [...first, ...hidden].map(
+		({ name, status, source, tools, config }) => ({
+			name,
+			source: sources[source ?? ""] ?? "built-in",
+			...(tools && { tools: tools.length }),
+			...(status === "needs-auth" && { problem: "sign-in" }),
+			...(status === "failed" && { problem: "failed" }),
+			...(source === "claudeai"
+				? { signIn: "web" as const }
+				: canSignIn(config, status) && { signIn: "app" as const }),
+		}),
+	);
 }
+
+/** Only servers on the web have accounts, and those with a fixed key in their setup don't need one. */
+function canSignIn(config: unknown, status: string) {
+	const { type, headers } = (config ?? {}) as {
+		type?: string;
+		headers?: Record<string, string>;
+	};
+	if (type !== "http" && type !== "sse") return false;
+	return (
+		status === "needs-auth" ||
+		!Object.keys(headers ?? {}).some((name) => /authorization|key/i.test(name))
+	);
+}
+
+/** Long enough to look for a password. */
+const SIGNS_IN_WITHIN = 10 * 60_000;
+
+/** The SDK has these, and doesn't say so in its types. */
+type SigningIn = Query & {
+	mcpAuthenticate?(name: string): Promise<{ authUrl?: string } | undefined>;
+	mcpClearAuth?(name: string): Promise<unknown>;
+};
+
+export const claudeSignIn = (
+	folder: string,
+	name: string,
+	onUrl: (url: string) => void,
+	signal: AbortSignal,
+) =>
+	ask(folder, { strictMcpConfig: false }, async (query) => {
+		const source = query as SigningIn;
+		const { mcpAuthenticate, mcpClearAuth } = source;
+		if (!mcpAuthenticate || !mcpClearAuth) {
+			throw new Error("This version of Claude can’t sign in from here.");
+		}
+		await source.initializationResult();
+		const statusOf = async () =>
+			(await source.mcpServerStatus()).find((server) => server.name === name)
+				?.status;
+		const until = Date.now() + SIGNS_IN_WITHIN;
+		const start = Date.now() + STARTING;
+		while ((await statusOf()) === "pending" && Date.now() < start) {
+			await Bun.sleep(300);
+		}
+		// Claude forgets the old account anyway once another sign-in begins. This way, it's clear when the new one is there.
+		if ((await statusOf()) === "connected") {
+			await mcpClearAuth.call(source, name);
+		}
+		const { authUrl } = (await mcpAuthenticate.call(source, name)) ?? {};
+		if (authUrl) onUrl(authUrl);
+		while (!signal.aborted) {
+			const status = await statusOf();
+			if (status === "connected") return;
+			if (!authUrl && status !== "pending") {
+				throw new Error("This server didn’t offer a page to sign in.");
+			}
+			if (Date.now() > until) throw new Error("Nobody signed in for a while.");
+			await Bun.sleep(700);
+		}
+	});
 
 export const claudeSkills = (folder: string): Promise<Skill[]> =>
 	ask(folder, {}, async (source) => {

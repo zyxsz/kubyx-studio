@@ -110,6 +110,9 @@ export class CodexServer {
 	/** Hears about things that belong to no Thread, such as usage. */
 	watch(listener: (method: string, params: Json) => void) {
 		this.#everything.add(listener);
+		return () => {
+			this.#everything.delete(listener);
+		};
 	}
 
 	close() {
