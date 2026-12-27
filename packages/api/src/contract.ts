@@ -1,9 +1,15 @@
 import { z } from "zod";
 
-// Everything the app and its local server say to each other. Both Providers are translated into these shapes.
+// Everything the app and its local server say to each other. All Providers are translated into these shapes.
 
-export const providers = ["claude", "codex"] as const;
+export const providers = ["claude", "codex", "gemini"] as const;
 export type Provider = (typeof providers)[number];
+
+/** Something about each Provider. */
+export const perProvider = <Value>(about: (provider: Provider) => Value) =>
+	Object.fromEntries(
+		providers.map((provider) => [provider, about(provider)]),
+	) as Record<Provider, Value>;
 
 export const accessModes = ["ask", "auto", "full"] as const;
 export type AccessMode = (typeof accessModes)[number];
@@ -80,6 +86,11 @@ export type SignInEvent =
 
 /** Codex makes pictures too, on the user's plan. */
 export const CODEX_IMAGES = "codex";
+/** Google's Antigravity makes them with Nano Banana, on the user's Google plan. */
+export const ANTIGRAVITY_IMAGES = "antigravity";
+/** Nothing is paid for each picture. */
+export const isOnPlan = (model: string) =>
+	model === CODEX_IMAGES || model === ANTIGRAVITY_IMAGES;
 /** What the app suggests from OpenRouter. */
 export const RECOMMENDED_IMAGES = "google/gemini-nano-banana-3";
 
@@ -108,6 +119,8 @@ export type ImageModel = {
 export type ImageModels = {
 	/** Codex is signed in and can make pictures. */
 	hasCodex: boolean;
+	/** Antigravity's command line is installed and signed in. */
+	hasAntigravity: boolean;
 	hasKey: boolean;
 	/** The newest first. Empty when OpenRouter didn't answer. */
 	models: ImageModel[];
@@ -118,7 +131,7 @@ export type ImageCosts = {
 	today: number;
 	month: number;
 	all: number;
-	/** Pictures, also those on the Codex plan. */
+	/** Pictures, also those on a plan. */
 	pictures: number;
 	/** The most expensive first. */
 	models: { model: string; pictures: number; cost: number }[];
@@ -132,6 +145,10 @@ export type OpenRouterKey = {
 	limit: number | null;
 	problem: string | null;
 };
+
+/** What agents do with the other Threads of a Project. */
+export const threadTools = ["list", "read", "send", "start", "change"] as const;
+export type ThreadTool = (typeof threadTools)[number];
 
 export const pictureTools = ["generate", "models", "choose", "costs"] as const;
 export type PictureTool = (typeof pictureTools)[number];
@@ -1193,6 +1210,18 @@ export type StepAction =
 	| { type: "web"; query: string }
 	/** Work given to another agent, which has a Thread of its own. */
 	| { type: "delegate"; about: string; threadId?: string }
+	/** Something with another Thread of the Project. */
+	| {
+			type: "thread";
+			tool: ThreadTool;
+			/** Its title, or what was searched for. */
+			about: string;
+			threadId?: string;
+			/** What was sent, or what changed. */
+			text?: string;
+	  }
+	/** Looked how much of the plans is used. */
+	| { type: "limits"; text?: string }
 	| { type: "skill"; name: string }
 	| {
 			/** Something in Roblox Studio. */
@@ -1397,6 +1426,8 @@ export type Item =
 			steered: boolean;
 			/** Another agent wrote it, not the user. */
 			fromAgent?: boolean;
+			/** The Thread of that agent, when it isn't the one that started this. */
+			fromThread?: string;
 			replyTo?: Reply;
 			playtest?: PlaytestRef;
 			work?: WorkRef[];
@@ -1623,6 +1654,45 @@ export type Usage = {
 	readAt: number;
 };
 
+/** What's known about the resets OpenAI gives everyone. It only says so on X, and codex-resets.com keeps track. */
+export type CodexNews = {
+	/** Announced, but nobody saw it happen yet. */
+	next: {
+		kind: "regular" | "banked";
+		at: number | null;
+		url: string | null;
+	} | null;
+	/** Nothing is announced, but there are signs. A guess of that site. */
+	watch: {
+		isStrong: boolean;
+		/** From 0 to 100. */
+		chance: number | null;
+		url: string | null;
+	} | null;
+	last: { kind: "regular" | "banked"; at: number; url: string | null } | null;
+	averageDays: number | null;
+	readAt: number;
+};
+
+/** What isn't committed in a Project's folder, and how it stands to the other side. */
+export type GitFacts = {
+	branch: string;
+	hasRemote: boolean;
+	ahead: number;
+	behind: number;
+	files: number;
+	added: number;
+	removed: number;
+};
+
+/** How busy this PC is. Sizes are in GB. */
+export type MachineFacts = {
+	/** From 0 to 1. */
+	cpu: number;
+	memory: { used: number; all: number };
+	disk: { used: number; all: number } | null;
+};
+
 export const threadWidths = ["comfortable", "wide", "full"] as const;
 
 /** What the app is, and where it runs. */
@@ -1806,7 +1876,7 @@ export const defaultSettings: Settings = {
 	seenTours: [],
 	autoSettleDays: 2,
 	agent: "kubyx",
-	disabledServers: { claude: [], codex: [] },
+	disabledServers: perProvider(() => []),
 	blender: "",
 	fastsh: {},
 	model: "opus",
@@ -1915,6 +1985,7 @@ export type Overview = {
 	threads: Thread[];
 	models: Model[];
 	usage: Partial<Record<Provider, Usage>>;
+	codexNews: CodexNews | null;
 	/** Pictures the user chose for their Projects, by the Project's id. */
 	projectPictures: Record<string, string>;
 	settings: Settings;
@@ -2375,7 +2446,7 @@ export const inputs = {
 			hiddenModels: z.array(z.string().max(100)).max(200),
 			autoSettleDays: z.number().int().min(1).max(365).nullable(),
 			agent: z.enum(agentKinds),
-			disabledServers: z.object({ claude: serverNames, codex: serverNames }),
+			disabledServers: z.object(perProvider(() => serverNames)),
 			...preferences,
 		})
 		.partial(),

@@ -4,10 +4,15 @@ import type {
 	ImageModels,
 	OpenRouterKey,
 } from "@kubyx-studio/api/contract";
-import { CODEX_IMAGES } from "@kubyx-studio/api/contract";
+import {
+	ANTIGRAVITY_IMAGES,
+	CODEX_IMAGES,
+	isOnPlan,
+} from "@kubyx-studio/api/contract";
 import type { AgentProvider } from "../agents/agent";
 import { protect, unprotect } from "../roblox/windows";
 import type { Store } from "../store";
+import { ANTIGRAVITY_CAN, type Antigravity } from "./antigravity";
 import {
 	checkOpenRouterKey,
 	type MadePicture,
@@ -120,14 +125,16 @@ export class Images {
 		private readonly store: Store,
 		private readonly codex: Pick<AgentProvider, "picture">,
 		private readonly changed: () => void,
+		private readonly antigravity?: Pick<Antigravity, "isReady" | "picture">,
 	) {}
 
 	static async open(
 		store: Store,
 		codex: Pick<AgentProvider, "picture">,
 		changed: () => void,
+		antigravity?: Pick<Antigravity, "isReady" | "picture">,
 	) {
-		const images = new Images(store, codex, changed);
+		const images = new Images(store, codex, changed, antigravity);
 		images.#bills = (await store.value<ImageBill[]>("imageBills")) ?? [];
 		images.#chosen =
 			(await store.value<Record<string, string>>("imageChoices")) ?? {};
@@ -173,7 +180,10 @@ export class Images {
 	}
 
 	async models(hasCodex: boolean): Promise<ImageModels> {
-		const models = await openRouterModels().catch(() => []);
+		const [models, hasAntigravity] = await Promise.all([
+			openRouterModels().catch(() => []),
+			this.antigravity?.isReady() ?? false,
+		]);
 		const costs = new Map(
 			toCosts(this.#bills.filter(({ cost }) => cost !== null)).models.map(
 				(one) => [one.model, one],
@@ -181,6 +191,7 @@ export class Images {
 		);
 		return {
 			hasCodex: hasCodex && this.codex.picture !== undefined,
+			hasAntigravity,
 			hasKey: this.#key !== null,
 			models: models.map((model) => {
 				const own = costs.get(model.id);
@@ -226,7 +237,9 @@ export class Images {
 		const { parts, notes } =
 			model === CODEX_IMAGES
 				? this.#withCodex(wanted)
-				: await this.#withOpenRouter(wanted);
+				: model === ANTIGRAVITY_IMAGES
+					? this.#withAntigravity(wanted)
+					: await this.#withOpenRouter(wanted);
 		const results = await Promise.allSettled(parts);
 		const done = results.flatMap((one) =>
 			one.status === "fulfilled" ? [one.value] : [],
@@ -246,7 +259,7 @@ export class Images {
 				pictures: pictures.length,
 				cost,
 			});
-			if (model !== CODEX_IMAGES) void this.refreshKey();
+			if (!isOnPlan(model)) void this.refreshKey();
 		}
 		if (pictures.length === 0) {
 			throw new Error(problems[0] ?? "No picture came back. Try other words.");
@@ -295,11 +308,45 @@ export class Images {
 		};
 	}
 
+	#withAntigravity(wanted: WantedPictures) {
+		const { antigravity } = this;
+		if (!antigravity) throw new Error("Antigravity can't make pictures here.");
+		const { prompt, count, references, signal } = wanted;
+		const { maxReferences } = ANTIGRAVITY_CAN;
+		if (references.length > maxReferences) {
+			throw new Error(
+				`Antigravity takes at most ${maxReferences} reference pictures.`,
+			);
+		}
+		const { resolution, ...rest } = wanted;
+		const { how, notes } = fitTo(ANTIGRAVITY_CAN, rest);
+		if (resolution && resolution.toUpperCase() !== "1K") {
+			notes.push(
+				`It always makes about 1K, so “${resolution}” was left out. Other sizes need a model on OpenRouter.`,
+			);
+		}
+		return {
+			notes,
+			parts: Array.from({ length: count }, async () => ({
+				pictures: [
+					await antigravity.picture({
+						prompt: how.aspect
+							? `${prompt}\nAspect ratio: ${how.aspect}.`
+							: prompt,
+						references: references.map(({ path }) => path),
+						signal,
+					}),
+				],
+				cost: 0 as number | null,
+			})),
+		};
+	}
+
 	async #withOpenRouter(wanted: WantedPictures) {
 		const key = this.#key?.value;
 		if (!key) {
 			throw new Error(
-				"There's no OpenRouter key. The user can put one into the settings, under Images, or choose Codex with image_choose.",
+				"There's no OpenRouter key. The user can put one into the settings, under Images, or choose something else with image_choose.",
 			);
 		}
 		const model = (await openRouterModels()).find(

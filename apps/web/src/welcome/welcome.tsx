@@ -113,11 +113,10 @@ function Steps({
 	const [direction, setDirection] = React.useState(1);
 	const [chosen, setChosen] = React.useState<Language>(currentLanguage);
 	const [shown, setShown] = React.useState<{ step: Step; shape: Shape }>();
-	const helpers = useHelpers();
-	const [hasClaude, hasCodex, hasStudio] = helpers;
+	const { claude, codex, gemini, studio } = useHelpers();
 	const crew = React.useMemo(
-		() => team([hasClaude, hasCodex, hasStudio]),
-		[hasClaude, hasCodex, hasStudio],
+		() => team({ claude, codex, gemini, studio }),
+		[claude, codex, gemini, studio],
 	);
 	const canChooseGame = useCanChooseGame();
 	const project = useProject();

@@ -1,6 +1,6 @@
 # Images
 
-`image_generate` makes a picture from a description, and from reference pictures if you have some. The user picks once in each Thread what makes them: Codex, which counts towards their plan, or a model on OpenRouter, which costs their money for each picture. Nano Banana 3 is what the app recommends there.
+`image_generate` makes a picture from a description, and from reference pictures if you have some. The user picks once in each Thread what makes them: Codex or Google's Antigravity, which count towards their plan, or a model on OpenRouter, which costs their money for each picture. Nano Banana 3 is what the app recommends there.
 
 ## Before you make one
 
@@ -41,6 +41,8 @@ What costs is the number of pictures and their size, and on some models the qual
 - **Before a big set,** say how many pictures it takes and what that costs, and wait for a yes. For more than ten, make one, multiply what it really cost, and use that number.
 
 On Codex nothing is paid for each picture, but each one takes from the user's Codex limit, much more than a normal message. The same habits count there.
+
+Antigravity is Nano Banana on the user's Google plan. It takes up to 3 references, makes about 1K, and always gives a JPEG, on every plan. For a transparent background, 2K or more, or more references, suggest a model on OpenRouter with `image_choose`. Each picture takes a few percent of the free plan's weekly limit, and less than one of a paid one. Gemini's agents use up the same limit.
 
 OpenRouter also has `:batch` versions of some models for half the price. They answer within hours instead of seconds and take no reference pictures, so `image_generate` doesn't use them.
 

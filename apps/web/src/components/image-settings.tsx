@@ -1,6 +1,8 @@
 import {
+	ANTIGRAVITY_IMAGES,
 	CODEX_IMAGES,
 	type ImageCosts,
+	isOnPlan,
 	RECOMMENDED_IMAGES,
 } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
@@ -237,6 +239,17 @@ export function ImageSettings() {
 								isChosen={settings.imageModel === CODEX_IMAGES}
 								onChoose={() => use(CODEX_IMAGES)}
 							/>
+							<ModelRow
+								name="Antigravity"
+								detail={
+									all && !all.hasAntigravity
+										? "Not installed or not signed in"
+										: "Nano Banana, part of your Google plan"
+								}
+								isUsable={all?.hasAntigravity ?? true}
+								isChosen={settings.imageModel === ANTIGRAVITY_IMAGES}
+								onChoose={() => use(ANTIGRAVITY_IMAGES)}
+							/>
 						</>
 					)}
 					{[
@@ -276,7 +289,7 @@ export function ImageSettings() {
 							detail={pictures === 1 ? "1 picture" : `${pictures} pictures`}
 						>
 							<span className="text-muted-foreground tabular-nums">
-								{model === CODEX_IMAGES ? "On your plan" : toDollars(cost)}
+								{isOnPlan(model) ? "On your plan" : toDollars(cost)}
 							</span>
 						</SettingRow>
 					))}

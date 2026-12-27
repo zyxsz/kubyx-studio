@@ -863,3 +863,33 @@ test("Studios that were open when the app closed are found again", async () => {
 	expect([...pc.running.keys()]).toEqual([pid as number]);
 	next.end();
 });
+
+test("looking needs no turn, and never opens a Studio", async () => {
+	const look = async (studio: {
+		call(name: string): Promise<{ text: string }>;
+	}) => (await studio.call("ping")).text;
+	expect(await studios.peek(game, look)).toBeUndefined();
+	expect(pc.starts).toHaveLength(0);
+	await ping("a");
+	expect(await studios.peek(game, look)).toEqual({ result: "ok" });
+	expect(only()).toMatchObject({ threadId: "a", waiting: [] });
+	expect(studios.about(game)).toMatchObject({ threadId: "a", isShown: false });
+});
+
+test("a place with nothing to save counts as saved, also after the user saw it", async () => {
+	await ping("a");
+	await studios.showFor("a", game);
+	await studios.hideFor(game);
+	expect(studios.reopen("a", game, false)).rejects.toThrow("aren't saved");
+	await studios.use("a", game, async (studio) => studio.markUnsaved(false));
+	await studios.reopen("a", game, false);
+	expect(only().state).toBe("ready");
+});
+
+test("a window on the user's screen only closes once they said yes", async () => {
+	await ping("a");
+	await studios.showFor("a", game);
+	expect(studios.closeFor("a", game, true)).rejects.toThrow("Ask them first");
+	await studios.closeFor("a", game, true, true);
+	expect(studios.list()).toHaveLength(0);
+});

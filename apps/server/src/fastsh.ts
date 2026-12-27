@@ -9,7 +9,7 @@ import type {
 	Provider,
 	UpdateEvent,
 } from "@kubyx-studio/api/contract";
-import { providers } from "@kubyx-studio/api/contract";
+import { perProvider, providers } from "@kubyx-studio/api/contract";
 import { findFastsh } from "./agents/described-shell";
 import { hourly, isNewer } from "./roblox/versions";
 import { download, latestRelease } from "./shared/github";
@@ -97,11 +97,8 @@ export class Fastsh {
 			isOutdated: isNewer(latest, installed),
 			// A package manager has to do it itself, or it would put its own version back.
 			isManaged: path !== null && /[\\/](scoop|winget)[\\/]/i.test(path),
-			isOn: { claude: isOn("claude"), codex: isOn("codex") },
-			isConfigured: {
-				claude: this.names("claude").length > 0,
-				codex: this.names("codex").length > 0,
-			},
+			isOn: perProvider(isOn),
+			isConfigured: perProvider((provider) => this.names(provider).length > 0),
 		};
 	}
 

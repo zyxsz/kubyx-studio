@@ -4,8 +4,6 @@ import { Kbd } from "@kubyx-studio/ui/components/kbd";
 import { ThreadStatus } from "@kubyx-studio/ui/components/thread-status";
 import {
 	AssetIcon,
-	ClaudeIcon,
-	CodexIcon,
 	CommentIcon,
 	DesignIcon,
 	FolderIcon,
@@ -24,6 +22,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as React from "react";
 import { isReady, useMemory } from "@/lib/memory";
+import { providerLooks } from "@/lib/models";
 import { useOverview, useProject, useThreads } from "@/lib/overview";
 import { useOpenProject } from "@/lib/use-open-project";
 import { useWork } from "@/lib/work";
@@ -73,7 +72,7 @@ export function Commands({
 						.map((thread) => ({
 							id: thread.id,
 							label: thread.title,
-							icon: thread.provider === "claude" ? ClaudeIcon : CodexIcon,
+							icon: providerLooks[thread.provider].icon,
 							detail: thread.settledAt
 								? "Settled"
 								: (thread.branch ?? undefined),

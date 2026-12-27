@@ -4,6 +4,7 @@ import { installed } from "@kubyx-studio/db/installed";
 import { initLogger } from "evlog";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { toolRoutes } from "./agents/app-mcp";
 import { jobRoutes } from "./agents/jobs";
 import type { LanguageLink } from "./editor/editor";
 import { desktopOrigins, devOrigin } from "./env.server";
@@ -90,8 +91,10 @@ app.get("/uploads/:token", async (c) => {
 if (designs) app.route("/design", designs.routes());
 if (models) app.route("/model", models.routes());
 
-// Only the programs the app starts for Codex know such an address.
+// Only the programs the app starts for Codex and Gemini know such an address.
 app.route("/jobs", jobRoutes);
+// Gemini takes the app's tools from here. Each address belongs to one agent, too.
+app.route("/tools", toolRoutes);
 
 app.get("/", (c) => c.text("OK"));
 

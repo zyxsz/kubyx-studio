@@ -19,6 +19,12 @@ function useConversationMotion() {
 /** How far from the end, and how tall everything was then. What's new since then is below that place. */
 export type ConversationPosition = { fromEnd: number; height: number };
 
+/** What the app does with it from outside. */
+export type ConversationActions = {
+	/** Goes to the newest message, because the user wrote one. */
+	toEnd: () => void;
+};
+
 /** What rests while it's out of view. Its size is known by then, so nothing moves. */
 const RESTING =
 	"[data-slot=step], [data-slot=agent-message], [data-slot=user-message]";
@@ -50,10 +56,12 @@ function Conversation({
 	centered = false,
 	position,
 	onPosition,
+	actions,
 	className,
 	children,
 	...props
 }: React.ComponentProps<"div"> & {
+	actions?: React.Ref<ConversationActions>;
 	footer?: React.ReactNode;
 	/** Holds the footer in the middle, for a Thread without messages. It glides down once this turns off. */
 	centered?: boolean;
@@ -70,6 +78,9 @@ function Conversation({
 	const dockTop = React.useRef<number>(undefined);
 	const [isAway, setIsAway] = React.useState(false);
 	const start = React.useRef(position);
+	React.useImperativeHandle(actions, () => ({
+		toEnd: () => motion.current?.toEnd(),
+	}));
 
 	React.useLayoutEffect(() => {
 		if (!scroller.current || !content.current || !tail.current) return;

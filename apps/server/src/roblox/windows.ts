@@ -286,8 +286,8 @@ export const resume = (pid: number) =>
 const PROCESSES = 0x2;
 const ENTRY = 568;
 
-/** The ids of every running program with this file name. */
-export function processesNamed(name: string): number[] {
+/** The ids of every running program with this file name, or only of those that one process started itself. */
+export function processesNamed(name: string, parent?: number): number[] {
 	const { kernel } = api();
 	const snapshot = kernel.CreateToolhelp32Snapshot(PROCESSES, 0);
 	if (!snapshot) return [];
@@ -300,7 +300,10 @@ export function processesNamed(name: string): number[] {
 		more = kernel.Process32NextW(snapshot, ptr(entry))
 	) {
 		const file = entry.toString("utf16le", 44).split("\0", 1)[0];
-		if (file?.toLowerCase() === name.toLowerCase()) {
+		if (
+			file?.toLowerCase() === name.toLowerCase() &&
+			(parent === undefined || entry.readUInt32LE(32) === parent)
+		) {
 			found.push(entry.readUInt32LE(8));
 		}
 	}

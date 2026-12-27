@@ -104,8 +104,15 @@ const types: Record<string, string> = {
 	".bmp": "image/bmp",
 	".tga": "image/tga",
 };
-export const canUpload = (path: string) => extname(path).toLowerCase() in types;
-const GLB = "model/gltf-binary";
+/** Roblox makes a Model out of these, and only takes them with a key. */
+const modelTypes: Record<string, string> = {
+	".glb": "model/gltf-binary",
+	".fbx": "model/fbx",
+};
+export const isModelFile = (path: string) =>
+	extname(path).toLowerCase() in modelTypes;
+export const canUpload = (path: string) =>
+	extname(path).toLowerCase() in types || isModelFile(path);
 
 type Operation = {
 	path?: string;
@@ -171,9 +178,13 @@ export async function uploadPictures({
 			const print = `${owner}:${createHash("sha256").update(data).digest("hex")}`;
 			const before = known[print];
 			if (before) return { file, id: before };
-			const isModel = extname(file).toLowerCase() === ".glb";
-			const type = isModel ? GLB : types[extname(file).toLowerCase()];
-			if (!type) throw new Error("Only PNG, JPG, BMP and TGA pictures work.");
+			const isModel = isModelFile(file);
+			const type = { ...types, ...modelTypes }[extname(file).toLowerCase()];
+			if (!type) {
+				throw new Error(
+					"Only PNG, JPG, BMP and TGA pictures, and FBX and GLB models work.",
+				);
+			}
 			const form = new FormData();
 			form.set(
 				"request",

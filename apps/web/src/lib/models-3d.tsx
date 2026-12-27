@@ -11,7 +11,12 @@ import { locale } from "@kubyx-studio/ui/lib/language";
 import * as React from "react";
 import { api, attempt, designUrl } from "./api";
 import { ModelsContext } from "./contexts";
-import { useOverview, useProject, useThreads } from "./overview";
+import {
+	useOverview,
+	useOverviewPart,
+	useProject,
+	useThreads,
+} from "./overview";
 
 /** Keeps the 3D models of the open Project up to date. They change often while one is made, so it asks one at a time. */
 export function ModelsProvider({ children }: { children: React.ReactNode }) {
@@ -87,13 +92,35 @@ export const stateOf = ({
 }: ModelSummary) =>
 	exporting
 		? "exporting"
-		: status === "working"
-			? isWorking
-				? "working"
-				: "stopped"
-			: review
-				? "review"
+		: // It asked the user to look, so there's nothing in the making until they did.
+			review
+			? "review"
+			: status === "working"
+				? isWorking
+					? "working"
+					: "stopped"
 				: "ready";
+
+/**
+ * What its agent does right now, by the steps of its Thread or of the one it works for. Nothing when that Thread makes
+ * several at once, because the step may be about another one.
+ */
+export function useMakerStep(model: ModelSummary) {
+	const { threadId } = model;
+	const making = (useModels()?.models ?? []).filter(
+		(one) => one.threadId === threadId && stateOf(one) === "working",
+	);
+	const isOnly = making.length === 1 && making[0]?.id === model.id;
+	return useOverviewPart(({ threads }) => {
+		if (!isOnly) return undefined;
+		let thread = threads.find(({ id }) => id === threadId);
+		while (thread && !thread.trail && thread.parentId) {
+			const { parentId } = thread;
+			thread = threads.find(({ id }) => id === parentId);
+		}
+		return thread?.trail?.steps.find(({ state }) => state === "working")?.title;
+	});
+}
 
 export function useModelComments(projectId: string, id: string) {
 	const { modelRevision } = useOverview();

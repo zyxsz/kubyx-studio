@@ -551,6 +551,14 @@ export const appRouter = router({
 			.mutation(({ ctx, input }) => ctx.studio.removeFeedback(input.id)),
 		export: publicProcedure.mutation(({ ctx }) => ctx.studio.exportFeedback()),
 	}),
+	facts: router({
+		git: publicProcedure
+			.input(inputs.id)
+			.query(({ ctx, input }) => ctx.studio.gitFacts(input.id)),
+		machine: publicProcedure
+			.input(inputs.id)
+			.query(({ ctx, input }) => ctx.studio.machineFacts(input.id)),
+	}),
 	settings: router({
 		about: publicProcedure.query(({ ctx }) => ctx.studio.aboutApp()),
 		checkProviders: publicProcedure.mutation(({ ctx }) =>

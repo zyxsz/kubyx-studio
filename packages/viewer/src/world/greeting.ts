@@ -386,6 +386,12 @@ const flyers: Record<string, Flyer> = {
 		size: 0.56,
 		turn: -0.5,
 	},
+	gemini: {
+		cubes: robot("violet", "white", "ink", "rose"),
+		spot: [-26, -14, 0],
+		size: 0.44,
+		turn: 0.6,
+	},
 	land: { cubes: land, spot: [35, -9, 8], size: 0.66, sways: 0.5 },
 	panel: { cubes: panel, spot: [-34, -12, 8], size: 0.56, turn: 0.55 },
 	pad: { cubes: pad, spot: [-26, -27, 14], size: 0.66, turn: 0.5, sways: 0.3 },

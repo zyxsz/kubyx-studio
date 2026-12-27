@@ -28,12 +28,16 @@ const REPO = "https://github.com/QwinkleTee/fastsh";
 const outside: Record<Provider, string> = {
 	claude: "Claude Code",
 	codex: "Codex",
+	gemini: "Antigravity",
 };
 
 function aboutOf(provider: Provider, status: FastshStatus) {
 	const { name } = providerLooks[provider];
 	if (!status.hasProvider[provider]) return `${name} isn’t signed in.`;
 	if (!status.path) return "Install it first.";
+	if (provider === "gemini" && status.isOn.gemini) {
+		return "With Ask and Full Access. In Auto, Gemini runs commands itself, because it can only judge its own.";
+	}
 	return status.isConfigured[provider]
 		? `You also set it up in ${outside[provider]} itself. The switch only counts inside this app.`
 		: `Only inside this app. ${outside[provider]}’s own settings stay as they are.`;

@@ -50,7 +50,7 @@ export const stepInput = z.object({
 		.string()
 		.optional()
 		.describe(
-			'click: the words on a button, such as "Buy", its path, such as LocalPlayer.PlayerGui.Shop.Buy, or "x, y" on the screen. Words are best: they still work when the screen changes. run and wait: "server" or "client" (the default).',
+			'click: the words on a button, such as "Buy", its path, such as LocalPlayer.PlayerGui.Shop.Buy, or "x, y" on the screen. Words are best: they still work when the screen changes. x, y are counted without Roblox\'s bar at the top, like AbsolutePosition, but pictures show that bar: take 58 off the y you read from a picture. run and wait: "server" or "client" (the default).',
 		),
 	seconds: z
 		.number()

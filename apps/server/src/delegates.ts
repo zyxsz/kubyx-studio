@@ -1,6 +1,7 @@
 import {
 	efforts,
 	type Model,
+	type Preferences,
 	type Provider,
 	type Question,
 	type Thread,
@@ -27,6 +28,8 @@ export type DelegateHost = {
 		leads?: boolean;
 	}): Promise<string>;
 	message(id: string, text: string, title?: string): Promise<void>;
+	/** Gives back what it runs on afterwards. */
+	change(id: string, change: Partial<Preferences>): Promise<Thread>;
 	stop(id: string): Promise<void>;
 	/** Its Delegates, with the last thing each one said. */
 	list(): Promise<(Thread & { lastMessage: string; asks: Question[] })[]>;
@@ -35,6 +38,7 @@ export type DelegateHost = {
 const providerNames: Record<Provider, string> = {
 	claude: "Claude",
 	codex: "Codex",
+	gemini: "Gemini",
 };
 
 const describe = (models: Model[]) =>
@@ -145,10 +149,53 @@ ${describe(host.models())}`,
 					.describe(
 						"When this is a new task: what it does now, in a few words. The user finds it by that.",
 					),
+				effort: z
+					.enum(efforts)
+					.optional()
+					.describe("How hard it thinks from this message on."),
 			},
-			run: async ({ delegate_id, message, title }) => {
+			run: async ({ delegate_id, message, title, effort }) => {
+				if (effort) await host.change(delegate_id, { effort });
 				await host.message(delegate_id, message, title);
 				return JSON.stringify({ delegate_id, status: "working" });
+			},
+		}),
+		defineTool({
+			name: "change_delegate",
+			rare: "changes how hard one thinks, its model, or whether it's fast",
+			description:
+				"Changes a Delegate you started, also while it works: how hard it thinks, its model, or whether it answers faster. It keeps everything it knows. A higher effort is for work that came back wrong although the brief was clear, a lower one for simple work that takes too long. It stays with its company: for another one, start a new Delegate.",
+			input: {
+				delegate_id: delegateId,
+				effort: z.enum(efforts).optional(),
+				model: z.string().optional().describe("Another one of its company."),
+				fast: z.boolean().optional().describe("For more usage."),
+			},
+			run: async ({ delegate_id, effort, model: wanted, fast }) => {
+				const model = wanted ? findModel(host.models(), wanted) : undefined;
+				if (wanted && !model) {
+					throw new Error(
+						`There's no model called "${wanted}". These can be used:\n${describe(host.models())}`,
+					);
+				}
+				if (!effort && !model && fast === undefined) {
+					throw new Error("Say what should change: effort, model or fast.");
+				}
+				const now = await host.change(delegate_id, {
+					...(effort && { effort }),
+					...(model && { model: model.id }),
+					...(fast !== undefined && { fast }),
+				});
+				return JSON.stringify({
+					delegate_id,
+					model: now.model,
+					effort: now.effort,
+					fast: now.fast,
+					...(effort &&
+						now.effort !== effort && {
+							note: `${now.model} has no ${effort}, so this is the nearest.`,
+						}),
+				});
 			},
 		}),
 		defineTool({
@@ -160,10 +207,20 @@ ${describe(host.models())}`,
 			run: async () =>
 				JSON.stringify(
 					(await host.list()).map(
-						({ id, title, model, status, reason, lastMessage, asks }) => ({
+						({
+							id,
+							title,
+							model,
+							effort,
+							status,
+							reason,
+							lastMessage,
+							asks,
+						}) => ({
 							delegate_id: id,
 							title,
 							model,
+							effort,
 							status:
 								reason === "limit"
 									? "waiting for its usage limit"

@@ -29,10 +29,12 @@ import { Channel, throttle } from "../channel";
 import { isInside } from "../files";
 import type { SharedPlace } from "../shared/sections";
 import type { Store } from "../store";
+import { takeTurn } from "./busy";
 import {
 	aboutPlace,
 	canUpload,
 	checkKey,
+	isModelFile,
 	uploadPictures,
 	versionsOf,
 } from "./cloud";
@@ -95,6 +97,8 @@ export type RobloxUser = {
 	ask(tool: string, input: string): Promise<void>;
 	/** Wakes the agent up with a message from the app. */
 	tell(text: string): void;
+	/** What another Thread is called. */
+	titleOf(threadId: string): string | undefined;
 };
 
 /** Everything the app does with Roblox: Studios, the places of each Project, Rojo and the user's key. */
@@ -421,13 +425,56 @@ export class Roblox {
 		this.#studios.release(threadId);
 	}
 
-	toolsFor({ threadId, project, accessMode, ask, tell }: RobloxUser) {
+	/** Studios a Thread waits for without holding anything up, by the Thread and the place. */
+	readonly #coming = new Set<string>();
+
+	toolsFor({ threadId, project, accessMode, ask, tell, titleOf }: RobloxUser) {
 		const stops = () => this.#stops.get(threadId) ?? 0;
+		/** Goes on after the tool answered. The agent stays in the Thread's work, and hears how it went. */
+		const later = (run: () => Promise<string>) => {
+			const before = stops();
+			this.#jobs.set(threadId, (this.#jobs.get(threadId) ?? 0) + 1);
+			void run().then((text) => {
+				if (stops() !== before) return;
+				this.#jobs.set(threadId, (this.#jobs.get(threadId) ?? 1) - 1);
+				tell(`[From Kubyx Studio, not the user] ${text}`);
+			});
+		};
+		/** Uses a Studio, but never sits and waits for long until it's free or open. */
+		const useSoon = <Result>(
+			target: Target,
+			run: (studio: OpenStudio) => Promise<Result>,
+		) =>
+			takeTurn(run, {
+				key: `${threadId} ${target.name}`,
+				name: target.name,
+				coming: this.#coming,
+				use: (once) => this.#studios.use(threadId, target, once),
+				about: () => {
+					const { threadId: by, note } = this.#studios.about(target);
+					return {
+						by:
+							by !== null && by !== threadId
+								? { title: titleOf(by) ?? "another one" }
+								: undefined,
+						note,
+					};
+				},
+				later,
+			});
 		const use = async <Result>(
 			wanted: string | undefined,
 			run: (studio: OpenStudio) => Promise<Result>,
-		) =>
-			this.#studios.use(threadId, this.#find(project, threadId, wanted), run);
+		) => useSoon(this.#find(project, threadId, wanted), run);
+		/** A window on the user's screen is only closed after they said yes. */
+		const mayClose = async (tool: string, target: Target) => {
+			if (!this.#studios.about(target).isShown) return false;
+			await ask(
+				tool,
+				`“${target.name}” is on your screen right now. The agent wants to ${tool === "studio_close" ? "close it" : "close it and open it again"}.`,
+			);
+			return true;
+		};
 		const bring = bringTools({
 			folder: project.path,
 			mayChange: async (tool, input) => {
@@ -440,15 +487,40 @@ export class Roblox {
 					studio.markUnsaved(true);
 					await this.#save(studio, this.#find(project, threadId, file));
 				}),
-			addCopy: (file, name) => this.#addCopy(project, file, name),
+			addCopy: async (file, name) => {
+				await this.#addCopy(project, file, name);
+				// Only now it counts as a copy, so its Rojo project may write into it.
+				const target = this.#find(project, threadId, name);
+				if (!target.rojo) return this.#whyNotSynced(target);
+				await use(name, async () => {});
+				const problem = this.#warnings.get(target.name);
+				this.#warnings.delete(target.name);
+				const { port } = this.#rojo.about(target.rojo);
+				return (
+					problem ??
+					this.#whyNotSynced(target) ??
+					`Rojo is connected on port ${port}, so its scripts follow the files beside it.`
+				);
+			},
 		});
 		const tools = studioTools({
 			places: () => this.placesIn(project.id),
 			accessMode,
 			ask,
-			use: async (wanted, run) => {
+			use: async (wanted, run, how) => {
 				const target = this.#find(project, threadId, wanted);
-				const result = await this.#studios.use(threadId, target, run);
+				if (how === "looks") {
+					const { threadId: by } = this.#studios.about(target);
+					const seen =
+						by !== null && by !== threadId
+							? await this.#studios.peek(target, run)
+							: undefined;
+					if (seen) return seen.result;
+				}
+				const result =
+					how === "patient"
+						? await this.#studios.use(threadId, target, run)
+						: await useSoon(target, run);
 				const warning =
 					this.#aboutQuestions(threadId, target) ??
 					this.#warnings.get(target.name) ??
@@ -457,15 +529,7 @@ export class Roblox {
 				this.#warnings.delete(target.name);
 				return `${result}\n\nNote: ${warning}` as typeof result;
 			},
-			later: (run) => {
-				const before = stops();
-				this.#jobs.set(threadId, (this.#jobs.get(threadId) ?? 0) + 1);
-				void run().then((text) => {
-					if (stops() !== before) return;
-					this.#jobs.set(threadId, (this.#jobs.get(threadId) ?? 1) - 1);
-					tell(`[From Kubyx Studio, not the user] ${text}`);
-				});
-			},
+			later,
 			nameOf: (wanted) => this.#find(project, threadId, wanted).name,
 			wayIn: (place) => readWayIn(project.path, place),
 			saveWayIn: async (place, wayIn) => {
@@ -495,18 +559,38 @@ export class Roblox {
 			},
 			reopen: async (wanted, isDiscarding) => {
 				const target = this.#find(project, threadId, wanted);
-				await this.#studios.reopen(threadId, target, isDiscarding);
+				const isAllowed = await mayClose("studio_reopen", target);
+				await this.#studios.reopen(threadId, target, isDiscarding, isAllowed);
 				const problem = this.#warnings.get(target.name);
 				this.#warnings.delete(target.name);
-				return problem ?? this.#whyNotSynced(target);
+				const why = problem ?? this.#whyNotSynced(target);
+				if (!why || !target.rojo) return why;
+				// Its window can look strange while everything arrives, so what counts is what's in the scripts.
+				const { rojo } = target;
+				const count = await this.#studios
+					.use(threadId, target, (studio) => differentScripts(studio, rojo))
+					.then(
+						(found) => found.count,
+						() => null,
+					);
+				return count === null
+					? why
+					: count === 0
+						? `${why} But every script in Studio is the same as in the files right now. Change one and look whether it arrives before you rely on it.`
+						: `${why} ${count} scripts in Studio aren't the same as in the files.`;
 			},
 			close: async (wanted, isDiscarding) => {
 				const target = this.#find(project, threadId, wanted);
-				await this.#studios.closeFor(threadId, target, isDiscarding);
+				const isAllowed = await mayClose("studio_close", target);
+				await this.#studios.closeFor(threadId, target, isDiscarding, isAllowed);
 				return target.name;
 			},
-			reveal: async (wanted) => {
+			reveal: async (wanted, isShown) => {
 				const target = this.#find(project, threadId, wanted);
+				if (!isShown) {
+					await this.#studios.hideFor(target);
+					return target.name;
+				}
 				await this.#studios.showFor(threadId, target);
 				return target.name;
 			},
@@ -575,7 +659,7 @@ export class Roblox {
 		const key = `${threadId} ${target.name} ${title}`;
 		if (this.#toldQuestions.has(key)) return;
 		this.#toldQuestions.add(key);
-		return `Studio asks something in the hidden window of ${target.name}${title ? `: “${title}”` : ""}. It may change the place, so don't answer it yourself. Tell the user, and bring it to them with studio_show when they're ready. Until then, some things in this Studio may not work.`;
+		return `Studio asks something in the hidden window of ${target.name}${title && title !== "Roblox Studio" ? `: “${title}”` : ". Its title says nothing, and it's often the offer to restore an older state"}. It may change the place, so don't answer it yourself. Tell the user, and bring it to them with studio_show when they're ready. Until then, some things in this Studio may not work.`;
 	}
 
 	/** Why the scripts in a place aren't the Project's, or null when they are. */
@@ -792,7 +876,9 @@ export class Roblox {
 		const paths = files.map((file) => resolve(project.path, file));
 		for (const path of paths) {
 			if (!canUpload(path)) {
-				throw new Error(`${path} isn't a PNG, JPG, BMP or TGA picture.`);
+				throw new Error(
+					`${path} isn't a PNG, JPG, BMP or TGA picture, or an FBX or GLB model.`,
+				);
 			}
 			if (!(await stat(path).catch(() => null))) {
 				throw new Error(`${path} doesn't exist.`);
@@ -825,6 +911,11 @@ export class Roblox {
 			);
 			this.onShared(project.id);
 			return say(results);
+		}
+		if (paths.some(isModelFile)) {
+			throw new Error(
+				"FBX and GLB models only upload with a key that may write assets (asset:write), and the app has none. The user can add one in Settings > Roblox.",
+			);
 		}
 		// Without a key, Studio uploads them one after another.
 		return withStudio(async (studio) => {

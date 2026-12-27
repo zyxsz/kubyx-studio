@@ -34,13 +34,13 @@ Kubyx Studio gives agents the tools to make those things, and gives **you** a pl
 
 |                                |                                                                                                                                        |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 💬 **Threads**                 | Talk to Claude or Codex. Every step is shown in plain words, with the changes, pictures and results.                                   |
+| 💬 **Threads**                 | Talk to Claude, Codex or Gemini. Every step is shown in plain words, with the changes, pictures and results.                           |
 | 🧊 **3D models**               | Characters, objects and whole maps, made in Blender or with code. Turn them, walk through them, and pin comments on a part or a frame. |
 | 🎨 **Designs**                 | Menus and HUDs that run from their real Luau, before they're in the game. Try them as a new player, a rich one, or on a phone.         |
 | ✅ **Issues and plans**        | Big ideas become small pieces that agents can work through, one after another or side by side.                                         |
 | 🕹️ **Studio without the mess** | Agents build and playtest in hidden Roblox Studios. Several can work at once without getting in each other's way.                      |
 | 📝 **Playtest notes**          | Play your game on Roblox and write comments on top of it. They're ready to hand to an agent when you're done.                          |
-| 🧠 **Shared memory**           | What one agent learns about your game, all of them know, whether it's Claude or Codex.                                                 |
+| 🧠 **Shared memory**           | What one agent learns about your game, all of them know, whether it's Claude, Codex or Gemini.                                         |
 | 🔁 **Workflows**               | Save work you do often as steps, and start it again with one message.                                                                  |
 
 ### 🧊 See it before it's in the game
@@ -79,7 +79,7 @@ Say what you want to make, and an agent splits it into issues. You see what's go
 | 🎮  | [**Roblox Studio**](https://create.roblox.com)               | Agents build your game in it     |
 | 🟠  | [**Claude Code**](https://claude.com/claude-code), signed in | Runs the Claude agents           |
 
-Optional: [**Codex**](https://developers.openai.com/codex), signed in, for GPT models too. [**Rojo**](https://rojo.space), if your game's scripts are files. [**Blender**](https://www.blender.org), if you want models from it.
+Optional: [**Codex**](https://developers.openai.com/codex), signed in, for GPT models too. [**Antigravity CLI**](https://antigravity.google/product/antigravity-cli), signed in, for Gemini and pictures from Nano Banana. [**Rojo**](https://rojo.space), if your game's scripts are files. [**Blender**](https://www.blender.org), if you want models from it.
 
 **2. Let it use Studio**
 
@@ -103,7 +103,7 @@ From version 0.2.0 on, the app looks for newer versions by itself. It shows you 
 Would you rather run it from its source code? See [Development](#-development).
 
 > [!NOTE]
-> Agents use your own Claude or Codex plan. Kubyx Studio has no account and no fees of its own.
+> Agents use your own Claude, Codex or Google plan. Kubyx Studio has no account and no fees of its own.
 
 ## 🎮 Your first game
 
@@ -143,6 +143,7 @@ flowchart LR
     App <--> Server[⚙️ Local server<br/>only on your PC]:::server
     Server <--> Claude[🟠 Claude Code]:::agent
     Server <--> Codex[⚪ Codex]:::agent
+    Server <--> Gemini[🟣 Antigravity<br/>Gemini]:::agent
     Server <--> Studio[🎮 Roblox Studio<br/>hidden]:::tool
     Server <--> Blender[🧊 Blender<br/>or code]:::tool
     Server <--> Files[(📁 Your game's<br/>folder)]:::files
@@ -155,7 +156,7 @@ flowchart LR
     classDef files fill:#6ee7a8,stroke:#1c8a52,color:#06301b
 ```
 
-- 🏠 **It stays on your PC.** The app has no server on the internet. Conversations, settings and your Roblox key are in a folder on your PC, `~/.kubyx-studios`. What you send to an agent goes to Claude or OpenAI, as in their own apps.
+- 🏠 **It stays on your PC.** The app has no server on the internet. Conversations, settings and your Roblox key are in a folder on your PC, `~/.kubyx-studios`. What you send to an agent goes to Anthropic, OpenAI or Google, as in their own apps.
 - 🤝 **It's made for teams.** What belongs to the game, such as its memory, plans, Designs and models, is in `.kubyx-studio` in the game's folder. Commit it, and everyone on the team gets it.
 - 🌍 **In your language.** English and Brazilian Portuguese.
 
@@ -240,7 +241,7 @@ No. Your game is still a normal Roblox game, and you can open it in Studio at an
 <details>
 <summary><b>What does it cost?</b></summary>
 <br>
-The app itself has no fees. Agents use up your Claude or Codex plan, and the app shows how much of it is left.
+The app itself has no fees. Agents use up your Claude, Codex or Google plan, and the app shows how much of it is left.
 </details>
 
 <details>

@@ -76,6 +76,7 @@ import {
 	pacesIn,
 	stateOf,
 	toBase64,
+	useMakerStep,
 	useModel,
 	useModelComments,
 	useModels,
@@ -406,7 +407,7 @@ function ModelMenu({
 
 /** Something goes on with the model while the version before can still be looked at. */
 function Banner({ model }: { model: ModelSummary }) {
-	const { title, detail, share } = progressOf(model);
+	const { title, detail, share } = progressOf(model, useMakerStep(model));
 	const isStopped = stateOf(model) === "stopped";
 	return (
 		<motion.div
@@ -421,15 +422,17 @@ function Banner({ model }: { model: ModelSummary }) {
 				<span className="shrink-0 text-sm font-medium">
 					{title === "Generating" ? "Working on a new version" : title}
 				</span>
-				{!isStopped && (
+				{!isStopped && share !== null && (
 					<span className="text-soft ml-auto tabular-nums">
 						{Math.round(share * 100)} %
 					</span>
 				)}
 			</p>
-			<PixelMeter value={share * 0.89} label={title} className="flex-none" />
+			{share !== null && (
+				<PixelMeter value={share * 0.89} label={title} className="flex-none" />
+			)}
 			<p className="text-soft truncate">{detail}</p>
-			{!isStopped && <BlenderStrip modelId={model.id} className="w-full" />}
+			{!isStopped && <BlenderStrip model={model} className="w-full" />}
 		</motion.div>
 	);
 }

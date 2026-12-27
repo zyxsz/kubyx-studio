@@ -94,9 +94,7 @@ function Part({ part }: { part: BatchPart }) {
 			{isOpen && (
 				<div className="mt-0.5 mb-2.5 flex flex-col gap-1.5">
 					<CodeBlock wrap code={code} className="max-h-40 overflow-y-auto" />
-					<ReadableOutput command={command}>
-						{output || "It said nothing."}
-					</ReadableOutput>
+					<ReadableOutput command={command}>{output ?? ""}</ReadableOutput>
 				</div>
 			)}
 		</li>

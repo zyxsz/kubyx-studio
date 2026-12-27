@@ -26,10 +26,14 @@ import type { WayIn } from "./way-in";
 export type StudioHost = {
 	places(): Place[];
 	accessMode(): AccessMode;
-	/** Opens the place if it isn't, waits for its turn, and runs something in its Studio. */
+	/**
+	 * Opens the place if it isn't, and runs something in its Studio. When it isn't free soon, it throws, and the agent hears
+	 * later that it is. `patient` waits as long as it takes, and `looks` doesn't need a turn.
+	 */
 	use<Result>(
 		place: string | undefined,
 		run: (studio: OpenStudio) => Promise<Result>,
+		how?: "patient" | "looks",
 	): Promise<Result>;
 	/** Asks the user. Throws when they don't allow it. */
 	ask(tool: string, input: string): Promise<void>;
@@ -63,8 +67,8 @@ export type StudioHost = {
 	): Promise<string | null>;
 	/** Closes the Studio of a place, and gives back its name. */
 	close(place: string | undefined, isDiscarding: boolean): Promise<string>;
-	/** Brings a place's Studio window to the user. */
-	reveal(place: string | undefined): Promise<string>;
+	/** Brings a place's Studio window to the user, or takes it away again. */
+	reveal(place: string | undefined, isShown: boolean): Promise<string>;
 	upload(
 		files: string[],
 		group: number | undefined,
@@ -163,7 +167,7 @@ export function studioTools(host: StudioHost): AgentTool[] {
 	return [
 		defineTool({
 			name: toolName("look"),
-			description: `Looks at the game in Roblox Studio: a part of its tree, or a search. Every studio_ tool opens, wakes and restarts Studio by itself, and waits when another agent works in the same place. Studio is hidden, so never ask the user to open or focus it. When they want to see it themselves, use studio_show.
+			description: `Looks at the game in Roblox Studio: a part of its tree, or a search. Every studio_ tool opens, wakes and restarts Studio by itself. This one works also while another agent uses the same place. The others then tell you right away that it's busy, and you get a message when it's your turn: never wait for it, go on with the code or another part. Studio is hidden, so never ask the user to open or focus it. When they want to see it themselves, use studio_show.
 
 Scripts are files in the Project and sync into Studio by themselves. Read and change them as files, never in Studio.
 
@@ -183,14 +187,18 @@ ${describePlaces(host.places())}`,
 				limit: z.number().int().min(1).max(500).optional(),
 			},
 			run: async ({ place: wanted, ...input }) =>
-				host.use(wanted, async (studio) => {
-					const answer = await studio.call("execute_luau", {
-						datamodel_type: studio.isPlaying ? "Client" : "Edit",
-						code: lookLuau(input),
-					});
-					if (answer.failed) throw new Error(text(answer.text));
-					return text(answer.text, 20_000);
-				}),
+				host.use(
+					wanted,
+					async (studio) => {
+						const answer = await studio.call("execute_luau", {
+							datamodel_type: studio.isPlaying ? "Client" : "Edit",
+							code: lookLuau(input),
+						});
+						if (answer.failed) throw new Error(text(answer.text));
+						return text(answer.text, 20_000);
+					},
+					"looks",
+				),
 		}),
 		defineTool({
 			name: toolName("run"),
@@ -243,26 +251,30 @@ ${describePlaces(host.places())}`,
 					: source;
 				await mayChange("run", code);
 				const run = () =>
-					host.use(wanted, async (studio) => {
-						if (where !== "edit") await studio.play(true);
-						// Before it runs, because code that fails or takes too long may have changed something too.
-						else studio.markUnsaved(true);
-						const answer = await studio.call(
-							"execute_luau",
-							{
-								datamodel_type: {
-									edit: "Edit",
-									server: "Server",
-									client: "Client",
-								}[where],
-								code: withPrints(code, where === "edit" ? EDIT_POINT : ""),
-								timeout: seconds,
-							},
-							(seconds + 10) * 1000,
-						);
-						if (answer.failed) throw new Error(text(answer.text));
-						return text(answer.text);
-					});
+					host.use(
+						wanted,
+						async (studio) => {
+							if (where !== "edit") await studio.play(true);
+							// Before it runs, because code that fails or takes too long may have changed something too.
+							else studio.markUnsaved(true);
+							const answer = await studio.call(
+								"execute_luau",
+								{
+									datamodel_type: {
+										edit: "Edit",
+										server: "Server",
+										client: "Client",
+									}[where],
+									code: withPrints(code, where === "edit" ? EDIT_POINT : ""),
+									timeout: seconds,
+								},
+								(seconds + 10) * 1000,
+							);
+							if (answer.failed) throw new Error(text(answer.text));
+							return text(answer.text);
+						},
+						background ? "patient" : undefined,
+					);
 				if (!background) return run();
 				host.later(async () => {
 					try {
@@ -568,7 +580,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			name: toolName("close"),
 			rare: "closes the Studio of a place that nobody needs anymore",
 			description:
-				"Closes the Studio the app opened for a place, such as a copy you're done with. Never needed for tidying up: one that nobody uses sleeps, and closes by itself when nothing is unsaved in it. Never end Studio's processes another way.",
+				"Closes the Studio the app opened for a place, such as a copy you're done with. When it's on the user's screen, the app asks them first. Never needed for tidying up: one that nobody uses sleeps, and closes by itself when nothing is unsaved in it. Never end Studio's processes another way.",
 			input: {
 				place,
 				discard: z
@@ -583,18 +595,22 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 			name: toolName("show"),
 			rare: "brings the Studio of a place to the user's screen, when they ask to see it",
 			description:
-				"Shows the user the Studio window of a place, in front of everything else, and opens the place first if it isn't open. Only when they ask to see or open it: it covers what they're doing. You can go on using it. They hide it again on the Studios page.",
-			input: { place },
-			run: async ({ place: wanted }) => {
-				const name = await host.reveal(wanted);
+				"Shows the user the Studio window of a place, in front of everything else, and opens the place first if it isn't open. Only when they ask to see or open it: it covers what they're doing. You can go on using it. With `hide` it goes away again, when they want that or are done with it.",
+			input: {
+				place,
+				hide: z.boolean().optional().describe("Take it off their screen."),
+			},
+			run: async ({ place: wanted, hide = false }) => {
+				const name = await host.reveal(wanted, !hide);
+				if (hide) return `“${name}” is hidden again.`;
 				return `“${name}” is on the user's screen now.`;
 			},
 		}),
 		defineTool({
 			name: toolName("upload"),
-			rare: "puts pictures on Roblox and gives back their ids",
+			rare: "puts pictures and mesh files (FBX, GLB) on Roblox and gives back their ids, many at once",
 			description:
-				"Uploads pictures from the Project to Roblox and gives back their ids, many at once. A picture that was uploaded before keeps its id. Pass all of them in one call. Nobody is asked, and what's up there stays there for good, so be sure before you call it: you looked at every file, it's the finished one the game will use and no try, screenshot or reference, and nothing private is in it.",
+				"Uploads pictures and mesh files from the Project to Roblox and gives back their ids, many at once. It needs no place for that. A model gets the id of a Model, with its meshes inside. A picture that was uploaded before keeps its id. Pass all of them in one call. Nobody is asked, and what's up there stays there for good, so be sure before you call it: you looked at every file, it's the finished one the game will use and no try, screenshot or reference, and nothing private is in it.",
 			input: {
 				about: line(300).describe(
 					"What they are, and where the game uses them.",
@@ -603,7 +619,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					.array(z.string())
 					.min(1)
 					.max(500)
-					.describe("PNG, JPG, BMP or TGA files."),
+					.describe("PNG, JPG, BMP, TGA, FBX or GLB files."),
 				group: z
 					.number()
 					.int()
@@ -649,7 +665,13 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				return host.use(wanted, async (studio) => {
 					if (!onlyLooks(tool)) studio.markUnsaved(true);
 					const answer = await studio.call(tool, input, 6 * 60_000);
-					if (answer.failed) throw new Error(text(answer.text));
+					if (answer.failed) {
+						throw new Error(
+							/^.*Scope '.+' has not been granted/s.test(answer.text)
+								? `${text(answer.text)}\n\nRoblox gives these rights to a game, and a local place file belongs to none. Use a place on Roblox as \`place\`. For pictures, FBX and GLB files, studio_upload needs no place at all.`
+								: text(answer.text),
+						);
+					}
 					return { text: text(answer.text, 30_000), pictures: answer.pictures };
 				});
 			},

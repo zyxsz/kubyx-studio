@@ -20,7 +20,7 @@ import type { z } from "zod";
 import type { Cut, History } from "./history";
 import type { UsageNews } from "./usage";
 
-// The one shape both Providers are translated into. A Thread never knows which agent it's talking to.
+// The one shape all Providers are translated into. A Thread never knows which agent it's talking to.
 
 export const INSTRUCTIONS = `You are working inside Kubyx Studio, a Windows app where people make Roblox games by directing agents. The current folder is the user's Project.
 Reply in plain words, and keep messages short. The app shows your tool calls and diffs, so don't repeat code you just wrote.
@@ -49,8 +49,8 @@ The user's app is in ${name}.
 const FASTSH = `
 Run commands on this PC with the fastsh tools: on Windows they're much faster than a new shell each time. Put commands that don't wait for each other into one run_batch. Take another shell only for what fastsh can't do.`;
 
-const ASKING = `
-When you need a decision that only the user can make, ask it with ask_user: they get a notification and choose with one click. Don't write the question into a message instead. First do what can go on without the answer. Don't ask what you can find out yourself, or whether you may go on.`;
+const asking = (tool: string) => `
+When you need a decision that only the user can make, ask it with ${tool}: they get a notification and choose with one click. Don't write the question into a message instead. First do what can go on without the answer. Don't ask what you can find out yourself, or whether you may go on.`;
 
 /** For a Provider whose questions don't hold the agent up. */
 const ASKING_LATER = `
@@ -215,7 +215,8 @@ export const instructionsFor = (
 		| "modelWay"
 		| "isDelegate"
 	>,
-	asksLater = false,
+	/** The Provider's own way to ask the user: one that doesn't hold the agent up, or the name of a tool that does. */
+	ownAsking: "later" | (string & {}) | null = null,
 ) =>
 	(character ? `${character}\n\n# This app\n\n` : "") +
 	INSTRUCTIONS +
@@ -224,8 +225,9 @@ export const instructionsFor = (
 	(isDelegate
 		? ASKING_LEADER
 		: tools.some(({ name }) => name === "ask_user")
-			? ASKING
-			: asksLater && tools.some(({ name }) => name === "notify_user")
+			? asking(ownAsking && ownAsking !== "later" ? ownAsking : "ask_user")
+			: ownAsking === "later" &&
+					tools.some(({ name }) => name === "notify_user")
 				? ASKING_LATER
 				: NOT_ASKING) +
 	describeRare(tools) +
@@ -358,6 +360,10 @@ export type AgentOptions = AgentSettings & {
 	memory?: AgentMemory;
 	/** The app keeps the memory of this Project, so the Provider's own one is off. */
 	hasMemory?: boolean;
+	/** The goal its Thread already has, for a Provider that doesn't keep it. */
+	goal?: Goal | null;
+	/** Whether others work for it right now, and will wake it up. */
+	isHelped?: () => boolean;
 	/** Names of MCP servers from the user's setup that it doesn't get. */
 	withoutServers?: string[];
 	/** Servers the app brings along, because the user has none of that kind. */

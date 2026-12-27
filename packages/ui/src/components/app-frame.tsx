@@ -15,6 +15,13 @@ const HEADER_END = { controls: 218, panel: 10 };
  * Thread always keeps enough room. Everything else is in pixels.
  */
 const PANEL = { min: 360, normal: 0.34, thread: 440, sidebar: 264, rail: 72 };
+/** As wide as the sidebar. */
+const ASIDE = 264;
+/** With less, the buttons of the message box don't fit beside each other. */
+const ASIDE_THREAD = 560;
+/** The narrowest window that has room for it beside the Thread. */
+export const slimRoom = (sidebarOpen: boolean) =>
+	PANEL.rail + (sidebarOpen ? PANEL.sidebar : 0) + ASIDE + 10 + ASIDE_THREAD;
 
 /**
  * The whole window: rail, sidebar, Thread and side panel. Below 1200 px, the panel covers the Thread instead of sitting beside it.
@@ -26,6 +33,7 @@ function AppFrame({
 	sidebarOpen,
 	header,
 	panel,
+	aside,
 	panelWidth = PANEL.normal,
 	onPanelWidthChange,
 	windowControls,
@@ -39,6 +47,8 @@ function AppFrame({
 	header: React.ReactNode;
 	/** A SidePanel, or nothing. */
 	panel?: React.ReactNode;
+	/** A slim card in the panel's place, while there's no panel. */
+	aside?: React.ReactNode;
 	/** Its part of the window's width, from 0 to 1. */
 	panelWidth?: number;
 	/** Lets the user drag its edge. */
@@ -50,12 +60,15 @@ function AppFrame({
 	children: React.ReactNode;
 }) {
 	const isWide = useMediaQuery("(min-width: 1200px)");
-	const isBeside = isWide && Boolean(panel);
+	const hasAside = !panel && Boolean(aside);
+	// It's slim, so it fits beside the Thread in windows where the panel wouldn't.
+	const hasSlimRoom = useMediaQuery(`(min-width: ${slimRoom(sidebarOpen)}px)`);
+	const isBeside = (isWide && Boolean(panel)) || (hasSlimRoom && hasAside);
 	const [isDragging, setIsDragging] = React.useState(false);
 	const room = `calc(100vw - ${PANEL.thread + PANEL.rail + (sidebarOpen ? PANEL.sidebar : 0) + 10}px)`;
 	const widthOf = (part: number) =>
 		`max(${PANEL.min}px, min(${part * 100}vw, ${room}))`;
-	const width = widthOf(panelWidth);
+	const width = hasAside ? `${ASIDE}px` : widthOf(panelWidth);
 	/** The panel, and the empty space behind it that keeps the Thread away. */
 	const side = React.useRef<HTMLDivElement>(null);
 	const space = React.useRef<HTMLDivElement>(null);
@@ -88,7 +101,7 @@ function AppFrame({
 				{ duration: DURATION, easing: "cubic-bezier(0.2, 0, 0, 1)" },
 			);
 		}
-	}, [sidebarOpen, isBeside]);
+	}, [sidebarOpen, isBeside, hasAside]);
 
 	React.useEffect(() => {
 		if (!main.current) return;
@@ -142,6 +155,24 @@ function AppFrame({
 					style={{ width: `calc(${width} + 10px)` }}
 				/>
 			)}
+			<AnimatePresence initial={false}>
+				{hasAside && (
+					<motion.div
+						key="aside"
+						initial={{ x: 40, opacity: 0 }}
+						animate={{ x: 0, opacity: 1 }}
+						exit={{ x: 40, opacity: 0 }}
+						transition={slide}
+						style={{ width: ASIDE }}
+						className={cn(
+							"absolute top-11 right-2.5 bottom-2.5 z-10 flex",
+							!hasSlimRoom && "shadow-dialog rounded-[17px] bg-[#1b1a1f]",
+						)}
+					>
+						{aside}
+					</motion.div>
+				)}
+			</AnimatePresence>
 			<AnimatePresence initial={false}>
 				{panel && (
 					<motion.div

@@ -400,13 +400,20 @@ export function pet({ hasBigEars, hasCollar, isGrey }: PetLook = {}): Shape {
 	};
 }
 
-/** Who works on a game: two agents and Studio. Whoever isn't there yet stands still and grey. */
-export function team(isThere: [boolean, boolean, boolean]): Shape {
-	const looks: [Color, Color][] = [
-		["terra", "sand"],
-		["white", "ink"],
-		["sky", "white"],
-	];
+const members = {
+	claude: ["terra", "sand"],
+	codex: ["white", "ink"],
+	gemini: ["violet", "white"],
+	studio: ["sky", "white"],
+} satisfies Record<string, [Color, Color]>;
+
+/** Who works on a game: the agents and Studio. Whoever isn't there yet stands still and grey. */
+export function team(there: Record<keyof typeof members, boolean>): Shape {
+	const names = Object.keys(members) as (keyof typeof members)[];
+	const looks = names.map((name) => members[name]);
+	const isThere = names.map((name) => there[name]);
+	const APART = 12;
+	const placeOf = (index: number) => (index - (names.length - 1) / 2) * APART;
 	return {
 		cubes: whole(
 			...looks.map(([color, face], index) => {
@@ -436,16 +443,18 @@ export function team(isThere: [boolean, boolean, boolean]): Shape {
 							part,
 						),
 					),
-					(index - 1) * 13,
+					placeOf(index),
 					0,
 					0,
 				);
 			}),
 		),
-		size: 48,
+		size: 57,
 		middle: [0, 6, 0],
 		from: { around: 0.42, above: 0.34 },
-		pivots: { "one-0": [-13, 0, 0], "one-1": [0, 0, 0], "one-2": [13, 0, 0] },
+		pivots: Object.fromEntries(
+			names.map((_, index) => [`one-${index}`, [placeOf(index), 0, 0]]),
+		),
 		move: (part, time) => {
 			const index = Number(part.slice(4));
 			return isThere[index]

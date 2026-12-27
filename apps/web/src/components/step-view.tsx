@@ -1,4 +1,5 @@
 import {
+	ANTIGRAVITY_IMAGES,
 	type Attachment,
 	CODEX_IMAGES,
 	type IssueStatus,
@@ -34,6 +35,7 @@ import {
 	CommentIcon,
 	DelegateIcon,
 	DesignIcon,
+	EffortIcon,
 	FolderIcon,
 	ImageIcon,
 	IssueIcon,
@@ -55,12 +57,14 @@ import {
 } from "@kubyx-studio/ui/lib/icons";
 import { focusRing } from "@kubyx-studio/ui/lib/styles";
 import { cn } from "@kubyx-studio/ui/lib/utils";
+import { useNavigate } from "@tanstack/react-router";
 import * as React from "react";
 import { attachmentUrl } from "@/lib/api";
 import { batchOf, labelFrom, labelOf } from "@/lib/command";
 import type { StepItem, StepRow } from "@/lib/conversation";
 import { imageModelName, toDollars } from "@/lib/image-models";
 import { fileProps } from "@/lib/open-file";
+import { useQuietThread } from "@/lib/overview";
 import { usePanelActions } from "@/lib/panel";
 import { CommandBatch, CommandResult, commandIcons } from "./command-batch";
 import {
@@ -389,6 +393,7 @@ function PictureBody({ action }: { action: PictureStep }) {
 		...facts,
 		typeof cost === "number" && toDollars(cost),
 		model === CODEX_IMAGES && "On your Codex plan",
+		model === ANTIGRAVITY_IMAGES && "On your Google plan",
 	].filter(Boolean);
 	return (
 		<div className="flex flex-col gap-1.5">
@@ -423,6 +428,65 @@ function PictureBody({ action }: { action: PictureStep }) {
 					</p>
 				)}
 			</div>
+		</div>
+	);
+}
+
+type ThreadStep = Extract<StepAction, { type: "thread" }>;
+
+/** What another Thread is called now. The agent may only have said its id. */
+function ThreadName({ action: { threadId, about } }: { action: ThreadStep }) {
+	const thread = useQuietThread(threadId ?? null);
+	return thread?.title ?? (about || "another Thread");
+}
+
+function threadLook(action: ThreadStep): Look {
+	const icon = CommentIcon;
+	const target = <ThreadName action={action} />;
+	switch (action.tool) {
+		case "list":
+			return {
+				icon,
+				verb: ["Looking at", "Looked at", "look at"],
+				target: action.about ? `Threads with “${action.about}”` : "the Threads",
+			};
+		case "read":
+			return { icon, verb: ["Reading", "Read", "read"], target };
+		case "send":
+			return { icon, verb: ["Writing to", "Wrote to", "write to"], target };
+		case "start":
+			return {
+				icon,
+				verb: ["Starting the Thread", "Started the Thread", "start the Thread"],
+				target,
+			};
+		case "change":
+			return { icon, verb: ["Changing", "Changed", "change"], target };
+	}
+}
+
+/** What was sent or changed, and the way to that Thread. */
+function ThreadBody({ action: { text, threadId } }: { action: ThreadStep }) {
+	const navigate = useNavigate();
+	const isThere = useQuietThread(threadId ?? null) !== undefined;
+	return (
+		<div className="flex flex-col items-start gap-1.5">
+			{text && (
+				<div className="bg-card max-h-72 w-full overflow-y-auto rounded-lg px-3.5 py-2.5 select-text">
+					<Markdown className="text-muted-foreground text-2sm">{text}</Markdown>
+				</div>
+			)}
+			{isThere && threadId && (
+				<Button
+					variant="secondary"
+					size="sm"
+					onClick={() =>
+						void navigate({ to: "/threads/$threadId", params: { threadId } })
+					}
+				>
+					Open the Thread
+				</Button>
+			)}
 		</div>
 	);
 }
@@ -678,6 +742,14 @@ export function lookOf(action: StepAction): Look {
 				icon: DelegateIcon,
 				verb: ["Delegating", "Delegated", "delegate"],
 				target: action.about,
+			};
+		case "thread":
+			return threadLook(action);
+		case "limits":
+			return {
+				icon: EffortIcon,
+				verb: ["Looking at", "Looked at", "look at"],
+				target: "the usage limits",
 			};
 		case "skill":
 			return {
@@ -966,6 +1038,12 @@ function bodyOf({ action, error }: StepItem): React.ReactNode {
 			(action.text || action.workflowId) && <WorkflowBody action={action} />
 		);
 	}
+	if (action.type === "thread" && !error) {
+		return (action.text || action.threadId) && <ThreadBody action={action} />;
+	}
+	if (action.type === "limits" && !error) {
+		return action.text && <Output>{action.text}</Output>;
+	}
 	if (action.type === "feedback" && action.text) {
 		return (
 			<p className="bg-card rounded-lg px-3.5 py-2.5 text-xs text-pretty whitespace-pre-wrap select-text">
@@ -1191,13 +1269,8 @@ const ActionStep = React.memo(function ActionStep({
 					)
 				)
 			}
-			// Pictures are there to be seen.
-			// So is what the user answered, until they close it.
-			defaultOpen={
-				action.type === "images" ||
-				action.type === "ask" ||
-				(action.type === "picture" && action.tool === "generate")
-			}
+			// Pictures the agent looked at are there to be seen, and so is what the user answered. One it made shows small in the row.
+			defaultOpen={action.type === "images" || action.type === "ask"}
 			open={isWriting ? true : undefined}
 			body={live || bodyOf(step) || undefined}
 		>

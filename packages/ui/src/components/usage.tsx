@@ -6,7 +6,7 @@ import {
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import type * as React from "react";
 
-const names = { claude: "Claude", codex: "Codex" } as const;
+const names = { claude: "Claude", codex: "Codex", gemini: "Gemini" } as const;
 
 /** How much of a Provider's plan limit is used, and when it resets. */
 function Usage({

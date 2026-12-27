@@ -18,6 +18,7 @@ export { default as AllSizesIcon } from "@hugeicons/core-free-icons/DashboardSqu
 export { default as DragIcon } from "@hugeicons/core-free-icons/DragDropVerticalIcon";
 export { default as FitIcon } from "@hugeicons/core-free-icons/FitToScreenIcon";
 export { default as FullScreenIcon } from "@hugeicons/core-free-icons/FullScreenIcon";
+export { default as AntigravityIcon } from "@hugeicons/core-free-icons/GoogleGeminiIcon";
 export { default as LeaveFullScreenIcon } from "@hugeicons/core-free-icons/MinimizeScreenIcon";
 export { default as MinimizeIcon } from "@hugeicons/core-free-icons/MinusSignIcon";
 export { default as MoreIcon } from "@hugeicons/core-free-icons/MoreHorizontalIcon";

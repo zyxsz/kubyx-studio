@@ -44,7 +44,12 @@ import { LearnSwitch, WayPicker, wayShape } from "./way-picker";
 /** The best one for reading a whole game and putting it in order. */
 const SUGGESTED = { model: "claude-opus-5-6", effort: "high" } as const;
 
-const everyone = team([true, true, true]);
+const everyone = team({
+	claude: true,
+	codex: true,
+	gemini: true,
+	studio: true,
+});
 const stepShapes: Record<Step, Shape> = {
 	start: shapes.project,
 	roblox: shapes.places,

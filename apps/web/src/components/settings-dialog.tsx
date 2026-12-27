@@ -106,7 +106,7 @@ const pages: RailSection<SettingsPage>[] = [
 		value: "images",
 		label: "Images",
 		about:
-			"What makes pictures for agents: Codex on your plan, or a model on OpenRouter.",
+			"What makes pictures for agents: Codex or Antigravity on your plan, or a model on OpenRouter.",
 		icon: ImageIcon,
 	},
 	{
@@ -572,7 +572,7 @@ function ThreadSettings() {
 				</SettingRow>
 				<SettingRow
 					title="Who writes them"
-					detail="Names Threads, and writes suggestions for Codex. Claude suggests by itself."
+					detail="Names Threads, and writes suggestions for Codex and Gemini. Claude suggests by itself."
 				>
 					<ModelPicker
 						value={{

@@ -6,7 +6,7 @@ import {
 } from "@kubyx-studio/ui/components/provider-icon";
 import { useElapsed } from "@kubyx-studio/ui/hooks/use-elapsed";
 import { formatLeft } from "@kubyx-studio/ui/lib/duration";
-import { RestoreIcon } from "@kubyx-studio/ui/lib/icons";
+import { NotifyIcon, RestoreIcon } from "@kubyx-studio/ui/lib/icons";
 import { locale } from "@kubyx-studio/ui/lib/language";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
@@ -41,14 +41,37 @@ type PlanUsage = {
 	resets: Resets | null;
 };
 
-const providerNames = { claude: "Claude", codex: "Codex" } as const;
+/** What codex-resets.com knows about the resets OpenAI gives everyone. */
+type CodexNews = {
+	next: {
+		kind: "regular" | "banked";
+		at: number | null;
+		url: string | null;
+	} | null;
+	watch: {
+		isStrong: boolean;
+		/** From 0 to 100. */
+		chance: number | null;
+		url: string | null;
+	} | null;
+	last: { kind: "regular" | "banked"; at: number; url: string | null } | null;
+	averageDays: number | null;
+};
+
+const providerNames = {
+	claude: "Claude",
+	codex: "Codex",
+	gemini: "Gemini",
+} as const;
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 const nameOf = ({ kind, model }: Pick<Limit, "kind" | "model">) =>
 	model
-		? `${model}, this week`
+		? kind === "session"
+			? `${model}, 5 hours`
+			: `${model}, this week`
 		: kind === "session"
 			? "5 hours"
 			: kind === "weekly"
@@ -203,12 +226,91 @@ function BankedResets({
 	);
 }
 
+/** The site asks for a link wherever its data is shown. */
+function Credit() {
+	return (
+		<a
+			href="https://codex-resets.com"
+			className="text-soft hover:text-foreground underline decoration-current/30 underline-offset-2 transition-colors duration-100"
+		>
+			Codex Resets
+		</a>
+	);
+}
+
+/** The next time OpenAI gives everyone fresh limits, which its own numbers don't say. */
+function CodexNewsLine({
+	news: { next, watch, last, averageDays },
+	isShort = false,
+}: {
+	news: CodexNews;
+	/** Without when the last one was. */
+	isShort?: boolean;
+}) {
+	const now = useNow();
+	if (!next && !watch && (isShort || !last)) return null;
+	const isDue = next?.at ? next.at <= now : false;
+	const source = next?.url ?? watch?.url;
+	const title = next
+		? next.kind === "banked"
+			? "A banked reset for everyone"
+			: "Fresh limits for everyone"
+		: watch
+			? watch.isStrong
+				? "An early reset is likely"
+				: "An early reset is possible"
+			: "No early reset announced";
+	const detail = next
+		? next.at
+			? isDue
+				? `Announced for ${whenOf(next.at, now)}. It may be there any moment.`
+				: `Announced by ${whenOf(next.at, now)}, in ${formatLeft((next.at - now) / 1000)}.`
+			: "Announced, without a time."
+		: watch
+			? watch.chance === null
+				? "A guess from what OpenAI posts."
+				: `About ${watch.chance}%, a guess from what OpenAI posts.`
+			: last
+				? `The last one was ${dateOf(last.at)}${averageDays ? `, and there’s one about every ${Math.round(averageDays)} days` : ""}.`
+				: "";
+	const isNews = Boolean(next || watch);
+	return (
+		<div data-slot="codex-news" className="flex gap-2">
+			<Icon
+				icon={NotifyIcon}
+				size={14}
+				className={cn(
+					"mt-px shrink-0",
+					isNews ? "text-lavender" : "text-soft opacity-70",
+				)}
+			/>
+			<p className="min-w-0 text-pretty">
+				<span className={cn("block", isNews ? "font-medium" : "text-soft")}>
+					{source ? (
+						<a href={source} className="hover:underline">
+							{title}
+						</a>
+					) : (
+						title
+					)}
+				</span>
+				<span className="text-muted-foreground">{detail}</span>{" "}
+				<span className="text-soft whitespace-nowrap">
+					From <Credit />
+				</span>
+			</p>
+		</div>
+	);
+}
+
 /** Every limit of the plans, how fast they go, and the resets that are still there. */
 function UsageBreakdown({
 	plans,
+	news,
 	className,
 }: {
 	plans: PlanUsage[];
+	news?: CodexNews | null;
 	className?: string;
 }) {
 	const now = useNow();
@@ -252,6 +354,7 @@ function UsageBreakdown({
 							model={windows.find(({ model }) => model)?.model}
 						/>
 					)}
+					{provider === "codex" && news && <CodexNewsLine news={news} />}
 				</section>
 			))}
 			{hasPace && (
@@ -267,70 +370,96 @@ function UsageBreakdown({
 	);
 }
 
-/** The same in short, one line for each limit. */
-function UsageLines({ plans }: { plans: PlanUsage[] }) {
+/** The limits of one plan, each in one line. */
+function PlanLines({ plan }: { plan: PlanUsage }) {
 	const now = useNow();
+	const { provider, windows, resets } = plan;
 	return (
-		<div data-slot="usage-lines" className="flex flex-col gap-3 text-xs">
-			{plans.map(({ provider, windows, resets }) => (
-				<section
-					key={provider}
-					aria-label={providerNames[provider]}
-					className="flex gap-3.5"
-				>
-					<ProviderIcon
-						provider={provider}
-						className="text-muted-foreground mt-px shrink-0"
-					/>
-					<div className="flex min-w-0 flex-1 flex-col gap-1.5">
-						{windows
-							.filter(({ model }) => !model)
-							.map((limit) => {
-								const { id, resetsAt } = limit;
-								const isOver = resetsAt !== null && resetsAt <= now;
-								const used = isOver ? 0 : limit.used;
-								return (
-									<div
-										key={id}
-										className="flex items-center gap-2.5 tabular-nums"
-									>
-										<span className="text-muted-foreground w-18 shrink-0 whitespace-nowrap">
-											{nameOf(limit)}
-										</span>
-										<PixelMeter
-											value={used}
-											mark={isOver ? undefined : paceOf(limit, now)?.even}
-											label={`${providerNames[provider]}, ${nameOf(limit)}`}
-										/>
-										<span
-											className={cn(
-												"w-8 text-right font-medium",
-												used >= 0.9 && "text-warning",
-											)}
-										>
-											{Math.round(used * 100)}%
-										</span>
-										<span className="text-soft w-10 text-right">
-											{!isOver && resetsAt
-												? formatLeft((resetsAt - now) / 1000, true)
-												: ""}
-										</span>
-									</div>
-								);
-							})}
-						{resets && resets.count > 0 && (
-							<p className="text-lavender flex items-center gap-1.5">
-								<Icon icon={RestoreIcon} size={13} />
-								{resets.count === 1
-									? "1 banked reset"
-									: `${resets.count} banked resets`}
-							</p>
-						)}
-					</div>
-				</section>
-			))}
+		<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+			{windows
+				.filter(({ model }) => !model)
+				.map((limit) => {
+					const { id, resetsAt } = limit;
+					const isOver = resetsAt !== null && resetsAt <= now;
+					const used = isOver ? 0 : limit.used;
+					return (
+						<div key={id} className="flex items-center gap-2.5 tabular-nums">
+							<span className="text-muted-foreground w-18 shrink-0 whitespace-nowrap">
+								{nameOf(limit)}
+							</span>
+							<PixelMeter
+								value={used}
+								mark={isOver ? undefined : paceOf(limit, now)?.even}
+								label={`${providerNames[provider]}, ${nameOf(limit)}`}
+							/>
+							<span
+								className={cn(
+									"w-8 text-right font-medium",
+									used >= 0.9 && "text-warning",
+								)}
+							>
+								{Math.round(used * 100)}%
+							</span>
+							<span className="text-soft w-10 text-right">
+								{!isOver && resetsAt
+									? formatLeft((resetsAt - now) / 1000, true)
+									: ""}
+							</span>
+						</div>
+					);
+				})}
+			{resets && resets.count > 0 && (
+				<p className="text-lavender flex items-center gap-1.5">
+					<Icon icon={RestoreIcon} size={13} />
+					{resets.count === 1
+						? "1 banked reset"
+						: `${resets.count} banked resets`}
+				</p>
+			)}
 		</div>
 	);
 }
 
-export { type PlanUsage, UsageBreakdown, UsageLines };
+/** Every plan in short, one line for each limit. */
+function UsageLines({
+	plans,
+	news,
+}: {
+	plans: PlanUsage[];
+	news?: CodexNews | null;
+}) {
+	return (
+		<div data-slot="usage-lines" className="flex flex-col gap-3 text-xs">
+			{plans.map((plan) => {
+				const { provider } = plan;
+				return (
+					<section
+						key={provider}
+						aria-label={providerNames[provider]}
+						className="flex gap-3.5"
+					>
+						<ProviderIcon
+							provider={provider}
+							className="text-muted-foreground mt-px shrink-0"
+						/>
+						<div className="flex min-w-0 flex-1 flex-col gap-2">
+							<PlanLines plan={plan} />
+							{provider === "codex" && news && (
+								<CodexNewsLine news={news} isShort />
+							)}
+						</div>
+					</section>
+				);
+			})}
+		</div>
+	);
+}
+
+export {
+	type CodexNews,
+	CodexNewsLine,
+	PlanLines,
+	type PlanUsage,
+	UsageBreakdown,
+	UsageLines,
+};

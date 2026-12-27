@@ -4,16 +4,18 @@ import {
 	toCodeMention,
 	tours,
 } from "@kubyx-studio/api/contract";
-import { AppFrame } from "@kubyx-studio/ui/components/app-frame";
+import { AppFrame, slimRoom } from "@kubyx-studio/ui/components/app-frame";
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Icon } from "@kubyx-studio/ui/components/icon";
 import { readTag } from "@kubyx-studio/ui/components/image-chip";
 import { PixelCubes } from "@kubyx-studio/ui/components/pixel-cubes";
 import { PixelLight } from "@kubyx-studio/ui/components/pixel-light";
 import { WindowControls } from "@kubyx-studio/ui/components/window-controls";
+import { useMediaQuery } from "@kubyx-studio/ui/hooks/use-media-query";
 import { EffortMotionContext } from "@kubyx-studio/ui/lib/effort-motion";
 import {
 	CodeIcon,
+	DetailsIcon,
 	QuestionIcon,
 	SidebarIcon,
 	SidePanelIcon,
@@ -43,6 +45,7 @@ import {
 	useOverview,
 	useOverviewPart,
 	useProject,
+	useThreadSummary,
 	useThreads,
 } from "@/lib/overview";
 import { PanelProvider, usePanel, usePanelWidth } from "@/lib/panel";
@@ -70,6 +73,7 @@ import { PlaytestPage, PlaytestsPage } from "./playtests-page";
 import { SettingsDialog, type SettingsPage } from "./settings-dialog";
 import { SideView } from "./side-view";
 import { StudiosPage } from "./studios-page";
+import { ThreadAside } from "./thread-aside";
 import { ThreadBar } from "./thread-bar";
 import { ThreadDetailsDialog } from "./thread-details";
 import { ThreadView } from "./thread-view";
@@ -152,6 +156,25 @@ function useViewKey(threadId: string | null) {
 		onStarted: (id: string) => {
 			setStarted({ id, key: fresh });
 			setCount(count + 1);
+		},
+	};
+}
+
+const DETAILS = "details";
+
+/** Whether the details stand beside the Thread. Where they'd cover it, they only show until the user goes on. */
+function useDetails(sidebarOpen: boolean) {
+	const isWide = useMediaQuery(`(min-width: ${slimRoom(sidebarOpen)}px)`);
+	const [isWanted, setIsWanted] = React.useState(
+		() => localStorage.getItem(DETAILS) !== "no",
+	);
+	const [isOver, setIsOver] = React.useState(false);
+	return {
+		isOn: isWide ? isWanted : isOver,
+		show: (isOn: boolean) => {
+			if (!isWide) return setIsOver(isOn);
+			setIsWanted(isOn);
+			localStorage.setItem(DETAILS, isOn ? "yes" : "no");
 		},
 	};
 }
@@ -269,6 +292,17 @@ export function Shell({
 		workflowId;
 	const tour = hasOwn ? undefined : tours.find((name) => name === page);
 
+	const details = useDetails(isSidebarOpen);
+	const summary = useThreadSummary(threadId ?? "");
+	const hasDetails =
+		details.isOn && !page && !panel.state.isOpen && summary !== undefined;
+	const toggleDetails = () => {
+		if (page || !threadId) return;
+		// The panel is in its place, so it makes room.
+		if (panel.state.isOpen) panel.close();
+		details.show(!hasDetails);
+	};
+
 	const goToNew = () => navigate({ to: "/" });
 	const toggleSidebar = () => setIsSidebarOpen((value) => !value);
 	useShortcuts(
@@ -276,6 +310,7 @@ export function Shell({
 			k: () => project && setIsSearching((value) => !value),
 			n: () => void goToNew(),
 			s: () => !page && panel.toggle(),
+			d: toggleDetails,
 			e: () => project && toggleEditor(),
 			"alt+s": toggleSidebar,
 			",": () => setIsInSettings(true),
@@ -376,6 +411,7 @@ export function Shell({
 								/>
 							)
 						}
+						aside={hasDetails && summary && <ThreadAside thread={summary} />}
 						panelWidth={panelWidth}
 						onPanelWidthChange={setPanelWidth}
 						windowControls={
@@ -402,6 +438,20 @@ export function Shell({
 									className="aria-pressed:text-foreground mr-0.5"
 								>
 									<Icon icon={CodeIcon} />
+								</Button>
+								<Button
+									variant="ghost"
+									size="icon"
+									hidden={page !== undefined || !threadId}
+									title="Details (Ctrl D)"
+									aria-label={
+										hasDetails ? "Hide the details" : "Show the details"
+									}
+									aria-pressed={hasDetails}
+									onClick={toggleDetails}
+									className="aria-pressed:text-foreground mr-0.5"
+								>
+									<Icon icon={DetailsIcon} />
 								</Button>
 								<Button
 									variant="ghost"

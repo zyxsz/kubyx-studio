@@ -27,8 +27,8 @@ export type BringHost = {
 		place: string | undefined,
 		run: (studio: PulledStudio) => Promise<Result>,
 	): Promise<Result>;
-	/** Adds a place file to the Project's places. Rojo keeps its scripts the same as the files. */
-	addCopy(file: string, name: string): Promise<void>;
+	/** Adds a place file to the Project's places, and connects the Rojo project beside it. Says how that went. */
+	addCopy(file: string, name: string): Promise<string | null>;
 	/** Saves what's in a place file's Studio. */
 	saveCopy(file: string): Promise<void>;
 };
@@ -166,8 +166,13 @@ With \`models\`: saves menus, models or folders as .rbxm files, which Rojo can b
 				await host.use(full, (studio) => fillWhole(studio, whole));
 				await host.saveCopy(full);
 				const name = file.split(/[\\/]/).at(-1)?.slice(0, -5) ?? file;
-				await host.addCopy(full, name);
-				return `“${name}” has everything “${original}” has: ${whole.homes.length.toLocaleString("en")} things directly in its services, ${Math.round(whole.data.length / 1024).toLocaleString("en")} KB. It's in ${slash(relative(host.folder, full))}. Say \`place\`: "${name}" in the studio_ tools from now on, so the real game stays as it is.`;
+				const rojo = await host
+					.addCopy(full, name)
+					.catch(
+						(error) =>
+							`Rojo isn't connected yet: ${error instanceof Error ? error.message : error}`,
+					);
+				return `“${name}” has everything “${original}” has: ${whole.homes.length.toLocaleString("en")} things directly in its services, ${Math.round(whole.data.length / 1024).toLocaleString("en")} KB. It's in ${slash(relative(host.folder, full))}. Say \`place\`: "${name}" in the studio_ tools from now on, so the real game stays as it is.${rojo ? `\n\n${rojo}` : ""}`;
 			},
 		}),
 		defineTool({

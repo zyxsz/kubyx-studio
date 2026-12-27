@@ -247,7 +247,16 @@ export class Store {
 	}
 
 	async settings(): Promise<Settings> {
-		return { ...defaultSettings, ...(await this.value<Settings>("settings")) };
+		const saved = await this.value<Settings>("settings");
+		return {
+			...defaultSettings,
+			...saved,
+			// Saved before there was a Provider, it says nothing about it.
+			disabledServers: {
+				...defaultSettings.disabledServers,
+				...saved?.disabledServers,
+			},
+		};
 	}
 
 	async value<Value>(key: string): Promise<Value | undefined> {

@@ -1,11 +1,12 @@
 import type { LineChange } from "@kubyx-studio/api/editor";
 import { Icon } from "@kubyx-studio/ui/components/icon";
 import { Spinner } from "@kubyx-studio/ui/components/spinner";
-import { BranchIcon, ClaudeIcon, CodexIcon } from "@kubyx-studio/ui/lib/icons";
+import { BranchIcon } from "@kubyx-studio/ui/lib/icons";
 import { focusRing } from "@kubyx-studio/ui/lib/styles";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
 import { api } from "@/lib/api";
+import { providerLooks } from "@/lib/models";
 import { formatWhen } from "@/lib/time";
 import { type EditorSession, useSession } from "./session";
 
@@ -88,11 +89,7 @@ export function LineHistory({
 						<>
 							<Icon
 								icon={
-									!isThread
-										? BranchIcon
-										: change.provider === "claude"
-											? ClaudeIcon
-											: CodexIcon
+									!isThread ? BranchIcon : providerLooks[change.provider].icon
 								}
 								size={15}
 								className="text-muted-foreground mt-0.5 shrink-0"

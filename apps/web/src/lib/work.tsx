@@ -92,7 +92,7 @@ export function usePrepareThread() {
 	};
 }
 
-/** Sends an agent through a whole plan. Claude keeps going until its goal is reached. */
+/** Sends an agent through a whole plan. Claude and Gemini keep going until their goal is reached. */
 export function useWorkOnPlan() {
 	const prepare = usePrepareThread();
 	const { models, settings } = useOverview();

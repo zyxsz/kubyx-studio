@@ -18,7 +18,7 @@ import { cn } from "@kubyx-studio/ui/lib/utils";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { api } from "@/lib/api";
-import { trayMenu } from "@/lib/desktop";
+import { openLinksOutside, trayMenu } from "@/lib/desktop";
 import {
 	isBusy,
 	OverviewProvider,
@@ -148,7 +148,7 @@ function Item({
 }
 
 function Menu() {
-	const { usage } = useOverview();
+	const { usage, codexNews } = useOverview();
 	const running = useRunning();
 	const plans = plansOf(usage);
 	const shown = running.slice(0, MOST);
@@ -212,7 +212,7 @@ function Menu() {
 					aria-label="How much of your plans is used"
 					className="border-divider border-t px-4 py-3.5"
 				>
-					<UsageLines plans={plans} />
+					<UsageLines plans={plans} news={codexNews} />
 				</section>
 			)}
 			<div className="border-divider flex flex-col border-t p-1.5">
@@ -252,6 +252,7 @@ export function Tray() {
 	const content = React.useRef<HTMLDivElement>(null);
 	const menu = React.useRef<HTMLDivElement>(null);
 	React.useEffect(() => setAsleep(!trayMenu.isAlwaysOpen), []);
+	React.useEffect(openLinksOutside, []);
 	React.useEffect(
 		() =>
 			trayMenu.onChange((next) => {

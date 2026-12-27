@@ -25,12 +25,16 @@ _Avoid_: Archived, closed, deleted
 ### Agents
 
 **Provider**:
-A service whose agent does the work in a Thread: Claude or Codex.
+A service whose agent does the work in a Thread: Claude, Codex or Gemini. Gemini's agent is Google's Antigravity, but the interface says Gemini.
 _Avoid_: Model, vendor, engine
 
 **Steer**:
 To send a message that redirects an agent while it is still working.
 _Avoid_: Interrupt (which stops the agent)
+
+**Details**:
+The slim column beside a Thread with what belongs to it but isn't said in it: its changes, helpers, creations and limits. It makes room for the side panel.
+_Avoid_: Info panel, inspector
 
 **Trail**:
 The steps an agent laid out for what it does right now, each with a state. The user sees them beside the Thread.

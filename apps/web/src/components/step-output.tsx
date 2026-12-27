@@ -11,6 +11,7 @@ export function Output({
 	children: string;
 	className?: string;
 }) {
+	if (!children.trim()) return <Silent />;
 	return (
 		<pre
 			className={cn(
@@ -22,6 +23,11 @@ export function Output({
 		</pre>
 	);
 }
+
+/** An empty box would look like something went wrong. */
+export const Silent = () => (
+	<p className="text-soft py-0.5 text-xs">It ran, and said nothing.</p>
+);
 
 export function Pictures({ images }: { images: Attachment[] }) {
 	return (

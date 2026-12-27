@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Provider } from "@kubyx-studio/api/contract";
@@ -28,6 +28,18 @@ type ClaudeConfig = {
 
 const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 
+/** Plugins of Antigravity can bring servers along. */
+function pluginServers(home: string) {
+	const plugins = join(home, ".gemini", "config", "plugins");
+	try {
+		return readdirSync(plugins).map((name) =>
+			join(plugins, name, "mcp_config.json"),
+		);
+	} catch {
+		return [];
+	}
+}
+
 /** Every list of MCP servers that counts for this Provider in this folder. The last one counts most. */
 function lists(provider: Provider, folder: string, home: string): unknown[] {
 	const roots = folder ? [home, folder] : [home];
@@ -39,6 +51,17 @@ function lists(provider: Provider, folder: string, home: string): unknown[] {
 						| { mcp_servers?: unknown }
 						| undefined
 				)?.mcp_servers,
+		);
+	}
+	if (provider === "gemini") {
+		const paths = [
+			...pluginServers(home),
+			join(home, ".gemini", "config", "mcp_config.json"),
+			...(folder ? [join(folder, ".agents", "mcp_config.json")] : []),
+		];
+		return paths.map(
+			(path) =>
+				(read(path, JSON.parse) as ClaudeConfig | undefined)?.mcpServers,
 		);
 	}
 	const own = read(join(home, ".claude.json"), JSON.parse) as

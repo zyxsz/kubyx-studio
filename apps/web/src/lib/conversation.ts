@@ -200,6 +200,8 @@ export function cacheOf(
 	const { provider, tokens, status, cacheUntil } = thread;
 	const last = items.at(-1);
 	if (tokens === 0 || !last) return null;
+	// Nobody can say it for Gemini.
+	if (provider === "gemini" && !cacheUntil) return null;
 	const isExact = provider === "claude";
 	const lastAt = (last.kind === "step" && last.endedAt) || last.at;
 	const until =

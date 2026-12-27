@@ -4,6 +4,7 @@ import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
 import { layOut, type OutputLine } from "@/lib/command-output";
 import { fileProps } from "@/lib/open-file";
+import { Silent } from "./step-output";
 
 /** More than anyone reads here, and it keeps opening a step quick. */
 const MOST = 400;
@@ -102,6 +103,10 @@ export function ReadableOutput({
 		[children, command],
 	);
 	const groups = React.useMemo(() => groupsOf(lines.slice(0, MOST)), [lines]);
+	// Some tools add how long it took, also when there was nothing else.
+	if (lines.every((line) => line.kind === "plain" && !line.text.trim())) {
+		return <Silent />;
+	}
 	return (
 		<div
 			className={cn(

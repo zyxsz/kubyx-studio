@@ -160,7 +160,11 @@ function Trail({
 
 	return (
 		<>
-			<div ref={canvas} className="pointer-events-none absolute inset-0">
+			<div
+				key="canvas"
+				ref={canvas}
+				className="pointer-events-none absolute inset-0"
+			>
 				<Backdrop
 					name="trail"
 					scene={{
@@ -176,7 +180,7 @@ function Trail({
 					}}
 				/>
 			</div>
-			{children}
+			<React.Fragment key="conversation">{children}</React.Fragment>
 			{spots && (
 				<ol
 					aria-label={title}

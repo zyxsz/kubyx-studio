@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createDb, prepareDb } from "@kubyx-studio/db";
 import { databaseUrl, dataFolder } from "@kubyx-studio/db/folder";
 import { installed } from "@kubyx-studio/db/installed";
+import { useToolAddress } from "./agents/app-mcp";
 import {
 	ClaudeSession,
 	claudeServers,
@@ -18,12 +19,14 @@ import {
 	forkClaude,
 } from "./agents/claude-history";
 import { codex } from "./agents/codex";
+import { openGemini } from "./agents/gemini";
 import { useJobAddress } from "./agents/jobs";
 import { Attachments } from "./attachments";
 import { DesignRoom } from "./designs/room";
 import { CodeEditor } from "./editor/editor";
 import "./env.server";
 import { Fastsh } from "./fastsh";
+import { Antigravity } from "./images/antigravity";
 import { AiMemory } from "./memory/engine";
 import { Memory } from "./memory/memory";
 import { BlenderMcp } from "./models/blender-mcp";
@@ -56,6 +59,9 @@ export const pages = new PageRoom({
 });
 
 useJobAddress(`http://127.0.0.1:${PORT}`);
+useToolAddress(`http://127.0.0.1:${PORT}`);
+/** Google's command line: agents, pictures, and the limits both share. */
+const antigravity = new Antigravity();
 const store = new Store(db);
 export const studio: KubyxStudio = await KubyxStudio.open(
 	store,
@@ -73,6 +79,7 @@ export const studio: KubyxStudio = await KubyxStudio.open(
 			fork: forkClaude,
 		},
 		codex,
+		gemini: openGemini(antigravity),
 	},
 	homedir(),
 	(changed) =>
@@ -105,6 +112,7 @@ export const studio: KubyxStudio = await KubyxStudio.open(
 	new Fastsh(),
 	pages,
 	new BlenderMcp(),
+	antigravity,
 );
 
 export const editor = new CodeEditor(store, dataFolder, {

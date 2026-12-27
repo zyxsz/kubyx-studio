@@ -1,4 +1,3 @@
-import { providers } from "@kubyx-studio/api/contract";
 import { Kbd } from "@kubyx-studio/ui/components/kbd";
 import { Peek } from "@kubyx-studio/ui/components/peek";
 import { PixelIcon } from "@kubyx-studio/ui/components/pixel-icon";
@@ -288,7 +287,7 @@ export function AppSidebar({
 	/** Sits in the title bar, above the Project. */
 	top: React.ReactNode;
 }) {
-	const { usage } = useOverview();
+	const { usage, codexNews } = useOverview();
 	const plans = plansOf(usage);
 	const project = useProject();
 	const navigate = useNavigate();
@@ -327,23 +326,18 @@ export function AppSidebar({
 						onOpen={() =>
 							void api.settings.refreshUsage.mutate().catch(() => {})
 						}
-						card={<UsageBreakdown plans={plans} />}
+						card={<UsageBreakdown plans={plans} news={codexNews} />}
 						className="h-auto w-full flex-col items-stretch gap-2 rounded-xl px-[11px] py-2 text-left"
 						cardClassName="w-84 p-4"
 					>
-						{providers.map((provider) => {
-							const plan = usage[provider];
-							return (
-								plan && (
-									<Usage
-										key={provider}
-										provider={provider}
-										used={plan.used}
-										resets={plan.resetsAt ? formatReset(plan.resetsAt) : ""}
-									/>
-								)
-							);
-						})}
+						{plans.map(({ provider, used, resetsAt }) => (
+							<Usage
+								key={provider}
+								provider={provider}
+								used={used}
+								resets={resetsAt ? formatReset(resetsAt) : ""}
+							/>
+						))}
 					</Peek>
 				</SidebarFooter>
 			)}

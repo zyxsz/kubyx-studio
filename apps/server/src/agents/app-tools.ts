@@ -17,6 +17,8 @@ import {
 	type StepAction,
 	type StudioTool,
 	studioTools,
+	type ThreadTool,
+	threadTools,
 	type WorkflowTool,
 	workflowTools,
 } from "@kubyx-studio/api/contract";
@@ -83,6 +85,17 @@ export function toAppAction(
 	if (name.startsWith("image_") && pictureTools.includes(picture)) {
 		return toPictureAction(picture, input);
 	}
+	const thread = name.replace(/^thread_/, "") as ThreadTool;
+	if (name.startsWith("thread_") && threadTools.includes(thread)) {
+		return {
+			type: "thread",
+			tool: thread,
+			about: text(input.title) || text(input.search) || text(input.find),
+			...(text(input.thread) && { threadId: text(input.thread) }),
+			...(text(input.message) && { text: text(input.message) }),
+		};
+	}
+	if (name === "usage_limits") return { type: "limits" };
 	if (name === "kubyx_skill") {
 		const skill = kubyxSkills[input.name as keyof typeof kubyxSkills];
 		return { type: "skill", name: skill?.title ?? text(input.name) };
@@ -496,6 +509,30 @@ function withWorkflow(
 }
 
 /** What one of the app's tools gave back, added to its step. A Delegate's step then leads to its Thread. */
+/** The id and the title, whatever the agent called it, and what's different now. */
+function withThread(
+	action: Extract<StepAction, { type: "thread" }>,
+	output: string,
+): StepAction {
+	if (action.tool === "list") return action;
+	if (action.tool === "read") {
+		const [, title, id] = output.match(/^“(.*)” \(([\w-]+)\):/) ?? [];
+		return id && title ? { ...action, about: title, threadId: id } : action;
+	}
+	try {
+		const said = JSON.parse(output) as Record<string, unknown>;
+		const now = list(said.now).map(String);
+		return {
+			...action,
+			about: text(said.title) || action.about,
+			...(text(said.thread) && { threadId: text(said.thread) }),
+			...(now.length > 0 && { text: now.join(", ") }),
+		};
+	} catch {
+		return action;
+	}
+}
+
 export function withAppResult(action: StepAction, output: string): StepAction {
 	if (action.type === "studio") {
 		const ids = output.match(SHOWN)?.[1]?.split(", ") ?? [];
@@ -515,6 +552,10 @@ export function withAppResult(action: StepAction, output: string): StepAction {
 	if (action.type === "browser") return withSite(action, output);
 	if (action.type === "issue") return withIssues(action, output);
 	if (action.type === "workflow") return withWorkflow(action, output);
+	if (action.type === "limits") {
+		return { ...action, text: output.slice(0, MAX_OUTPUT) };
+	}
+	if (action.type === "thread") return withThread(action, output);
 	if (action.type === "ask") {
 		const answers = readAnswers(output);
 		return answers ? { ...action, answers } : action;

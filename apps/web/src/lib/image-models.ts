@@ -1,4 +1,5 @@
 import {
+	ANTIGRAVITY_IMAGES,
 	CODEX_IMAGES,
 	type ImageModel,
 	type ImageModels,
@@ -48,8 +49,10 @@ export function useImageModels(about = "") {
 export const imageModelName = (id: string, all?: ImageModels) =>
 	id === CODEX_IMAGES
 		? "Codex"
-		: (all?.models.find((model) => model.id === id)?.name ??
-			(id.split("/").at(-1) ?? id).replaceAll("-", " "));
+		: id === ANTIGRAVITY_IMAGES
+			? "Antigravity"
+			: (all?.models.find((model) => model.id === id)?.name ??
+				(id.split("/").at(-1) ?? id).replaceAll("-", " "));
 
 export const searchImageModels = (models: ImageModel[], search: string) => {
 	const words = search.trim().toLowerCase();

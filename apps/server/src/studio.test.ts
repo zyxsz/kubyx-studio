@@ -181,6 +181,7 @@ async function open(memory?: Memory, hasDesigns = false, hasModels = false) {
 						: []),
 				]),
 			},
+			gemini: fake([]),
 		},
 		folder,
 		undefined,
@@ -1648,4 +1649,59 @@ test("what's refused while the user is away is said at once, and only once", asy
 	expect(alert?.title).toBe("Something needs your yes");
 	ask("2");
 	expect((await thread(id)).alert?.id).toBe(alert?.id ?? "");
+});
+
+test("an agent changes how hard its Delegate thinks", async () => {
+	const { agent } = await start();
+	const { delegate_id } = JSON.parse(
+		await agent.use("delegate", {
+			title: "Icons",
+			task: "Draw",
+			model: "opus",
+			effort: "max",
+		}),
+	);
+	const before = (await look((signal) => studio.overview(signal))).settings;
+	expect(
+		JSON.parse(
+			await agent.use("change_delegate", { delegate_id, effort: "low" }),
+		),
+	).toMatchObject({ effort: "low" });
+	expect((await thread(delegate_id)).effort).toBe("low");
+	// What an agent chose says nothing about the user's next Thread.
+	expect((await look((signal) => studio.overview(signal))).settings).toEqual(
+		before,
+	);
+	expect(agent.use("change_delegate", { delegate_id })).rejects.toThrow(
+		"Say what should change",
+	);
+});
+
+test("one Thread's agent writes to another, and hears when it's done", async () => {
+	const { id, agent } = await start();
+	const { id: otherId, agent: other } = await start("Build a shop");
+	other.talk("The shop stands.");
+	other.end({ type: "done" });
+	await settle();
+	await agent.use("thread_send", {
+		thread: otherId,
+		message: "Leave ShopItems.luau alone.",
+		tell_me: true,
+	});
+	await settle();
+	const heard = other.heard.at(-1) ?? "";
+	expect(heard).toContain("From another agent, not the user");
+	expect(heard).toContain("Leave ShopItems.luau alone.");
+	expect(
+		(await items(otherId)).findLast(({ kind }) => kind === "user"),
+	).toMatchObject({
+		text: "Leave ShopItems.luau alone.",
+		fromAgent: true,
+		fromThread: id,
+	});
+	other.talk("Understood.");
+	other.end({ type: "done" });
+	await settle();
+	expect(agent.heard.at(-1)).toContain("is done");
+	expect(agent.heard.at(-1)).toContain("Understood.");
 });

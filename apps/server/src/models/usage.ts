@@ -3,7 +3,8 @@ import { cpus } from "node:os";
 import type { BlenderUsage } from "@kubyx-studio/api/contract";
 import { processesNamed, processInfo } from "../roblox/windows";
 
-// What Blender takes from this PC right now, whoever started it. Shown while nobody can say how far it is.
+// What the app's own runs of Blender take from this PC right now. The user's own Blender, and those of agents outside of the
+// app, are none of its business.
 
 const { ptr: P, u32, i32 } = FFIType;
 const DOUBLE = 0x200;
@@ -74,10 +75,10 @@ let before: { at: number; busy: Map<number, number> } = {
 	busy: new Map(),
 };
 
-/** Null when Blender doesn't run. */
+/** Null when the app runs no Blender. */
 export function blenderUsage(): BlenderUsage | null {
 	if (process.platform !== "win32") return null;
-	const pids = processesNamed("blender.exe");
+	const pids = processesNamed("blender.exe", process.pid);
 	if (pids.length === 0) {
 		before = { at: 0, busy: new Map() };
 		return null;

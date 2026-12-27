@@ -355,7 +355,7 @@ function Said({
 
 /** What the agent that started this one asked for. */
 function Task({
-	block: { text, steered },
+	block: { text, steered, fromThread },
 	threadId,
 }: {
 	block: Extract<Block, { kind: "user" }>;
@@ -363,15 +363,16 @@ function Task({
 }) {
 	const { models } = useOverview();
 	const thread = useQuietThread(threadId);
-	const parent = useQuietThread(thread?.parentId ?? null);
+	const parent = useQuietThread(fromThread ?? thread?.parentId ?? null);
 	const provider = parent?.provider ?? thread?.provider ?? "claude";
 	return (
 		<AgentTask
 			provider={provider}
 			isKubyx={parent?.agent === "kubyx"}
 			from={
-				models.find(({ id }) => id === parent?.model)?.name ??
-				providerLooks[provider].name
+				(fromThread && parent?.title) ||
+				(models.find(({ id }) => id === parent?.model)?.name ??
+					providerLooks[provider].name)
 			}
 			steered={steered}
 		>

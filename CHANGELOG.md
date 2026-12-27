@@ -4,7 +4,16 @@ The app shows the part of its new version before it updates, so this is written 
 
 ## 0.2.4
 
-- **Agents can make pictures**: icons, thumbnails, textures and concept art, also from pictures you give them. In each Thread you choose once what makes them: Codex on your plan, or one of about 65 models on OpenRouter, such as Nano Banana 3. Your key goes into the settings, under Images.
+- **Gemini works in your Threads too**, beside Claude and Codex, with everything they can do: all tools of the app, questions, goals, sub-agents, going back and forking. It uses your Google plan through Antigravity's `agy`. Sign in there once, and its models are in the list.
+- **Agents can make pictures**: icons, thumbnails, textures and concept art, also from pictures you give them. In each Thread you choose once what makes them: Codex on your plan, Nano Banana on your Google plan through Antigravity, or one of about 65 models on OpenRouter, such as Nano Banana 3. Your key goes into the settings, under Images.
+- **Details beside each Thread**: branch and changes, steps, sub-agents, Designs, 3D models, limits, context and how busy your PC is. Ctrl D shows and hides them, and “…” chooses what's in them. They make room when the side panel opens.
+- **Agents no longer wait for Studio.** When another Thread uses it, an agent hears that after 20 seconds, goes on with something else, and gets a message when it's its turn. Looking at the game works beside others.
+- **Agents can work with your other Threads**: list, read, write to them, start new ones, rename them, put them away, and change their model or effort. They never get more rights that way.
+- **Agents can change how hard their sub-agents think**, also while those work.
+- **Codex resets that OpenAI announced** show with your limits, from codex-resets.com. Agents see them too, with your banked resets, so they stop telling you that Codex is over. Your Gemini limits are there as well.
+- **Scrolling up in long Threads no longer jumps**, and a Thread no longer disappears when you send something.
+- **You can type numbers in your answer to a question.** Alt and a number chooses one of the answers. A question also folds away, so you can read the conversation first.
+- **Less above the message box**: what the details show already isn't repeated there.
 - **What pictures cost** is kept: in the settings, on each picture, and for agents that you ask.
 - **Pictures from Codex can be opened** in the conversation, with what they were made from.
 - **F3 takes a photo while you walk through a map**: of the whole view or a part of it, with a comment.
@@ -17,6 +26,9 @@ The app shows the part of its new version before it updates, so this is written 
 - **Finished .glb files keep their own frame rate**, such as 60 frames a second.
 - **Designs** can show pictures that aren't uploaded yet, and agents can look at them in any window size.
 - Saving 3D models no longer fails when Windows holds a file for a moment.
+- The 3D page only shows Blender when the app itself runs it for that model, says what the agent does when it works elsewhere, such as in Tripo, and shows no progress bar over a model that waits for you.
+- Steps that said nothing no longer show an empty box, and pictures stay closed until you open them.
+- A copy of a place connects to the Rojo project beside it right away. A place with nothing to save can be opened again. FBX and GLB files upload many at once.
 - In a playtest, Escape no longer leaves Roblox's own menu open.
 
 ## 0.2.3

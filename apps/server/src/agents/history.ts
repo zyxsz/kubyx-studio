@@ -115,6 +115,14 @@ function toCall(action: StepAction): {
 			return { name: "Web", input: action.query };
 		case "delegate":
 			return { name: "Sub-agent", input: action.about };
+		case "thread":
+			return {
+				name: `thread_${action.tool}`,
+				input: action.about,
+				output: action.text,
+			};
+		case "limits":
+			return { name: "usage_limits", input: "", output: action.text };
 		case "skill":
 			return { name: "Skill", input: action.name };
 		case "studio":

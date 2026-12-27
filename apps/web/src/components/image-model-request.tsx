@@ -1,15 +1,17 @@
 import {
+	ANTIGRAVITY_IMAGES,
 	type Approval,
 	CODEX_IMAGES,
 	RECOMMENDED_IMAGES,
 } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Checkbox } from "@kubyx-studio/ui/components/checkbox";
+import { FoldButton } from "@kubyx-studio/ui/components/composer-notice";
 import { Icon, type IconShape } from "@kubyx-studio/ui/components/icon";
 import { Input } from "@kubyx-studio/ui/components/input";
 import { PixelIcon } from "@kubyx-studio/ui/components/pixel-icon";
 import { StepThinking } from "@kubyx-studio/ui/components/step";
-import { CodexIcon } from "@kubyx-studio/ui/lib/icons";
+import { AntigravityIcon, CodexIcon } from "@kubyx-studio/ui/lib/icons";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import * as React from "react";
 import { attachmentUrl } from "@/lib/api";
@@ -97,6 +99,7 @@ export function ImageModelRequest({
 	const [picked, setPicked] = React.useState<string>();
 	const [search, setSearch] = React.useState("");
 	const [isStandard, setIsStandard] = React.useState(false);
+	const [isOpen, setIsOpen] = React.useState(true);
 	const models = all?.models ?? [];
 	const recommended = models.find(({ id }) => id === RECOMMENDED_IMAGES);
 	const chosen =
@@ -105,7 +108,9 @@ export function ImageModelRequest({
 			? recommended.id
 			: all?.hasCodex
 				? CODEX_IMAGES
-				: undefined);
+				: all?.hasAntigravity
+					? ANTIGRAVITY_IMAGES
+					: undefined);
 	const found = searchImageModels(models, search);
 	// The recommended one stands above the list, unless somebody looks for another.
 	const listed = search
@@ -121,7 +126,12 @@ export function ImageModelRequest({
 			aria-label="What should make the pictures?"
 			className="glass-tab text-2sm mx-2 -mb-3.5 rounded-t-[17px] px-2 pt-3 pb-3.5"
 		>
-			<div className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 px-1.5">
+			<div
+				className={cn(
+					"grid grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2.5 pl-1.5",
+					!isOpen && "pb-2.5",
+				)}
+			>
 				<PixelIcon name="needs-you" className="mt-0.5" />
 				<div className="min-w-0">
 					<h3 className="text-sm font-medium text-pretty">
@@ -146,8 +156,9 @@ export function ImageModelRequest({
 						</div>
 					)}
 				</div>
+				<FoldButton isOpen={isOpen} onChange={setIsOpen} />
 			</div>
-			{!all ? (
+			{!isOpen ? null : !all ? (
 				<div className="px-1.5 pt-2">
 					<StepThinking label="Looking up models and prices" />
 				</div>
@@ -161,6 +172,16 @@ export function ImageModelRequest({
 							price="No extra cost"
 							isChosen={chosen === CODEX_IMAGES}
 							onChoose={() => setPicked(CODEX_IMAGES)}
+						/>
+					)}
+					{all.hasAntigravity && (
+						<Choice
+							name="Antigravity"
+							icon={AntigravityIcon}
+							detail="Nano Banana on your Google plan. Counts towards your limit there."
+							price="No extra cost"
+							isChosen={chosen === ANTIGRAVITY_IMAGES}
+							onChoose={() => setPicked(ANTIGRAVITY_IMAGES)}
 						/>
 					)}
 					{all.hasKey ? (
@@ -230,7 +251,10 @@ export function ImageModelRequest({
 					)}
 				</div>
 			)}
-			<div className="flex items-center gap-1.5 px-1.5 pt-2 pb-3">
+			<div
+				hidden={!isOpen}
+				className="flex items-center gap-1.5 px-1.5 pt-2 pb-3 [&[hidden]]:hidden"
+			>
 				<Button variant="ghost" className="-ml-1.5" onClick={onSkip}>
 					No pictures
 				</Button>

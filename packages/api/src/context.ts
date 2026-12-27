@@ -18,9 +18,11 @@ import type {
 	FavoriteModel,
 	Feedback,
 	FeedbackKind,
+	GitFacts,
 	ImageCosts,
 	ImageModels,
 	Issue,
+	MachineFacts,
 	McpServer,
 	MemoryDraft,
 	MemoryKind,
@@ -129,6 +131,9 @@ export type Studio = {
 	/** What fills the agent's context. `null` before the first answer. */
 	context(id: string): Promise<ContextUsage | null>;
 	threadDetails(id: string): Promise<ThreadDetails>;
+	/** What isn't committed in the Project's folder. Null without Git. */
+	gitFacts(projectId: string): Promise<GitFacts | null>;
+	machineFacts(projectId: string): Promise<MachineFacts>;
 	/** What its agent can use. Some Providers take a while to find out. */
 	threadTools(id: string): Promise<ToolGroup[]>;
 	stop(id: string): Promise<void>;

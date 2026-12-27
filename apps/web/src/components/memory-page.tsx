@@ -665,8 +665,8 @@ function MemoryView({
 					<EmptyDescription>
 						{problem ??
 							(notes.fresh > 0
-								? `Claude wrote down ${plural(notes.fresh, "note")} about ${project.name} that Codex can’t see. Turn the good ones into memories they share.`
-								: `What one agent learns about ${project.name}, the next one knows too, whether it’s Claude or Codex.`)}
+								? `Claude wrote down ${plural(notes.fresh, "note")} about ${project.name} that other agents can’t see. Turn the good ones into memories they share.`
+								: `What one agent learns about ${project.name}, the next one knows too, whether it’s Claude, Codex or Gemini.`)}
 					</EmptyDescription>
 				</EmptyHeader>
 				<EmptyContent>

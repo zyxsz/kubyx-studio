@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { toAppAction, withAppResult, withPictures } from "../agents/app-tools";
+import {
+	ANTIGRAVITY_CAN,
+	describeProblem,
+	pictureIn,
+	toGoogleWindows,
+	toOrder,
+} from "./antigravity";
 import { fitTo, toCosts } from "./images";
 import { mediaTypeOf } from "./media";
 import { describeFailure, priceOf, toImageModel } from "./openrouter";
@@ -75,6 +82,34 @@ test("what a model doesn't know is left out, and the agent hears it", () => {
 	});
 	expect(notes).toHaveLength(1);
 	expect(notes[0]).toContain("quality");
+});
+
+test("Antigravity only gives a picture from its own conversation", () => {
+	const id = "1336d9c2-7606-46be-ba10-d3f73798f5c5";
+	const path = join("brain", id, "sword.jpg");
+	const answer = { conversation_id: id, structured_output: { path } };
+	expect(pictureIn(answer)).toBe(path);
+	expect(() =>
+		pictureIn({ ...answer, structured_output: { path: join("a", "b.jpg") } }),
+	).toThrow("didn't make a picture");
+	expect(() =>
+		pictureIn({ ...answer, structured_output: { path: "", error: "429" } }),
+	).toThrow("limit");
+	expect(describeProblem("authentication required")).toContain("sign in");
+});
+
+test("Antigravity hears the references in order, and what it can't do is said", () => {
+	expect(toOrder("A coin", ["reference-1.png", "reference-2.jpg"])).toContain(
+		"reference-1.png, reference-2.jpg",
+	);
+	expect(toOrder("A coin", [])).not.toContain("Reference");
+	const { how, notes } = fitTo(ANTIGRAVITY_CAN, {
+		aspect: "16:9",
+		resolution: "4K",
+		transparent: true,
+	});
+	expect(how.aspect).toBe("16:9");
+	expect(notes).toHaveLength(2);
 });
 
 test("costs are added up by day, month and model", () => {
@@ -157,5 +192,34 @@ test("its step shows the pictures, the model and the cost", () => {
 			{ id: "two", name: "Coin icon 2" },
 		],
 		references: [{ id: "three", name: "Reference" }],
+	});
+});
+
+test("Google's limits look like those of every plan", () => {
+	const [weekly, other] = toGoogleWindows([
+		{
+			name: "Gemini Models",
+			buckets: [
+				{
+					id: "gemini-weekly",
+					window: "weekly",
+					remaining_fraction: 0.9,
+					reset_time: "2027-01-03T22:12:46Z",
+				},
+			],
+		},
+		{
+			name: "Claude Models",
+			buckets: [{ id: "claude-5h", window: "5h", remaining_fraction: 0 }],
+		},
+	]);
+	expect(weekly).toMatchObject({ kind: "weekly", minutes: 10_080 });
+	expect(weekly?.used).toBeCloseTo(0.1);
+	expect(weekly?.model).toBeUndefined();
+	expect(other).toMatchObject({
+		kind: "session",
+		used: 1,
+		model: "Claude",
+		resetsAt: null,
 	});
 });

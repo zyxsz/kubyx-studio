@@ -1,12 +1,18 @@
 import type { ModelSummary } from "@kubyx-studio/api/contract";
 import { AnimatedValue } from "@kubyx-studio/ui/components/animated-value";
 import { Button } from "@kubyx-studio/ui/components/button";
+import { PixelIcon } from "@kubyx-studio/ui/components/pixel-icon";
 import { PixelMeter } from "@kubyx-studio/ui/components/pixel-meter";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import type { MakingScene } from "@kubyx-studio/viewer/making";
 import { useNavigate } from "@tanstack/react-router";
 import * as React from "react";
-import { modelUrls, stateOf, useBlenderWork } from "@/lib/models-3d";
+import {
+	modelUrls,
+	stateOf,
+	useBlenderWork,
+	useMakerStep,
+} from "@/lib/models-3d";
 
 /** Small cubes in an empty 3D space that settle into a shape as the work goes on. */
 export function MakingCanvas({
@@ -73,21 +79,25 @@ export function MakingCanvas({
 	return <canvas ref={canvas} className={cn("block", className)} />;
 }
 
-/** What Blender takes from the PC, and how far the agent's own exports are. */
+/** How far the app's runs of Blender are, and what they take from the PC. Nothing while none of them belongs here. */
 export function BlenderStrip({
-	modelId,
+	model,
 	className,
 }: {
-	/** Only jobs for this model. Left out, all of them. */
-	modelId?: string;
+	/** Only what runs for this one. Left out, all of them. */
+	model?: Pick<ModelSummary, "id" | "threadId">;
 	className?: string;
 }) {
 	const work = useBlenderWork(true);
-	if (!work?.usage && !work?.jobs.length) return null;
-	const { usage } = work;
-	const jobs = work.jobs.filter(
-		(job) => !modelId || !job.modelId || job.modelId === modelId,
+	const jobs = (work?.jobs ?? []).filter(
+		(job) =>
+			!model ||
+			(job.modelId
+				? job.modelId === model.id
+				: job.threadId === model.threadId),
 	);
+	if (!work || jobs.length === 0) return null;
+	const { usage } = work;
 	const percent = (share: number) => `${Math.round(share * 100)} %`;
 	return (
 		<div
@@ -124,22 +134,27 @@ export function BlenderStrip({
 }
 
 /** What the agent does right now, and how far it is. */
-export function progressOf(model: ModelSummary) {
+export function progressOf(
+	model: ModelSummary,
+	/** What its Thread does, for an agent that says nothing here. */
+	doing?: string,
+) {
 	const { steps, share, exporting } = model;
 	const state = stateOf(model);
 	const step = steps.at(-1)?.text;
 	if (exporting) {
-		const { at, of, doing } = exporting;
+		const { at, of } = exporting;
 		return {
 			title: of > 1 ? `Exporting, ${at} of ${of}` : "Exporting",
-			detail: doing,
-			share: exporting.share,
+			detail: exporting.doing,
+			share: exporting.share as number | null,
 		};
 	}
 	return {
 		title: state === "stopped" ? "Stopped before it was done" : "Generating",
-		detail: step ?? "Getting started",
-		share,
+		detail: step ?? doing ?? "Getting started",
+		// Nobody said how far it is, and "0 %" for an hour looks like nothing happens.
+		share: step || share > 0 ? share : null,
 	};
 }
 
@@ -157,7 +172,11 @@ export function ModelMaking({
 	const navigate = useNavigate();
 	const { title, about, threadId, steps } = model;
 	const state = stateOf(model);
-	const { title: doing, detail, share } = progressOf(model);
+	const {
+		title: doing,
+		detail,
+		share,
+	} = progressOf(model, useMakerStep(model));
 	const before = steps.slice(-4, -1);
 	return (
 		<div className="absolute inset-0 flex flex-col">
@@ -181,14 +200,17 @@ export function ModelMaking({
 						<AnimatedValue id={doing}>
 							<span className="font-medium">{doing}</span>
 						</AnimatedValue>
-						{state !== "stopped" && (
-							<span className="text-soft text-xs tabular-nums">
-								{Math.round(share * 100)} %
-							</span>
-						)}
+						{state !== "stopped" &&
+							(share === null ? (
+								<PixelIcon name="working" />
+							) : (
+								<span className="text-soft text-xs tabular-nums">
+									{Math.round(share * 100)} %
+								</span>
+							))}
 					</p>
 					{/* A meter turns amber when something runs out. Here, full is good. */}
-					<PixelMeter value={share * 0.89} label={doing} />
+					{share !== null && <PixelMeter value={share * 0.89} label={doing} />}
 					<ol className="flex h-17 flex-col justify-start gap-0.5 overflow-hidden text-left text-xs">
 						<li className="text-foreground/90">
 							<AnimatedValue id={detail}>{detail}</AnimatedValue>
@@ -204,7 +226,7 @@ export function ModelMaking({
 						))}
 					</ol>
 				</div>
-				{state !== "stopped" && <BlenderStrip modelId={model.id} />}
+				{state !== "stopped" && <BlenderStrip model={model} />}
 				{threadId && !isBeside && (
 					<Button
 						variant={state === "stopped" ? "default" : "ghost"}

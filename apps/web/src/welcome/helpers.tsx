@@ -1,3 +1,4 @@
+import { providers } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Icon } from "@kubyx-studio/ui/components/icon";
 import { PixelIcon } from "@kubyx-studio/ui/components/pixel-icon";
@@ -14,18 +15,20 @@ import { Lead, Title } from "./parts";
 const pages = {
 	claude: "https://claude.com/claude-code",
 	codex: "https://developers.openai.com/codex",
+	gemini: "https://antigravity.google/product/antigravity-cli",
 	studio: "https://create.roblox.com",
 };
 
-/** Whether Claude, Codex and Studio can be used right now. */
-export function useHelpers(): [boolean, boolean, boolean] {
+/** Which agents can be used right now, and whether Studio can. */
+export function useHelpers() {
 	const { signedIn } = useOverview();
 	const studios = useStudios();
-	return [
-		signedIn.claude === true,
-		signedIn.codex === true,
-		Boolean(studios?.isInstalled && studios.isSignedIn !== false),
-	];
+	return {
+		claude: signedIn.claude === true,
+		codex: signedIn.codex === true,
+		gemini: signedIn.gemini === true,
+		studio: Boolean(studios?.isInstalled && studios.isSignedIn !== false),
+	};
 }
 
 /** What the app works with. It says what's missing, and never stops anyone. */
@@ -34,7 +37,7 @@ export function Helpers() {
 	const studios = useStudios();
 	const [isChecking, setIsChecking] = React.useState(false);
 	const all = [
-		...(["claude", "codex"] as const).map((provider) => ({
+		...providers.map((provider) => ({
 			key: provider,
 			name: providerLooks[provider].name,
 			icon: providerLooks[provider].icon,
@@ -56,13 +59,13 @@ export function Helpers() {
 			page: pages.studio,
 		},
 	];
-	const isAgentThere = signedIn.claude || signedIn.codex;
+	const isAgentThere = providers.some((provider) => signedIn[provider]);
 	return (
 		<>
 			<Title>Who builds with you</Title>
 			<Lead>
-				Claude and Codex are the agents. One of them is enough, and you use the
-				plan you already have. They build in Roblox Studio for you.
+				Claude, Codex and Gemini are the agents. One of them is enough, and you
+				use the plan you already have. They build in Roblox Studio for you.
 			</Lead>
 			<ul className="flex w-full max-w-108 flex-col">
 				{all.map(({ key, name, icon, isReady, missing, page }) => (

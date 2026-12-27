@@ -373,13 +373,21 @@ export class Studios {
 	): Promise<Result> {
 		const window = this.#windows.get(keyOf(target)) ?? this.#newWindow(target);
 		await this.#hold(window, threadId);
-		const isNew = target.rojo !== undefined && !window.target.rojo;
+		// A file the app copied itself is only known as one afterwards.
+		const isCopyNow =
+			target.kind === "file" &&
+			target.isCopy === true &&
+			!(window.target.kind === "file" && window.target.isCopy);
+		const isNew =
+			target.rojo !== undefined && (!window.target.rojo || isCopyNow);
 		// Something about it is known by now, such as which Rojo project belongs to it.
 		if (isNew) window.target = target;
 		window.active += 1;
 		try {
 			await this.#prepare(window);
-			if (isNew && !window.rojo) await this.#connect(window);
+			if (isNew && window.rojo?.state !== "connected") {
+				await this.#connect(window);
+			}
 			return await run(new OpenStudio(this, window));
 		} finally {
 			window.active -= 1;
@@ -387,6 +395,44 @@ export class Studios {
 			if (window.isLeaving && window.active === 0) this.#passOn(window);
 			this.on.changed();
 		}
+	}
+
+	/**
+	 * Runs something that only looks, beside whoever uses this Studio. Nothing when it isn't open and awake: then it's
+	 * worth its turn.
+	 */
+	async peek<Result>(
+		target: Target,
+		run: (studio: OpenStudio) => Promise<Result>,
+	): Promise<{ result: Result } | undefined> {
+		const window = this.#windows.get(keyOf(target));
+		if (
+			!window?.studioId ||
+			window.opening ||
+			window.connecting ||
+			(window.state !== "ready" && window.state !== "playing")
+		) {
+			return undefined;
+		}
+		// Whoever has it may go meanwhile, and then it mustn't fall asleep in the middle of this.
+		window.active += 1;
+		try {
+			return { result: await run(new OpenStudio(this, window)) };
+		} finally {
+			window.active -= 1;
+			if (window.isLeaving && window.active === 0) this.#passOn(window);
+			this.on.changed();
+		}
+	}
+
+	/** Who uses the Studio of a place, and what the app says about it. */
+	about(target: Target) {
+		const window = this.#windows.get(keyOf(target));
+		return {
+			threadId: window?.threadId ?? null,
+			note: window?.note ?? null,
+			isShown: Boolean(window?.isManaged && window.isShown),
+		};
 	}
 
 	/** The Thread is done with every Studio it had, and doesn't wait for one anymore. */
@@ -551,7 +597,13 @@ export class Studios {
 	}
 
 	/** Closes the Studio of a place and opens it again, such as for a plugin that's new. The agent keeps it. */
-	async reopen(threadId: string, target: Target, isDiscarding: boolean) {
+	async reopen(
+		threadId: string,
+		target: Target,
+		isDiscarding: boolean,
+		/** The user said yes to closing what they see. */
+		isAllowed = false,
+	) {
 		await this.use(threadId, target, async () => {
 			const window = this.#windows.get(keyOf(target));
 			if (!window?.isManaged) {
@@ -559,11 +611,12 @@ export class Studios {
 					"The user opened this Studio, so only they can close it.",
 				);
 			}
-			if (window.isShown) {
+			if (window.isShown && !isAllowed) {
 				throw new Error(
 					"The user has this Studio on their screen right now. Ask them first.",
 				);
 			}
+			window.isShown = false;
 			if ((window.isUnsaved || window.wasShown) && !isDiscarding) {
 				throw new Error(
 					"The place may have changes that aren't saved. Save it with studio_save first, or say `discard` if they aren't needed.",
@@ -689,7 +742,12 @@ export class Studios {
 	}
 
 	/** Closes the Studio of a place that an agent doesn't need anymore. Its changes aren't lost by accident. */
-	async closeFor(threadId: string, target: Target, isDiscarding: boolean) {
+	async closeFor(
+		threadId: string,
+		target: Target,
+		isDiscarding: boolean,
+		isAllowed = false,
+	) {
 		const window = this.#windows.get(keyOf(target));
 		if (!window?.pid || !window.isManaged) {
 			throw new Error(
@@ -701,7 +759,7 @@ export class Studios {
 		if (window.threadId && window.threadId !== threadId) {
 			throw new Error("Another agent uses this Studio right now.");
 		}
-		if (window.isShown) {
+		if (window.isShown && !isAllowed) {
 			throw new Error(
 				"The user has this Studio on their screen right now. Ask them first.",
 			);
@@ -717,7 +775,10 @@ export class Studios {
 	}
 
 	markUnsaved(window: Window, isUnsaved: boolean) {
-		if (window.isUnsaved === isUnsaved) return;
+		// What the user did in it while it was on their screen is saved with it, or there was nothing to save.
+		const wasShown = window.wasShown && (isUnsaved || window.isShown);
+		if (window.isUnsaved === isUnsaved && window.wasShown === wasShown) return;
+		window.wasShown = wasShown;
 		window.isUnsaved = isUnsaved;
 		this.#save();
 		this.on.changed();
@@ -1632,6 +1693,15 @@ export class Studios {
 			);
 		}
 		await this.change(opened.id, "show");
+	}
+
+	/** Takes a window away again that an agent brought to the user. */
+	async hideFor(target: Target) {
+		const window = this.#windows.get(keyOf(target));
+		if (!window?.isManaged || !window.isShown) {
+			throw new Error("This place has no window of the app on the screen.");
+		}
+		await this.change(window.id, "hide");
 	}
 
 	/**

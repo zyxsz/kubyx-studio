@@ -253,5 +253,40 @@
 		"done": "The frame rate and the first frame come from `extras` of the animation, or from keys that lie evenly. `fps` in model_show is for files that don't tell.",
 		"version": "0.2.4",
 		"count": 1
+	},
+	"7e2f836e-1068-4442-81ce-2f302047dc6c": {
+		"done": "studio_upload takes FBX and GLB files, many at once and without a place. When Roblox refuses a right for a local file, studio_more says why and what to use instead.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"5b912c3a-7120-4810-a3a4-27196d6495c7": {
+		"done": "The app looks at Rojo's window again for a few seconds, then at the connection itself. If it still can't tell, studio_reopen compares every script with the files and says what came out.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"36292f84-e881-418e-9322-e22949331793": {
+		"done": "The description says that x, y leave out Roblox's bar, and to take 58 off a y that was read from a picture.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"7f664d17-b0df-40f7-838b-2c294a5ccbca": {
+		"done": "A place that was saved, or had nothing to save, counts as saved for studio_reopen and studio_close too, also after the user had it on their screen.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"5ef7cf3e-f12e-492a-8286-3c62c2eba2df": {
+		"done": "A copy is connected to the Rojo project beside it right after it was made, and studio_copy says whether that worked and on which port. Not tried in a real Studio yet.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"6d2865d9-b7e3-4867-a8b0-436edfb048e3": {
+		"done": "studio_close and studio_reopen ask the user themselves when the window is on their screen, and studio_show can hide it again.",
+		"version": "0.2.4",
+		"count": 1
+	},
+	"21cf5e23-893f-47d0-ac24-5e73051fa4d0": {
+		"done": "Since 0.2.3 a Studio never sleeps while it asks something or shares the keyboard with another one, lets go of it first, and studio_close closes one.",
+		"version": "0.2.3",
+		"count": 1
 	}
 }

@@ -1,4 +1,11 @@
-import type { ModelWay, Skill, Usage } from "@kubyx-studio/api/contract";
+import type {
+	BankedResets,
+	CodexNews,
+	ModelWay,
+	Provider,
+	Skill,
+	Usage,
+} from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { type AgentMessage, type AgentTool, defineTool } from "../agents/agent";
 import checkIns from "./check-ins.md" with { type: "text" };
@@ -14,6 +21,7 @@ import animationBlender from "./skills/animation-blender.md" with {
 import animationCode from "./skills/animation-code.md" with { type: "text" };
 import briefClaude from "./skills/brief-claude.md" with { type: "text" };
 import briefCodex from "./skills/brief-codex.md" with { type: "text" };
+import briefGemini from "./skills/brief-gemini.md" with { type: "text" };
 import bring3d from "./skills/bring-3d.md" with { type: "text" };
 import bringDesigns from "./skills/bring-designs.md" with { type: "text" };
 import bringGame from "./skills/bring-game.md" with { type: "text" };
@@ -67,6 +75,12 @@ export const kubyxSkills = {
 		title: "Briefs for Codex",
 		when: "Before you write the first task for a GPT model.",
 		text: briefCodex,
+		leads: true,
+	},
+	"brief-gemini": {
+		title: "Briefs for Gemini",
+		when: "Before you write the first task for a Gemini model.",
+		text: briefGemini,
 		leads: true,
 	},
 	issues: {
@@ -309,21 +323,78 @@ export const attentionTools = (host: AttentionHost): AgentTool[] => [
 export const AWAY =
 	"The user is away and can't answer. Decide yourself where it can be undone later, and write what you chose into the issue. What can't be undone waits: set its issue to needs-info with the question, and go on with the rest.";
 
-/** "Claude 14% used, starts again at 22:00". */
+const momentOf = (at: number) =>
+	new Date(at).toLocaleString("en-GB", {
+		weekday: "short",
+		day: "numeric",
+		month: "short",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+
+const planNames: Record<Provider, string> = {
+	claude: "Claude",
+	codex: "Codex",
+	gemini: "Gemini",
+};
+
+/** Resets the user can take whenever they want, so a limit that's nearly used up isn't the end. */
+function describeBanked({ count, kinds }: BankedResets) {
+	const what = {
+		all: "the whole plan",
+		session: "the 5-hour limit",
+		weekly: "the weekly limit",
+		model: "one model's weekly limit",
+	};
+	return `It has ${count} banked reset${count === 1 ? "" : "s"} that the user can use at any time: ${kinds
+		.map(
+			({ clears, count, expiresAt }) =>
+				`${count} for ${what[clears]}${expiresAt ? `, by ${momentOf(expiresAt)}` : ""}`,
+		)
+		.join("; ")}.`;
+}
+
+/** What's known about the next time OpenAI gives everyone fresh limits. */
+export function describeCodexNews(news: CodexNews, now = Date.now()) {
+	const { next, watch, last, averageDays } = news;
+	const what = (kind: "regular" | "banked") =>
+		kind === "banked"
+			? "a banked reset for everyone"
+			: "fresh Codex limits for everyone";
+	const lines = [
+		next &&
+			(next.at && next.at <= now
+				? `OpenAI announced ${what(next.kind)}, due since ${momentOf(next.at)}. It may be there any moment.`
+				: `OpenAI announced ${what(next.kind)}${next.at ? ` by ${momentOf(next.at)}` : " soon"}, which is earlier than the times above.`),
+		next?.kind === "regular" &&
+			"So don't hold back on Codex because its limit is nearly used up, and don't tell the user it's gone until the usual time.",
+		!next &&
+			watch &&
+			`There are ${watch.isStrong ? "strong " : ""}signs of an early Codex reset${watch.chance === null ? "" : ` (${watch.chance}%)`}. That's a guess, so don't count on it.`,
+		last &&
+			`The last one was ${momentOf(last.at)}${averageDays ? `, and on average there's one every ${averageDays.toFixed(0)} days` : ""}.`,
+	].filter(Boolean);
+	return lines.length > 0 ? `${lines.join(" ")} (From codex-resets.com.)` : "";
+}
+
+/** "Claude 14% used, starts again at 22:00", with banked resets and what OpenAI announced. */
 export function describeUsage(
-	usage: Partial<Record<"claude" | "codex", Usage | null>>,
+	usage: Partial<Record<Provider, Usage | null>>,
+	news?: CodexNews | null,
 ) {
 	const parts = Object.entries(usage).flatMap(([provider, one]) => {
 		if (!one) return [];
-		const name = provider === "claude" ? "Claude" : "Codex";
+		const name = planNames[provider as Provider];
 		const limits = one.windows.map(({ kind, model, used, resetsAt }) => {
-			const reset = resetsAt
-				? ` (starts again ${new Date(resetsAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })})`
-				: "";
+			const reset = resetsAt ? ` (starts again ${momentOf(resetsAt)})` : "";
 			const which = kind === "session" ? "5-hour" : kind;
 			return `${Math.round(used * 100)}% of its ${which} limit${model ? ` for ${model}` : ""}${reset}`;
 		});
-		return `${name} used ${limits.join(", ")}.`;
+		return [
+			`${name} used ${limits.join(", ")}.`,
+			...(one.resets?.count ? [describeBanked(one.resets)] : []),
+			...(provider === "codex" && news ? [describeCodexNews(news)] : []),
+		].filter(Boolean);
 	});
 	return parts.join(" ");
 }

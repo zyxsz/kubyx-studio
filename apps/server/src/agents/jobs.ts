@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { stream } from "hono/streaming";
 
 // Commands that go on in the background: an export, a bake, a build. The agent ends its turn meanwhile, and hears about it when
-// it's over. Claude has this for its own commands. For fastsh, `described-shell.ts` does it, for Claude and Codex.
+// it's over. Claude has this for its own commands. For fastsh, `described-shell.ts` does it, for every Provider.
 
 /** Who hears about the commands of one agent. */
 export type JobHost = {
@@ -40,7 +40,7 @@ export const jobReport = (
 		}[how]
 	} after ${spoken(Date.now() - startedAt) || "a moment"}.${output.trim() ? `\n\n${output.trim()}` : ""}`;
 
-// Codex starts fastsh itself, so what stands in between is a program of its own. It tells the app over this address.
+// Codex and Gemini start fastsh themselves, so what stands in between is a program of its own. It tells the app over this address.
 
 let address = "";
 export const useJobAddress = (url: string) => {

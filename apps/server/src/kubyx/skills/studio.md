@@ -12,6 +12,8 @@ The app runs Roblox Studio for you, hidden. It opens, wakes, shares and restarts
 
 One call for a whole job. A call takes a moment however small it is, and agents in the same Place take turns.
 
+**Never wait for Studio.** When another Thread works in it, the tool says so after a few seconds and keeps your turn. You get a message when it's yours. Until then: read the answer in the code (speeds, sizes, names and settings are nearly always in a file), use `studio_look`, which works beside others, or do the next part. Only end your turn when nothing is left.
+
 - `studio_look` before you build: what's there, what it's called, how big it is.
 - `studio_run` with a script that builds everything, and returns what you want to know, such as names, sizes and counts. Each run can be undone as one step, so start with a run you wouldn't mind undoing.
 - `studio_picture` from where a player stands, at eye level. A view from above hides what's wrong.

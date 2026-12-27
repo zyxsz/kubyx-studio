@@ -1,6 +1,7 @@
 import { feedbackKinds } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { type AgentTool, defineTool } from "../agents/agent";
+import { StudioBusy } from "../roblox/busy";
 import {
 	type AgentReport,
 	type Failure,
@@ -88,6 +89,11 @@ export const counted = (
 				);
 				return result;
 			} catch (error) {
+				// It only told the agent to go on with something else meanwhile.
+				if (error instanceof StudioBusy) {
+					count(tool.name);
+					throw error;
+				}
 				count(
 					tool.name,
 					"failed",

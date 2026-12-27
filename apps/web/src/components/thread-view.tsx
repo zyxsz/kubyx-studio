@@ -12,6 +12,7 @@ import {
 } from "@kubyx-studio/ui/components/composer-notice";
 import {
 	Conversation,
+	type ConversationActions,
 	type ConversationPosition,
 } from "@kubyx-studio/ui/components/conversation";
 import { JobList } from "@kubyx-studio/ui/components/job-list";
@@ -79,6 +80,7 @@ import { MessageBox } from "./message-box";
 import { QuoteSelection } from "./quote-selection";
 import { ReviewRequest } from "./review-request";
 import { RewindDialog } from "./rewind-dialog";
+import { useIsBeside } from "./thread-aside";
 import { WorkflowStrip } from "./workflow-parts";
 
 /** Who the user is about to talk to: Kubyx, or the chosen model's own agent. */
@@ -449,12 +451,21 @@ export function ThreadView({
 	);
 	const last = usePart(store, lastOf, isSameMoment);
 	const shown = React.useRef<ShownItems>(null);
+	const conversation = React.useRef<ConversationActions>(null);
 	const studioWait = useStudioWait(threadId);
 	const run = useWorkflowRun(threadId);
 	const jobs = useJobs(threadId);
 	// The view a Thread is started in is already there. Any other one appears once it has its messages, all at once.
 	const [wasNew] = React.useState(threadId === null);
 	const [hasRoom, setHasRoom] = React.useState(true);
+	// What the details beside it say already only takes room above the message box.
+	const isBeside = {
+		steps: useIsBeside(threadId, "steps"),
+		jobs: useIsBeside(threadId, "jobs"),
+		goal: useIsBeside(threadId, "goal"),
+		workflow: useIsBeside(threadId, "workflow"),
+		agents: useIsBeside(threadId, "agents"),
+	};
 	const { cache, compactable } = useCache(thread, last);
 	const [rewinding, setRewinding] = React.useState<string | null>(null);
 	const [rewinds, setRewinds] = React.useState(0);
@@ -566,7 +577,11 @@ export function ThreadView({
 				Stop
 			</Button>
 		</ComposerNotice>
-	) : thread && isHelped ? (
+	) : thread &&
+		isHelped &&
+		// Only what somebody has to answer is worth saying twice.
+		(!isBeside.agents ||
+			children.some(({ status }) => status === "needs-you")) ? (
 		<DelegatesNotice thread={thread} onStop={stop}>
 			{children}
 		</DelegatesNotice>
@@ -585,6 +600,7 @@ export function ThreadView({
 	const view = (
 		<Conversation
 			key={rewinds}
+			actions={conversation}
 			data-thread={threadId ?? undefined}
 			centered={threadId === null}
 			position={places.get(threadId ?? "")?.position}
@@ -636,7 +652,7 @@ export function ThreadView({
 							}
 							above={
 								<>
-									{jobs.length > 0 && (
+									{jobs.length > 0 && !isBeside.jobs && (
 										<JobList
 											jobs={jobs}
 											waits={thread?.reason === "jobs"}
@@ -652,18 +668,22 @@ export function ThreadView({
 								</>
 							}
 							workflow={
-								run ? (
-									<WorkflowStrip
-										run={run}
-										isActive={thread?.status === "working"}
-									/>
-								) : (
-									trail &&
-									!hasRoom && <TrailStrip title={trail.title} marks={marks} />
-								)
+								run
+									? !isBeside.workflow && (
+											<WorkflowStrip
+												run={run}
+												isActive={thread?.status === "working"}
+											/>
+										)
+									: trail &&
+										!hasRoom &&
+										!isBeside.steps && (
+											<TrailStrip title={trail.title} marks={marks} />
+										)
 							}
 							goal={
-								thread?.goal && (
+								thread?.goal &&
+								!isBeside.goal && (
 									<GoalStrip
 										goal={thread.goal}
 										onEnd={() =>
@@ -706,6 +726,7 @@ export function ThreadView({
 									return true;
 								}
 								if (threadId) {
+									conversation.current?.toEnd();
 									const sent = await attempt(
 										api.thread.send
 											.mutate({ id: threadId, text, images, ...how })
@@ -768,10 +789,11 @@ export function ThreadView({
 			/>
 		</Conversation>
 	);
-	return trail ? (
+	// Always around it: a conversation that moves to another place in the page is built anew, and loses where it was.
+	return (
 		<Trail
 			name={threadId ?? ""}
-			title={trail.title}
+			title={trail?.title ?? ""}
 			marks={marks}
 			onRoom={setHasRoom}
 			onOpen={(index) => threadId && openStep(threadId, index)}
@@ -783,7 +805,5 @@ export function ThreadView({
 		>
 			{view}
 		</Trail>
-	) : (
-		view
 	);
 }

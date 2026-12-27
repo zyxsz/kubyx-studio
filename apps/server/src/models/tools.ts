@@ -484,7 +484,7 @@ export function modelTools(
 				});
 				return [
 					`The user sees “${title}” on their 3D page now. Its id is \`${id}\`.`,
-					"Tell them how far you are with model_progress, and show a rough version early. When it's ready, model_show puts it there.",
+					"Until you say something, they see an empty page at 0 %. Say each stage with model_progress, also when it happens outside of the app, such as making the concept or the mesh in Tripo, and show a rough version early. When it's ready, model_show puts it there.",
 					`It's made with ${wayNames[chosen]}.`,
 					RULES[chosen],
 					chosen === "blender" && (await whereBlenderIs()),

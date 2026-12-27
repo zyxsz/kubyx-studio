@@ -1,5 +1,9 @@
 import type { Effort, Provider } from "@kubyx-studio/api/contract";
-import { ClaudeIcon, CodexIcon } from "@kubyx-studio/ui/lib/icons";
+import {
+	AntigravityIcon,
+	ClaudeIcon,
+	CodexIcon,
+} from "@kubyx-studio/ui/lib/icons";
 
 export const providerLooks: Record<
 	Provider,
@@ -14,6 +18,11 @@ export const providerLooks: Record<
 		name: "Codex",
 		icon: CodexIcon,
 		signIn: "Run “codex login” in a terminal and sign in",
+	},
+	gemini: {
+		name: "Gemini",
+		icon: AntigravityIcon,
+		signIn: "Run “agy” in a terminal and sign in",
 	},
 };
 

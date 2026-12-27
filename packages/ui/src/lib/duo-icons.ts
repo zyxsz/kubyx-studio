@@ -832,6 +832,13 @@ export const SidePanelIcon: DuoShape = {
 		),
 	],
 };
+/** The card beside a Thread. */
+export const DetailsIcon: DuoShape = {
+	duo: [
+		tone(box(2, 3, 20, 18, 4.5)),
+		inkLine("M13.5 8.5h4M13.5 12h4M13.5 15.5h2.5", 2.2, moves("draw")),
+	],
+};
 export const ScaleIcon: DuoShape = {
 	duo: [
 		tone(box(1.75, 6.75, 20.5, 10.5, 3)),

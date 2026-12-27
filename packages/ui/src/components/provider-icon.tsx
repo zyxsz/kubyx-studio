@@ -1,21 +1,28 @@
 import { Icon } from "@kubyx-studio/ui/components/icon";
 import { KubyxMark } from "@kubyx-studio/ui/components/kubyx-mark";
-import { ClaudeIcon, CodexIcon } from "@kubyx-studio/ui/lib/icons";
+import {
+	AntigravityIcon,
+	ClaudeIcon,
+	CodexIcon,
+} from "@kubyx-studio/ui/lib/icons";
 import { cn } from "@kubyx-studio/ui/lib/utils";
 import type * as React from "react";
 
-type Provider = "claude" | "codex";
+type Provider = "claude" | "codex" | "gemini";
 
 const providers = {
 	claude: { icon: ClaudeIcon, name: "Claude" },
 	codex: { icon: CodexIcon, name: "Codex" },
+	gemini: { icon: AntigravityIcon, name: "Gemini" },
 } as const;
 
 function ProviderIcon({
 	provider,
 	size = 14,
 	...props
-}: Omit<React.ComponentProps<typeof Icon>, "icon"> & { provider: Provider }) {
+}: Omit<React.ComponentProps<typeof Icon>, "icon"> & {
+	provider: Provider;
+}) {
 	const { icon, name } = providers[provider];
 	return (
 		<Icon

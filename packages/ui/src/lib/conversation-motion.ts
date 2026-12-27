@@ -9,6 +9,9 @@
 //    everything above a change would shift by a fraction and look like it jumps.
 //  - Something in view is the anchor. Whether a change was above or below it decides what happens: above, nothing moves
 //    at all, because the scroller counts from its end. Only a change below has to be made up for.
+//  - The anchor may be replaced while it's in view, such as when code gets its colors. So what's around it is known too,
+//    up to the message it's in. Without any of them, the end of the conversation stays where it is: guessing that everything
+//    changed below would throw the reader thousands of pixels away.
 //  - Animations add up instead of replacing each other, so changes can overlap safely.
 //
 // The scroller must be `flex-direction: column-reverse`: the browser then keeps it at the end by itself, and
@@ -75,6 +78,8 @@ export function chase(element: Element, y: number) {
 
 /** How much of a closed body may stay as empty space at the end. More looks like something is missing. */
 const MOST_LEFT = 56;
+/** And so much of the view after anything else got smaller. */
+const MOST_EMPTY = 0.4;
 
 /** The pieces of a body that arrive one after another. */
 function piecesOf(body: HTMLElement) {
@@ -89,8 +94,8 @@ export class ConversationMotion {
 	#fraction = 0;
 	/** The same at the top, for changes above what's in view. Those must not touch anything below. */
 	#head = 0;
-	/** Something in view, and where it is, counted from the end of the conversation. */
-	#anchor: { element: Element; at: number } | null = null;
+	/** Something in view and what's around it, from the inside out, and where each is, counted from the end of the conversation. */
+	#anchor: { element: Element; at: number }[] = [];
 	#isAnchoring = false;
 	/** The last known position. When content shrinks, the browser moves `scrollTop` before we can read it. */
 	#position = 0;
@@ -148,7 +153,23 @@ export class ConversationMotion {
 	}
 
 	#hold(element: Element) {
-		this.#anchor = { element, at: this.#placeOf(element) };
+		const around = new Set([element]);
+		let top: Element | null = element;
+		while (top?.parentElement && top.parentElement !== this.content) {
+			top = top.parentElement;
+			// These stay the same elements, whatever happens to the words in them.
+			if (top instanceof HTMLElement && top.dataset.slot) around.add(top);
+		}
+		if (top) around.add(top);
+		this.#anchor = [...around].map((one) => ({
+			element: one,
+			at: this.#placeOf(one),
+		}));
+	}
+
+	/** What's left of the anchor. */
+	#held() {
+		return this.#anchor.find(({ element }) => element.isConnected);
 	}
 
 	#findAnchor() {
@@ -161,13 +182,13 @@ export class ConversationMotion {
 			this.#hold(found);
 			return;
 		}
-		this.#anchor = null;
+		this.#anchor = [];
 	}
 
 	/** How far what's in view was pushed up by a change below it. Undefined when that can't be told. */
 	#pushed() {
-		if (!this.#anchor?.element.isConnected) return undefined;
-		return this.#anchor.at - this.#placeOf(this.#anchor.element);
+		const held = this.#held();
+		return held && held.at - this.#placeOf(held.element);
 	}
 
 	get atEnd() {
@@ -176,10 +197,28 @@ export class ConversationMotion {
 
 	#isQuiet = false;
 
-	/** Older messages were put above what's in view, or taken away there. Nothing moves, and nothing fades in. */
+	/**
+	 * Older messages were put above what's in view, or taken away there. Nothing moves, and nothing fades in. That's known, so
+	 * nobody has to look where the change was.
+	 */
 	accept() {
-		this.sync();
+		this.#roundAbove();
+		this.#height = this.content.offsetHeight;
+		this.#keepAnchor();
 		this.#isQuiet = true;
+	}
+
+	/** The user wrote something, so they want to see what comes of it. Whatever space was left at the end goes. */
+	toEnd() {
+		this.#setSpare(Math.min(this.#spare, MOST_LEFT));
+		this.#height = this.#measure();
+		if (this.atEnd) this.#findAnchor();
+		else {
+			this.scroller.scrollTo({
+				top: 0,
+				behavior: prefersReducedMotion() ? "instant" : "smooth",
+			});
+		}
 	}
 
 	/** Whether what was just added came with `accept`. */
@@ -211,14 +250,27 @@ export class ConversationMotion {
 		}
 		const all = this.#measure() - before;
 		const change = pushed === undefined ? all : Math.round(pushed);
-		if (change === 0) return;
+		if (change === 0) {
+			// Another element may be in its place now, as large as the one before.
+			if (!this.#anchor[0]?.element.isConnected) this.#findAnchor();
+			return;
+		}
+		// Everything in view is new, and nobody knows where it changed. The end stays where it is, and so does most of what's
+		// above it.
+		if (pushed === undefined && before > view && !this.atEnd) {
+			this.settle();
+			return;
+		}
 
 		if (change > 0) {
 			this.#setSpare(this.#spare - change);
 		} else {
 			// Give back only what the user has already scrolled past; keep the rest as spare space.
 			const past = Math.min(-change, Math.floor(-this.#position));
-			this.#setSpare(this.#spare - change - past);
+			// More than that would be an empty view, with the conversation somewhere above it.
+			this.#setSpare(
+				Math.min(this.#spare - change - past, Math.round(view * MOST_EMPTY)),
+			);
 			this.#scrollTo(this.#position + past);
 			this.#height = this.content.offsetHeight;
 			this.#keepAnchor();
@@ -239,7 +291,8 @@ export class ConversationMotion {
 	}
 
 	#keepAnchor() {
-		if (this.#anchor?.element.isConnected) this.#hold(this.#anchor.element);
+		const held = this.#anchor[0];
+		if (held?.element.isConnected) this.#hold(held.element);
 		else this.#findAnchor();
 	}
 

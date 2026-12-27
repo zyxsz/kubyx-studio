@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import {
 	type BlenderStatus,
 	type Provider,
+	perProvider,
 	providers,
 	type UpdateEvent,
 } from "@kubyx-studio/api/contract";
@@ -123,10 +124,7 @@ export class BlenderMcp {
 			path ? this.#version(path) : null,
 			this.#latest(),
 		]);
-		const names = {
-			claude: this.names("claude"),
-			codex: this.names("codex"),
-		};
+		const names = perProvider((provider) => this.names(provider));
 		return {
 			...blender,
 			mcp: {
@@ -135,10 +133,9 @@ export class BlenderMcp {
 				installed,
 				latest,
 				isOutdated: isNewer(latest, installed),
-				isFromApp: {
-					claude: path !== null && names.claude.length === 0,
-					codex: path !== null && names.codex.length === 0,
-				},
+				isFromApp: perProvider(
+					(provider) => path !== null && names[provider].length === 0,
+				),
 			},
 		};
 	}

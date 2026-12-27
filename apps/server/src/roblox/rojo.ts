@@ -377,8 +377,15 @@ export async function connectRojo(
 			await pause(500);
 			said = await luau(prepare(port, false));
 		}
+		// Right after a place opened, its window is still being put together.
+		for (let tries = 0; tries < 6 && said === "unknown"; tries++) {
+			await pause(1000);
+			said = await luau(prepare(port, false));
+		}
 		if (said === "connected") return null;
 		if (!said.startsWith("connect ")) {
+			// Whatever its window looks like, it may be connected all the same.
+			if ((await luau(check(port))) === "connected") return null;
 			return "Rojo’s window in Studio looks different than expected, so it wasn’t connected.";
 		}
 		// Its text boxes tell the plugin about the port a moment later.

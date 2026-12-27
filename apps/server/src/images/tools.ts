@@ -2,16 +2,19 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import {
+	ANTIGRAVITY_IMAGES,
 	type Attachment,
 	CODEX_IMAGES,
 	type ImageModel,
 	type ImageModels,
+	isOnPlan,
 	RECOMMENDED_IMAGES,
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { type AgentTool, defineTool, type ToolResult } from "../agents/agent";
 import { withPictures } from "../agents/app-tools";
 import { isInside, shortPath } from "../files";
+import { ANTIGRAVITY_CAN } from "./antigravity";
 import { type ImageBill, type Images, sumOf, toCosts } from "./images";
 import { endingOf } from "./media";
 import type { MadePicture } from "./openrouter";
@@ -104,10 +107,15 @@ async function save(
 
 export function imageTools(host: ImageToolHost): AgentTool[] {
 	const { images, threadId, projectId } = host;
-	const isUsable = ({ hasCodex, hasKey, models }: ImageModels, id: string) =>
+	const isUsable = (
+		{ hasCodex, hasAntigravity, hasKey, models }: ImageModels,
+		id: string,
+	) =>
 		id === CODEX_IMAGES
 			? hasCodex
-			: hasKey && models.some((model) => model.id === id);
+			: id === ANTIGRAVITY_IMAGES
+				? hasAntigravity
+				: hasKey && models.some((model) => model.id === id);
 	/** What the user chose for this Thread, or for all of them. */
 	const chosen = () =>
 		images.chosen(threadId) ?? (host.standard() || undefined);
@@ -140,7 +148,7 @@ export function imageTools(host: ImageToolHost): AgentTool[] {
 		defineTool({
 			name: "image_generate",
 			rare: "makes pictures from a description and reference pictures: icons, thumbnails, textures, decals, concept art, also changes to a picture",
-			description: `Makes pictures, or changes one you give as a reference. The user chooses once in each Thread what makes them: Codex on their plan, or a model on OpenRouter that costs money for each picture. The app asks them by itself with the first call, so never ask in a message.
+			description: `Makes pictures, or changes one you give as a reference. The user chooses once in each Thread what makes them: Codex or Antigravity on their plan, or a model on OpenRouter that costs money for each picture. The app asks them by itself with the first call, so never ask in a message.
 
 Load the skill “images” with kubyx_skill before the first one. It says how to write the prompt and how to keep it cheap.
 
@@ -257,7 +265,9 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					model,
 					...(model === CODEX_IMAGES
 						? { on_the_codex_plan: true }
-						: { cost_usd: cost }),
+						: model === ANTIGRAVITY_IMAGES
+							? { on_the_google_plan: true }
+							: { cost_usd: cost }),
 					files,
 					ids: kept.map(({ id }) => id),
 					...(references.length > 0 && {
@@ -281,7 +291,7 @@ You see the pictures, and so does the user, right in the conversation. Give back
 			name: "image_models",
 			rare: "what can make pictures, with prices and what each can do",
 			description:
-				"Lists what can make pictures: Codex on the user's plan, and the models on OpenRouter with their prices, how many references they take, and their resolutions. Says what's chosen in this Thread.",
+				"Lists what can make pictures: Codex and Antigravity on the user's plans, and the models on OpenRouter with their prices, how many references they take, and their resolutions. Says what's chosen in this Thread.",
 			input: {
 				search: z
 					.string()
@@ -299,6 +309,9 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					all.hasCodex
 						? `- ${CODEX_IMAGES}: Codex, on the user's plan, without extra cost. It counts towards their Codex limit.`
 						: "Codex isn't signed in.",
+					all.hasAntigravity
+						? `- ${ANTIGRAVITY_IMAGES}: Google's Antigravity with Nano Banana, on the user's Google plan, without extra cost. It counts towards their limit there. References: ${ANTIGRAVITY_CAN.maxReferences}. Aspects: ${ANTIGRAVITY_CAN.aspects.join(", ")}. About 1K, always a JPEG, never transparent.`
+						: "Antigravity's “agy” isn't installed or signed in.",
 					all.hasKey
 						? ""
 						: "There's no OpenRouter key in the settings, so these can't be used yet:",
@@ -318,7 +331,7 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					.string()
 					.max(200)
 					.optional()
-					.describe("`codex`, or an id from image_models."),
+					.describe("`codex`, `antigravity`, or an id from image_models."),
 				why: z
 					.string()
 					.trim()
@@ -345,7 +358,7 @@ You see the pictures, and so does the user, right in the conversation. Give back
 				const all = await host.models();
 				if (!isUsable(all, model)) {
 					throw new Error(
-						model !== CODEX_IMAGES && !all.hasKey
+						!isOnPlan(model) && !all.hasKey
 							? "There's no OpenRouter key yet. The user puts it into the settings, under Images."
 							: `“${model}” can't be used. Look at image_models.`,
 					);
@@ -380,7 +393,7 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					`Everything: ${dollars(today)} today, ${dollars(month)} this month, ${dollars(all)} in all`,
 					...models.map(
 						({ model, pictures, cost }) =>
-							`  - ${model}: ${pictures} pictures, ${model === CODEX_IMAGES ? "on the plan" : dollars(cost)}`,
+							`  - ${model}: ${pictures} pictures, ${isOnPlan(model) ? "on the plan" : dollars(cost)}`,
 					),
 					key
 						? `Left on the OpenRouter key: ${key.remaining === null ? "no limit set" : dollars(key.remaining)}${key.problem ? ` (${key.problem})` : ""}`

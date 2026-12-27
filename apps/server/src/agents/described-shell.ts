@@ -65,7 +65,7 @@ const readFile = (path: string, parse: (text: string) => unknown) => {
 };
 
 /**
- * Every fastsh the user gave Claude or Codex, by its name. One that a Project brings along in its own files isn't among them:
+ * Every fastsh the user gave an agent, by its name. One that a Project brings along in its own files isn't among them:
  * the agent asks the user before it starts those, and that must stay so.
  */
 export function findFastsh(
@@ -79,6 +79,13 @@ export function findFastsh(
 			Bun.TOML.parse,
 		) as { mcp_servers?: Record<string, Listed> } | undefined;
 		return fastshIn(config?.mcp_servers);
+	}
+	if (provider === "gemini") {
+		const config = readFile(
+			join(home, ".gemini", "config", "mcp_config.json"),
+			JSON.parse,
+		) as Config | undefined;
+		return fastshIn(config?.mcpServers);
 	}
 	const config = readFile(join(home, ".claude.json"), JSON.parse) as
 		| Config
@@ -551,7 +558,7 @@ export const RELAY = "shell-relay";
 /** Where the go-between tells the app about commands in the background. */
 export const JOBS_AT = "KUBYX_JOBS_AT";
 
-/** For Codex, which starts its servers itself. So the app gives it a program to start: its own server, as a go-between. */
+/** For Codex and Gemini, which start their servers themselves. So the app gives it a program to start: its own server, as a go-between. */
 export function relayCommand({ command, args }: Launch) {
 	const isPacked = /\$bunfs|~BUN/.test(Bun.main);
 	return {

@@ -761,7 +761,7 @@ class CodexSession implements AgentSession, CodexListener {
 			model,
 			serviceTier: fast ? FAST : null,
 			approvalPolicy: toAccess(accessMode, folder).approvalPolicy,
-			developerInstructions: instructionsFor(this.options, true),
+			developerInstructions: instructionsFor(this.options, "later"),
 			config: {
 				...Object.fromEntries(
 					[

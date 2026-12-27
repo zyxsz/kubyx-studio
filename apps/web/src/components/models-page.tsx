@@ -174,7 +174,7 @@ function ModelCard({
 				<span className="flex w-full flex-col gap-1 px-1">
 					<span className="flex items-baseline gap-2 text-sm">
 						<span className="min-w-0 truncate font-medium">{title}</span>
-						{progress && state !== "stopped" && (
+						{progress && progress.share !== null && state !== "stopped" && (
 							<span className="text-soft ml-auto shrink-0 text-xs tabular-nums">
 								{Math.round(progress.share * 100)} %
 							</span>
@@ -186,7 +186,7 @@ function ModelCard({
 								{progress.title}
 								{state !== "stopped" && ` · ${progress.detail}`}
 							</span>
-							{state !== "stopped" && (
+							{state !== "stopped" && progress.share !== null && (
 								<PixelMeter
 									value={progress.share * 0.89}
 									label={progress.title}

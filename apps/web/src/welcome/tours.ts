@@ -315,6 +315,6 @@ export function tourOf(name: TourName): Tour {
 
 let crew: Shape | undefined;
 const team3 = () => {
-	crew ??= team([true, true, true]);
+	crew ??= team({ claude: true, codex: true, gemini: true, studio: true });
 	return crew;
 };
