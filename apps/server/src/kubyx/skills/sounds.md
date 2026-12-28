@@ -28,7 +28,7 @@ Describe what makes the noise, in English, like to someone with a microphone. In
 5. **The character, in things one can hear.** “Round and playful, like a toy” for a cartoon game. “Epic” and “cool” say nothing.
 6. **What must not be there,** if it's likely: music, voices, birds, a second hit.
 
-Words that work: *impact*, *whoosh*, *one-shot*, *loop*, *ambience*, *drone*, *braam* for a huge brassy hit, *glitch*, *foley*, “professionally recorded”. A musical effect takes musical words: “rising three-note chime, marimba, in C major”.
+Words that work: _impact_, _whoosh_, _one-shot_, _loop_, _ambience_, _drone_, _braam_ for a huge brassy hit, _glitch_, _foley_, “professionally recorded”. A musical effect takes musical words: “rising three-note chime, marimba, in C major”.
 
 Some more detail helps, and a whole paragraph confuses it. Change one thing at a time.
 
@@ -38,15 +38,15 @@ Some more detail helps, and a whole paragraph confuses it. Change one thing at a
 
 ## Lengths
 
-| Sound | Seconds |
-| --- | --- |
-| Click, hover, coin | 0.1 to 0.4 |
-| Footstep, light hit | 0.2 to 0.5 |
-| Swing | 0.2 to 0.6 |
+| Sound                | Seconds    |
+| -------------------- | ---------- |
+| Click, hover, coin   | 0.1 to 0.4 |
+| Footstep, light hit  | 0.2 to 0.5 |
+| Swing                | 0.2 to 0.6 |
 | Heavy hit, explosion | 0.6 to 2.5 |
-| Reward, level up | 0.8 to 2 |
-| Ambience that loops | 10 to 30 |
-| Music that loops | 45 to 120 |
+| Reward, level up     | 0.8 to 2   |
+| Ambience that loops  | 10 to 30   |
+| Music that loops     | 45 to 120  |
 
 The shortest that ElevenLabs makes is half a second. Say “very short” and let the rest be silent.
 
