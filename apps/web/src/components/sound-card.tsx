@@ -4,7 +4,7 @@ import { Input } from "@kubyx-studio/ui/components/input";
 import { AssetIcon, SoundIcon } from "@kubyx-studio/ui/lib/icons";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
-import { kindNames, useGameSounds } from "@/lib/game-sounds";
+import { kindNames, useAreGone, useGameSounds } from "@/lib/game-sounds";
 import { useModels } from "@/lib/models-3d";
 import { useProject } from "@/lib/overview";
 import { usePanelActions } from "@/lib/panel";
@@ -60,6 +60,7 @@ export function SoundCard({
 	soundIds: string[];
 }) {
 	const all = useGameSounds();
+	const areGone = useAreGone(soundIds);
 	const project = useProject();
 	const models = useModels()?.models ?? [];
 	const { openShown } = usePanelActions();
@@ -67,6 +68,7 @@ export function SoundCard({
 	const shown = soundIds.flatMap(
 		(one) => all.sounds.find((sound) => sound.id === one) ?? [],
 	);
+	if (shown.length === 0 && !areGone) return null;
 	const ask = shown.find((sound) => sound.ask)?.ask;
 	const used = models
 		.flatMap((model) => model.cues.map((cue) => ({ model, cue })))

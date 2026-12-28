@@ -8,8 +8,9 @@ import { soundGain } from "@kubyx-studio/api/contract";
 import { notify } from "@kubyx-studio/ui/components/sonner";
 import * as React from "react";
 import { api, designUrl } from "./api";
-import { SoundsContext } from "./contexts";
+import { ReloadSoundsContext, SoundsContext } from "./contexts";
 import type { Starting } from "./cue-starts";
+import { Latest } from "./latest";
 import { useOverview, useProject } from "./overview";
 
 // The sounds of the game, which agents made. Those of the app itself are in `sounds.ts`.
@@ -19,36 +20,52 @@ export function SoundsProvider({ children }: { children: React.ReactNode }) {
 	const { soundRevision } = useOverview();
 	const id = useProject()?.id;
 	const [found, setFound] = React.useState<{ id: string; all: Sounds }>();
-	const asking = React.useRef({ isBusy: false, isOld: false });
+	const [latest] = React.useState(
+		() =>
+			new Latest<Sounds>(
+				(id) => api.sound.all.query({ id }),
+				(id, all) => setFound({ id, all }),
+			),
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new revision means something changed.
 	React.useEffect(() => {
-		if (!id) return;
-		let isCurrent = true;
-		const ask = async () => {
-			if (asking.current.isBusy) {
-				asking.current.isOld = true;
-				return;
-			}
-			asking.current = { isBusy: true, isOld: false };
-			const all = await api.sound.all.query({ id }).catch(() => null);
-			asking.current.isBusy = false;
-			if (all && isCurrent) setFound({ id, all });
-			if (asking.current.isOld) void ask();
-		};
-		void ask();
-		return () => {
-			isCurrent = false;
-		};
-	}, [id, soundRevision]);
+		if (id) void latest.ask(id);
+	}, [id, soundRevision, latest]);
+	const reload = React.useCallback(
+		async () => (id ? latest.ask(id) : false),
+		[id, latest],
+	);
 	return (
 		<SoundsContext value={found && found.id === id ? found.all : null}>
-			{children}
+			<ReloadSoundsContext value={reload}>{children}</ReloadSoundsContext>
 		</SoundsContext>
 	);
 }
 
 /** Null until they're here. */
 export const useGameSounds = () => React.use(SoundsContext);
+
+/** Whether none of these is there. A new one may not have arrived yet, so it only says so after it looked again. */
+export function useAreGone(ids: string[]) {
+	const all = useGameSounds();
+	const reload = React.use(ReloadSoundsContext);
+	const key = ids.join();
+	const isMissing =
+		all !== null && !all.sounds.some(({ id }) => ids.includes(id));
+	const [looked, setLooked] = React.useState<string>();
+	React.useEffect(() => {
+		if (!isMissing) return;
+		let isCurrent = true;
+		void reload().then((isLoaded) => {
+			if (isLoaded && isCurrent) setLooked(key);
+		});
+		return () => {
+			isCurrent = false;
+			setLooked(undefined);
+		};
+	}, [isMissing, key, reload]);
+	return isMissing && looked === key;
+}
 
 export const soundUrl = (
 	files: string,

@@ -14,7 +14,7 @@ import {
 	RELAY,
 	relayCommand,
 } from "./described-shell";
-import { jobRoutes, openJobLink, useJobAddress } from "./jobs";
+import { hostFromAfar, jobRoutes, openJobLink, useJobAddress } from "./jobs";
 
 const home = mkdtempSync(join(tmpdir(), "kubyx-shell-"));
 // Windows can hold on to the folder for a moment after a shell has ended.
@@ -315,6 +315,45 @@ test("Codex's commands reach the app through the program in between", async () =
 		404,
 	);
 	server.stop(true);
+}, 20_000);
+
+test("a command can still be stopped after the line to the app was cut", async () => {
+	const lists: Job[][] = [];
+	const stopped: string[] = [];
+	const serve = (port = 0) =>
+		Bun.serve({
+			port,
+			hostname: "127.0.0.1",
+			idleTimeout: 0,
+			fetch: new Hono().route("/jobs", jobRoutes).fetch,
+		});
+	const first = serve();
+	const port = first.port;
+	useJobAddress(`http://127.0.0.1:${port}`);
+	const link = openJobLink({
+		changed: (jobs) => void lists.push(jobs),
+		done: () => {},
+	});
+	const host = hostFromAfar(link.url, () => ({
+		stopJob: (id) => void stopped.push(id),
+		stopJobs: () => {},
+	}));
+	const until = async (is: () => boolean) => {
+		for (let tries = 0; tries < 300 && !is(); tries++) await pause(20);
+		expect(is()).toBe(true);
+	};
+	await pause(200);
+	host.changed([{ id: "one", title: "Render", command: "", startedAt: 0 }]);
+	await until(() => lists.at(-1)?.length === 1);
+	await first.stop(true);
+	await until(() => lists.at(-1)?.length === 0);
+	const second = serve(port);
+	// The app knows about it again, and can stop it.
+	await until(() => lists.at(-1)?.length === 1);
+	link.stop("one");
+	await until(() => stopped.length === 1);
+	link.close();
+	second.stop(true);
 }, 20_000);
 
 test("the description is what the step says", () => {

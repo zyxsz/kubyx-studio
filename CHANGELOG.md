@@ -2,6 +2,12 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.9
+
+- **New sounds show up right away.** Cards in a conversation said “These sounds were deleted” although the sounds were there, and the 3D page didn't show them on the animation. Nothing was lost: they're all there again.
+- **3D models keep their colors** when parts of them are linked from another Blender file. Those were white before.
+- **Stopping a background job is checked**: the app only says it stopped once it did, and a stopped Blender script takes along what it started.
+
 ## 0.2.8
 
 - **Sounds and music for your game.** Agents make effects, ambience and music, in several variants. You hear them right in the conversation and choose the best one, or say what should be different. All of them are on the new Sounds page.

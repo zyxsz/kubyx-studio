@@ -5,6 +5,7 @@ import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { processInfo } from "../roblox/windows";
+import { endTree } from "../shared/end-tree";
 import exporter from "./export.py" with { type: "text" };
 import { wayOfFile } from "./way";
 
@@ -158,7 +159,8 @@ async function follow(
 		stdin: "ignore",
 		windowsHide: true,
 	});
-	const stop = () => running.kill();
+	// Scripts start programs of their own, and those hold on to its output.
+	const stop = () => endTree(running.pid);
 	if (signal?.aborted) stop();
 	signal?.addEventListener("abort", stop);
 	let output = "";

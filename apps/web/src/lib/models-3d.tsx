@@ -11,6 +11,7 @@ import { locale } from "@kubyx-studio/ui/lib/language";
 import * as React from "react";
 import { api, attempt, designUrl } from "./api";
 import { ModelsContext } from "./contexts";
+import { Latest } from "./latest";
 import {
 	useOverview,
 	useOverviewPart,
@@ -24,10 +25,13 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
 	const threads = useThreads();
 	const id = useProject()?.id;
 	const [found, setFound] = React.useState<{ id: string; all: Models }>();
-	const asking = React.useRef<{ isBusy: boolean; isOld: boolean }>({
-		isBusy: false,
-		isOld: false,
-	});
+	const [latest] = React.useState(
+		() =>
+			new Latest<Models>(
+				(id) => api.model.all.query({ id }),
+				(id, all) => setFound({ id, all }),
+			),
+	);
 	// Whether an agent is at one of them depends on its Thread.
 	const makers = new Set(found?.all.models.map(({ threadId }) => threadId));
 	const states = threads
@@ -37,24 +41,8 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
 		.join();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: these say that something changed.
 	React.useEffect(() => {
-		if (!id) return;
-		let isCurrent = true;
-		const ask = async () => {
-			if (asking.current.isBusy) {
-				asking.current.isOld = true;
-				return;
-			}
-			asking.current = { isBusy: true, isOld: false };
-			const all = await api.model.all.query({ id }).catch(() => null);
-			asking.current.isBusy = false;
-			if (all && isCurrent) setFound({ id, all });
-			if (asking.current.isOld) void ask();
-		};
-		void ask();
-		return () => {
-			isCurrent = false;
-		};
-	}, [id, modelRevision, states]);
+		if (id) void latest.ask(id);
+	}, [id, modelRevision, states, latest]);
 	return (
 		<ModelsContext value={found && found.id === id ? found.all : null}>
 			{children}

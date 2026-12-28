@@ -26,6 +26,11 @@ export const ModelsContext = React.createContext<Models | null>(null);
 
 export const SoundsContext = React.createContext<Sounds | null>(null);
 
+/** Looks for the Sounds again. Done once they're here, and false when that didn't work. */
+export const ReloadSoundsContext = React.createContext<() => Promise<boolean>>(
+	async () => false,
+);
+
 export const WorkflowsContext = React.createContext<Workflows | null>(null);
 
 export const PanelContext = React.createContext<PanelActions | null>(null);

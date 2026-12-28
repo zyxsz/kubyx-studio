@@ -318,5 +318,30 @@
 		"done": "Rojo is connected again before the next use when it stopped while an agent used Studio, also when the place got another Rojo project. studio_reopen says the reason, and studio_playtest names scripts that aren't the same as in the files. Not tried in a real Studio yet.",
 		"version": "0.2.8",
 		"count": 1
+	},
+	"e9f6ce29-4b4d-4b8e-9e68-b380fb6764d4": {
+		"done": "The lists of Sounds and of 3D models threw away the newest answer when something changed while they loaded. They always end with the newest now, and a card looks again before it says that Sounds were deleted.",
+		"version": "0.2.9",
+		"count": 2
+	},
+	"ee259e2a-e9ae-4432-a086-b49394f9a3ac": {
+		"done": "What's linked from another Blender file is copied into the hidden Blender first, because Blender ignores changes to it. So its baked colors are there, with the right places in the picture.",
+		"version": "0.2.9",
+		"count": 1
+	},
+	"56c67704-32c0-4fbd-bf5b-1f9cd9c43e3b": {
+		"done": "What's linked from another Blender file is copied into the hidden Blender first, because Blender ignores changes to it. So its baked colors are there, with the right places in the picture.",
+		"version": "0.2.9",
+		"count": 1
+	},
+	"e85bca2c-de08-4641-b278-536297edb8fd": {
+		"done": "What's linked from another Blender file is copied into the hidden Blender first, because Blender ignores changes to it. So its baked colors are there, with the right places in the picture.",
+		"version": "0.2.9",
+		"count": 1
+	},
+	"c4fe1c4b-d1d4-4240-93c5-185a2f1d5eaf": {
+		"done": "Not reproduced: with Codex' relay and the real fastsh, wrapper and child ended every time. stop_background only says it stopped once the job is gone from the list, and fails after 10 seconds. The line that brings the stop to Codex' and Gemini's relay connects again when it was cut. Scripts of blender_run end with everything they started.",
+		"version": "0.2.9",
+		"count": 1
 	}
 }

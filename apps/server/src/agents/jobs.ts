@@ -113,6 +113,7 @@ export function hostFromAfar(
 	shell: () => { stopJob(id: string): void; stopJobs(): void },
 ): JobHost {
 	const from = randomUUID();
+	let last: Job[] = [];
 	let line = Promise.resolve();
 	const send = (told: Omit<Told, "from">) => {
 		// One after the other, or an older list would come last.
@@ -130,9 +131,13 @@ export function hostFromAfar(
 			}
 		});
 	};
-	void (async () => {
-		const answer = await fetch(`${url}?from=${from}`).catch(() => null);
-		if (!answer?.ok || !answer.body) return;
+	/** False once the app doesn't know this address anymore. */
+	const listen = async () => {
+		const answer = await fetch(`${url}?from=${from}`);
+		if (answer.status === 404) return false;
+		if (!answer.ok || !answer.body) return true;
+		// The app forgot them when the line before was cut.
+		if (last.length > 0) send({ jobs: last });
 		const decoder = new TextDecoder();
 		let rest = "";
 		for await (const chunk of answer.body) {
@@ -147,9 +152,16 @@ export function hostFromAfar(
 				if (stopAll) shell().stopJobs();
 			}
 		}
-	})().catch(() => {});
+		return true;
+	};
+	void (async () => {
+		while (await listen().catch(() => true)) await Bun.sleep(1000);
+	})();
 	return {
-		changed: (jobs) => send({ jobs }),
+		changed: (jobs) => {
+			last = jobs;
+			send({ jobs });
+		},
 		done: (text) => send({ done: text }),
 	};
 }

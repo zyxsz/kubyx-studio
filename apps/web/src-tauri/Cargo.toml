@@ -1,6 +1,6 @@
 [package]
 name = "kubyx-studio"
-version = "0.2.8"
+version = "0.2.9"
 description = "Create Roblox games by directing agents"
 license = "MIT"
 repository = "https://github.com/zyxsz/kubyx-studio"

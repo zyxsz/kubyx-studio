@@ -124,6 +124,20 @@ wanted |= {one.parent for one in wanted if one.parent and one.parent.type == "AR
 # A bone's own picture, such as a circle to grab it by, isn't part of the model.
 wanted -= {bone.custom_shape for one in wanted if one.type == "ARMATURE" for bone in one.pose.bones if bone.custom_shape}
 
+# What's linked from another file can't be changed, and Blender mostly doesn't even say so. So copies take its place. Blender's own
+# way to make things local takes minutes for a map.
+local = {one: one.copy() for one in wanted if one.library}
+if local:
+    wanted = {local.get(one, one) for one in wanted}
+    effects = {local.get(one, one) for one in effects}
+    for one in wanted:
+        if one.parent in local:
+            one.parent = local[one.parent]
+        for link in (*one.modifiers, *one.constraints, *(c for bone in (one.pose.bones if one.pose else ()) for c in bone.constraints)):
+            for name in ("object", "target", "pole_target"):
+                if getattr(link, name, None) in local:
+                    setattr(link, name, local[getattr(link, name)])
+
 # Everything else leaves the scene, so Blender doesn't work it out again for every frame.
 stage = bpy.data.collections.new("Kubyx")
 for child in list(scene.collection.children):
@@ -148,6 +162,13 @@ if copying:
     before = set(scene.objects)
     bpy.ops.object.duplicates_make_real()
     wanted |= {one for one in scene.objects if one not in before and one.type in SHOWN}
+
+local_meshes = {}
+for one in wanted:
+    if one.type == "MESH" and one.data.library:
+        if one.data not in local_meshes:
+            local_meshes[one.data] = one.data.copy()
+        one.data = local_meshes[one.data]
 
 if not any(one.type not in {"ARMATURE", "EMPTY"} for one in wanted):
     stop("There's nothing to show in it: no mesh that's visible in a render.")
@@ -376,6 +397,14 @@ def is_made_up(socket):
     return any(node.type not in plain for node in before_socket(socket))
 
 
+local_materials = {}
+for one in solid:
+    for slot in one.material_slots:
+        linked = slot.material
+        if linked and linked.library:
+            if linked not in local_materials:
+                local_materials[linked] = linked.copy()
+            slot.material = local_materials[linked]
 used = {slot.material for one in solid for slot in one.material_slots if slot.material and slot.material.node_tree}
 to_bake, strange = {}, []
 for material in used:

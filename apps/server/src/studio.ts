@@ -165,6 +165,7 @@ import {
 	type SchedulesHost,
 } from "./schedules/schedules";
 import { type ScheduleHost, scheduleTools } from "./schedules/tools";
+import { endTree } from "./shared/end-tree";
 import { FOLDER, ProjectFolders } from "./shared/folders";
 import { issueSection, memorySection, robloxSection } from "./shared/sections";
 import type { SoundRoom } from "./sounds/room";
@@ -259,6 +260,8 @@ const isBusy = ({ status }: SavedThread) =>
 
 /** How long agents get to stop before their Project is removed. */
 const STOPS_WITHIN = 4000;
+/** How long a command in the background gets to end. */
+const JOB_STOPS_WITHIN = 10_000;
 /** How long an agent gets to go on after its last command in the background is over. */
 const HEARS_WITHIN = 6000;
 
@@ -461,11 +464,7 @@ const check = (command: string, folder: string) =>
 			stdio: "ignore",
 		});
 		const timer = setTimeout(() => {
-			// With everything it started.
-			spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
-				windowsHide: true,
-				stdio: "ignore",
-			}).on("error", () => {});
+			if (child.pid) endTree(child.pid);
 			resolve({ isOk: false, problem: "It took longer than a minute." });
 		}, CHECKS_WITHIN);
 		child.on("error", ({ message }) => {
@@ -4298,7 +4297,18 @@ export class KubyxStudio implements Studio {
 	async stopJob(id: string, jobId: string) {
 		this.#get(id);
 		if (this.#modelRoom?.stopRun(jobId) || this.#soundRoom?.stop(jobId)) return;
+		const isThere = () => this.#jobsOf(id).some((job) => job.id === jobId);
+		if (!isThere()) return;
 		(await this.#open(id)).session?.stopJob?.(jobId);
+		// Some agents run in another program, so only what's gone from the list has ended.
+		for (const until = Date.now() + JOB_STOPS_WITHIN; isThere(); ) {
+			if (Date.now() > until) {
+				throw refuse(
+					"It didn’t stop and may still run. End its program in the Task Manager if it has to stop now.",
+				);
+			}
+			await Bun.sleep(50);
+		}
 	}
 
 	/** Something this Thread's agent started still works, and will wake it up. */
