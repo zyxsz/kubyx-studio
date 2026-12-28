@@ -54,8 +54,17 @@ export const appRouter = router({
 		models: publicProcedure.query(({ ctx }) => ctx.studio.imageModels()),
 		costs: publicProcedure.query(({ ctx }) => ctx.studio.imageCosts()),
 		key: publicProcedure
-			.input(inputs.openRouterKey)
+			.input(inputs.imageKey)
 			.mutation(({ ctx, input }) => ctx.studio.setOpenRouterKey(input.key)),
+		googleKey: publicProcedure
+			.input(inputs.imageKey)
+			.mutation(({ ctx, input }) => ctx.studio.setGoogleKey(input.key)),
+		googleLimit: publicProcedure
+			.input(inputs.googleLimit)
+			.mutation(({ ctx, input }) => ctx.studio.setGoogleLimit(input.limit)),
+		resetGoogleSpend: publicProcedure.mutation(({ ctx }) =>
+			ctx.studio.resetGoogleSpend(),
+		),
 	}),
 	thread: router({
 		watch: publicProcedure

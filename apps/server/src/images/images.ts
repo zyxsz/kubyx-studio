@@ -1,4 +1,5 @@
 import type {
+	GoogleKey,
 	ImageCosts,
 	ImageModel,
 	ImageModels,
@@ -7,12 +8,22 @@ import type {
 import {
 	ANTIGRAVITY_IMAGES,
 	CODEX_IMAGES,
+	GOOGLE_IMAGES,
+	GOOGLE_LIMIT,
+	GOOGLE_STOPS_AT,
 	isOnPlan,
 } from "@kubyx-studio/api/contract";
 import type { AgentProvider } from "../agents/agent";
 import { protect, unprotect } from "../roblox/windows";
 import type { Store } from "../store";
 import { ANTIGRAVITY_CAN, type Antigravity } from "./antigravity";
+import {
+	checkGoogleKey,
+	googleModel,
+	googlePicture,
+	guessCost,
+	KeyProblem,
+} from "./google-studio";
 import {
 	checkOpenRouterKey,
 	type MadePicture,
@@ -114,9 +125,22 @@ export function fitTo(
 	return { how, notes };
 }
 
+/** Why the next pictures with Google's key can't be made, or null when they can. All in dollars. */
+export function overLimit(spent: number, next: number, limit: number) {
+	const isUsedUp = spent >= limit * GOOGLE_STOPS_AT;
+	if (!isUsedUp && spent + next <= limit) return null;
+	const left = Math.max(0, limit - spent);
+	return `${isUsedUp ? "The spending limit for Google's key is reached" : `This would go over the spending limit for Google's key, which has $${left.toFixed(2)} left`}: $${spent.toFixed(2)} of $${limit.toFixed(2)} are spent. The user can reset it or set another one in the settings, under Images. You can't. Tell them, and let them choose something else with image_choose, or go on without pictures.`;
+}
+
 /** What makes pictures for agents, what the user chose for that, and what it cost. */
 export class Images {
 	#key: { value: string; about: OpenRouterKey } | null = null;
+	#googleKey: { value: string; problem: string | null } | null = null;
+	/** What may be spent with it, counted from a moment on. */
+	#googleSpend = { limit: GOOGLE_LIMIT, since: 0 };
+	/** What the pictures that are being made right now will cost. */
+	#googleSoon = 0;
 	#bills: ImageBill[] = [];
 	/** What the user chose, by the Thread they started. */
 	#chosen: Record<string, string> = {};
@@ -143,6 +167,15 @@ export class Images {
 		);
 		const value = saved && unprotect(saved.secret);
 		if (saved && value) images.#key = { value, about: saved.about };
+		const google = await store.value<{ secret: string }>("googleImageKey");
+		const own = google && unprotect(google.secret);
+		if (own) images.#googleKey = { value: own, problem: null };
+		images.#googleSpend = {
+			...images.#googleSpend,
+			...(await store.value<{ limit: number; since: number }>(
+				"googleImageSpend",
+			)),
+		};
 		return images;
 	}
 
@@ -162,6 +195,57 @@ export class Images {
 		if (!secret) throw new Error("Windows couldn’t encrypt the key.");
 		this.#key = { value, about };
 		await this.store.saveValue("openRouterKey", { secret, about });
+		this.changed();
+	}
+
+	get googleKey(): GoogleKey | null {
+		if (!this.#googleKey) return null;
+		const { limit } = this.#googleSpend;
+		const spent = this.#googleSpent;
+		return {
+			problem: this.#googleKey.problem,
+			spent,
+			limit,
+			isUsedUp: spent >= limit * GOOGLE_STOPS_AT,
+		};
+	}
+
+	get #googleSpent() {
+		const { since } = this.#googleSpend;
+		return sumOf(
+			this.#bills.filter(
+				({ model, at }) => model === GOOGLE_IMAGES && at > since,
+			),
+		);
+	}
+
+	async #saveGoogleSpend(change: Partial<{ limit: number; since: number }>) {
+		this.#googleSpend = { ...this.#googleSpend, ...change };
+		await this.store.saveValue("googleImageSpend", this.#googleSpend);
+		this.changed();
+	}
+
+	setGoogleLimit(limit: number) {
+		return this.#saveGoogleSpend({ limit });
+	}
+
+	/** Counts from zero again. What was paid stays in the costs. */
+	resetGoogleSpend() {
+		return this.#saveGoogleSpend({ since: Date.now() });
+	}
+
+	async setGoogleKey(value: string) {
+		if (!value) {
+			this.#googleKey = null;
+			await this.store.saveValue("googleImageKey", null);
+			this.changed();
+			return;
+		}
+		await checkGoogleKey(value);
+		const secret = protect(value);
+		if (!secret) throw new Error("Windows couldn’t encrypt the key.");
+		this.#googleKey = { value, problem: null };
+		await this.store.saveValue("googleImageKey", { secret });
 		this.changed();
 	}
 
@@ -189,17 +273,20 @@ export class Images {
 				(one) => [one.model, one],
 			),
 		);
+		const withAverage = (model: ImageModel) => {
+			const own = costs.get(model.id);
+			return {
+				...model,
+				average: own?.pictures ? own.cost / own.pictures : null,
+			};
+		};
 		return {
 			hasCodex: hasCodex && this.codex.picture !== undefined,
 			hasAntigravity,
+			hasGoogleKey: this.#googleKey !== null,
+			google: withAverage(googleModel),
 			hasKey: this.#key !== null,
-			models: models.map((model) => {
-				const own = costs.get(model.id);
-				return {
-					...model,
-					average: own?.pictures ? own.cost / own.pictures : null,
-				};
-			}),
+			models: models.map(withAverage),
 		};
 	}
 
@@ -239,7 +326,9 @@ export class Images {
 				? this.#withCodex(wanted)
 				: model === ANTIGRAVITY_IMAGES
 					? this.#withAntigravity(wanted)
-					: await this.#withOpenRouter(wanted);
+					: model === GOOGLE_IMAGES
+						? this.#withGoogle(wanted)
+						: await this.#withOpenRouter(wanted);
 		const results = await Promise.allSettled(parts);
 		const done = results.flatMap((one) =>
 			one.status === "fulfilled" ? [one.value] : [],
@@ -259,7 +348,8 @@ export class Images {
 				pictures: pictures.length,
 				cost,
 			});
-			if (!isOnPlan(model)) void this.refreshKey();
+			if (model === GOOGLE_IMAGES) this.changed();
+			else if (!isOnPlan(model)) void this.refreshKey();
 		}
 		if (pictures.length === 0) {
 			throw new Error(problems[0] ?? "No picture came back. Try other words.");
@@ -339,6 +429,55 @@ export class Images {
 				],
 				cost: 0 as number | null,
 			})),
+		};
+	}
+
+	#withGoogle(wanted: WantedPictures) {
+		const key = this.#googleKey;
+		if (!key) {
+			throw new Error(
+				"There's no key from Google AI Studio. The user can put one into the settings, under Images, or choose something else with image_choose.",
+			);
+		}
+		const { prompt, count, references, signal } = wanted;
+		if (references.length > googleModel.maxReferences) {
+			throw new Error(
+				`Nano Banana 3 takes at most ${googleModel.maxReferences} reference pictures.`,
+			);
+		}
+		const { how, notes } = fitTo(googleModel, wanted);
+		const each = guessCost(how.resolution);
+		const problem = overLimit(
+			this.#googleSpent + this.#googleSoon,
+			each * count,
+			this.#googleSpend.limit,
+		);
+		if (problem) throw new Error(problem);
+		const tell = (problem: string | null) => {
+			if (key.problem === problem) return;
+			key.problem = problem;
+			this.changed();
+		};
+		return {
+			notes,
+			parts: Array.from({ length: count }, async () => {
+				this.#googleSoon += each;
+				try {
+					const made = await googlePicture(key.value, {
+						prompt,
+						references,
+						signal,
+						...how,
+					});
+					tell(null);
+					return made;
+				} catch (error) {
+					if (error instanceof KeyProblem) tell(error.message);
+					throw error;
+				} finally {
+					this.#googleSoon -= each;
+				}
+			}),
 		};
 	}
 

@@ -5,6 +5,7 @@ import {
 	ANTIGRAVITY_IMAGES,
 	type Attachment,
 	CODEX_IMAGES,
+	GOOGLE_IMAGES,
 	type ImageModel,
 	type ImageModels,
 	isOnPlan,
@@ -108,14 +109,16 @@ async function save(
 export function imageTools(host: ImageToolHost): AgentTool[] {
 	const { images, threadId, projectId } = host;
 	const isUsable = (
-		{ hasCodex, hasAntigravity, hasKey, models }: ImageModels,
+		{ hasCodex, hasAntigravity, hasGoogleKey, hasKey, models }: ImageModels,
 		id: string,
 	) =>
 		id === CODEX_IMAGES
 			? hasCodex
 			: id === ANTIGRAVITY_IMAGES
 				? hasAntigravity
-				: hasKey && models.some((model) => model.id === id);
+				: id === GOOGLE_IMAGES
+					? hasGoogleKey
+					: hasKey && models.some((model) => model.id === id);
 	/** What the user chose for this Thread, or for all of them. */
 	const chosen = () =>
 		images.chosen(threadId) ?? (host.standard() || undefined);
@@ -148,7 +151,7 @@ export function imageTools(host: ImageToolHost): AgentTool[] {
 		defineTool({
 			name: "image_generate",
 			rare: "makes pictures from a description and reference pictures: icons, thumbnails, textures, decals, concept art, also changes to a picture",
-			description: `Makes pictures, or changes one you give as a reference. The user chooses once in each Thread what makes them: Codex or Antigravity on their plan, or a model on OpenRouter that costs money for each picture. The app asks them by itself with the first call, so never ask in a message.
+			description: `Makes pictures, or changes one you give as a reference. The user chooses once in each Thread what makes them: Codex or Antigravity on their plan, or Nano Banana 3 from Google or a model on OpenRouter, which cost money for each picture. The app asks them by itself with the first call, so never ask in a message.
 
 Load the skill “images” with kubyx_skill before the first one. It says how to write the prompt and how to keep it cheap.
 
@@ -291,7 +294,7 @@ You see the pictures, and so does the user, right in the conversation. Give back
 			name: "image_models",
 			rare: "what can make pictures, with prices and what each can do",
 			description:
-				"Lists what can make pictures: Codex and Antigravity on the user's plans, and the models on OpenRouter with their prices, how many references they take, and their resolutions. Says what's chosen in this Thread.",
+				"Lists what can make pictures: Codex and Antigravity on the user's plans, Nano Banana 3 with a key from Google AI Studio, and the models on OpenRouter with their prices, how many references they take, and their resolutions. Says what's chosen in this Thread.",
 			input: {
 				search: z
 					.string()
@@ -312,6 +315,9 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					all.hasAntigravity
 						? `- ${ANTIGRAVITY_IMAGES}: Google's Antigravity with Nano Banana, on the user's Google plan, without extra cost. It counts towards their limit there. References: ${ANTIGRAVITY_CAN.maxReferences}. Aspects: ${ANTIGRAVITY_CAN.aspects.join(", ")}. About 1K, always a JPEG, never transparent.`
 						: "Antigravity's “agy” isn't installed or signed in.",
+					all.hasGoogleKey
+						? `${line(all.google)} Aspects: ${all.google.aspects.join(", ")}. Straight from Google, paid with the user's own key.${images.googleKey?.isUsedUp ? " Its spending limit is reached, so it can't be used until the user resets it in the settings." : ""}`
+						: "There's no key from Google AI Studio in the settings.",
 					all.hasKey
 						? ""
 						: "There's no OpenRouter key in the settings, so these can't be used yet:",
@@ -331,7 +337,9 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					.string()
 					.max(200)
 					.optional()
-					.describe("`codex`, `antigravity`, or an id from image_models."),
+					.describe(
+						"`codex`, `antigravity`, `google-ai-studio`, or an id from image_models.",
+					),
 				why: z
 					.string()
 					.trim()
@@ -358,9 +366,11 @@ You see the pictures, and so does the user, right in the conversation. Give back
 				const all = await host.models();
 				if (!isUsable(all, model)) {
 					throw new Error(
-						!isOnPlan(model) && !all.hasKey
-							? "There's no OpenRouter key yet. The user puts it into the settings, under Images."
-							: `“${model}” can't be used. Look at image_models.`,
+						model === GOOGLE_IMAGES
+							? "There's no key from Google AI Studio yet. The user puts it into the settings, under Images."
+							: !isOnPlan(model) && !all.hasKey
+								? "There's no OpenRouter key yet. The user puts it into the settings, under Images."
+								: `“${model}” can't be used. Look at image_models.`,
 					);
 				}
 				await images.choose(threadId, model);
@@ -369,12 +379,13 @@ You see the pictures, and so does the user, right in the conversation. Give back
 		}),
 		defineTool({
 			name: "image_costs",
-			rare: "what pictures from OpenRouter cost so far",
+			rare: "what pictures cost so far",
 			description:
-				"What the pictures cost, as OpenRouter billed them: in this Thread, in this Project, today, this month and in all, by model, and what's left on the user's key.",
+				"What the pictures cost, as OpenRouter billed them and by Google's price list: in this Thread, in this Project, today, this month and in all, by model, and what's left on the user's key.",
 			input: {},
 			run: async () => {
 				const key = await images.refreshKey();
+				const google = images.googleKey;
 				const { today, month, all, models } = toCosts(images.bills());
 				const part = (fits: (bill: ImageBill) => boolean) => {
 					const bills = images.bills(fits);
@@ -398,6 +409,9 @@ You see the pictures, and so does the user, right in the conversation. Give back
 					key
 						? `Left on the OpenRouter key: ${key.remaining === null ? "no limit set" : dollars(key.remaining)}${key.problem ? ` (${key.problem})` : ""}`
 						: "No OpenRouter key.",
+					google
+						? `Google's key: ${dollars(google.spent)} of its spending limit of ${dollars(google.limit)} used. It stops at 90 %, and only the user can reset it.`
+						: "No key from Google AI Studio.",
 				].join("\n");
 			},
 		}),

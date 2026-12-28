@@ -1,6 +1,7 @@
 import {
 	ANTIGRAVITY_IMAGES,
 	CODEX_IMAGES,
+	GOOGLE_IMAGES,
 	type ImageModel,
 	type ImageModels,
 } from "@kubyx-studio/api/contract";
@@ -51,8 +52,10 @@ export const imageModelName = (id: string, all?: ImageModels) =>
 		? "Codex"
 		: id === ANTIGRAVITY_IMAGES
 			? "Antigravity"
-			: (all?.models.find((model) => model.id === id)?.name ??
-				(id.split("/").at(-1) ?? id).replaceAll("-", " "));
+			: id === GOOGLE_IMAGES
+				? "Nano Banana 3, from Google"
+				: (all?.models.find((model) => model.id === id)?.name ??
+					(id.split("/").at(-1) ?? id).replaceAll("-", " "));
 
 export const searchImageModels = (models: ImageModel[], search: string) => {
 	const words = search.trim().toLowerCase();

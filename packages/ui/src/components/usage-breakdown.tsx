@@ -67,16 +67,23 @@ const providerNames = {
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
+/** A limit only pictures have. It's there once it's used up, because nobody can look it up before. */
+const PICTURES = "Pictures";
+/** What only one model has stays out, such as Fable's. Agents still hear about it. */
+const isWorthShowing = ({ model }: Limit) => !model || model === PICTURES;
+
 const nameOf = ({ kind, model }: Pick<Limit, "kind" | "model">) =>
-	model
-		? kind === "session"
-			? `${model}, 5 hours`
-			: `${model}, this week`
-		: kind === "session"
-			? "5 hours"
-			: kind === "weekly"
-				? "This week"
-				: "This month";
+	model === PICTURES
+		? "Pictures"
+		: model
+			? kind === "session"
+				? `${model}, 5 hours`
+				: `${model}, this week`
+			: kind === "session"
+				? "5 hours"
+				: kind === "weekly"
+					? "This week"
+					: "This month";
 
 const timeOf = (at: number) =>
 	new Date(at).toLocaleTimeString(locale(), {
@@ -315,7 +322,7 @@ function UsageBreakdown({
 }) {
 	const now = useNow();
 	const hasPace = plans.some(({ windows }) =>
-		windows.some((limit) => paceOf(limit, now)),
+		windows.some((limit) => isWorthShowing(limit) && paceOf(limit, now)),
 	);
 	return (
 		<div
@@ -344,7 +351,7 @@ function UsageBreakdown({
 						)}
 					</h3>
 					<ul className="flex flex-col gap-3.5">
-						{windows.map((limit) => (
+						{windows.filter(isWorthShowing).map((limit) => (
 							<LimitRow key={limit.id} limit={limit} now={now} />
 						))}
 					</ul>
@@ -376,38 +383,36 @@ function PlanLines({ plan }: { plan: PlanUsage }) {
 	const { provider, windows, resets } = plan;
 	return (
 		<div className="flex min-w-0 flex-1 flex-col gap-1.5">
-			{windows
-				.filter(({ model }) => !model)
-				.map((limit) => {
-					const { id, resetsAt } = limit;
-					const isOver = resetsAt !== null && resetsAt <= now;
-					const used = isOver ? 0 : limit.used;
-					return (
-						<div key={id} className="flex items-center gap-2.5 tabular-nums">
-							<span className="text-muted-foreground w-18 shrink-0 whitespace-nowrap">
-								{nameOf(limit)}
-							</span>
-							<PixelMeter
-								value={used}
-								mark={isOver ? undefined : paceOf(limit, now)?.even}
-								label={`${providerNames[provider]}, ${nameOf(limit)}`}
-							/>
-							<span
-								className={cn(
-									"w-8 text-right font-medium",
-									used >= 0.9 && "text-warning",
-								)}
-							>
-								{Math.round(used * 100)}%
-							</span>
-							<span className="text-soft w-10 text-right">
-								{!isOver && resetsAt
-									? formatLeft((resetsAt - now) / 1000, true)
-									: ""}
-							</span>
-						</div>
-					);
-				})}
+			{windows.filter(isWorthShowing).map((limit) => {
+				const { id, resetsAt } = limit;
+				const isOver = resetsAt !== null && resetsAt <= now;
+				const used = isOver ? 0 : limit.used;
+				return (
+					<div key={id} className="flex items-center gap-2.5 tabular-nums">
+						<span className="text-muted-foreground w-18 shrink-0 whitespace-nowrap">
+							{nameOf(limit)}
+						</span>
+						<PixelMeter
+							value={used}
+							mark={isOver ? undefined : paceOf(limit, now)?.even}
+							label={`${providerNames[provider]}, ${nameOf(limit)}`}
+						/>
+						<span
+							className={cn(
+								"w-8 text-right font-medium",
+								used >= 0.9 && "text-warning",
+							)}
+						>
+							{Math.round(used * 100)}%
+						</span>
+						<span className="text-soft w-10 text-right">
+							{!isOver && resetsAt
+								? formatLeft((resetsAt - now) / 1000, true)
+								: ""}
+						</span>
+					</div>
+				);
+			})}
 			{resets && resets.count > 0 && (
 				<p className="text-lavender flex items-center gap-1.5">
 					<Icon icon={RestoreIcon} size={13} />

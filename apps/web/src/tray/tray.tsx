@@ -253,6 +253,10 @@ export function Tray() {
 	const menu = React.useRef<HTMLDivElement>(null);
 	React.useEffect(() => setAsleep(!trayMenu.isAlwaysOpen), []);
 	React.useEffect(openLinksOutside, []);
+	// The window is as large as the menu. A pixel that's missing after rounding isn't worth a scrollbar.
+	React.useEffect(() => {
+		document.documentElement.style.overflow = "hidden";
+	}, []);
 	React.useEffect(
 		() =>
 			trayMenu.onChange((next) => {
@@ -267,8 +271,9 @@ export function Tray() {
 	React.useEffect(() => {
 		const element = content.current;
 		if (!element) return;
+		// Windows can scale the screen by 125 %, and then a height is rarely a whole number.
 		const watch = new ResizeObserver(() =>
-			trayMenu.resize(element.offsetHeight),
+			trayMenu.resize(Math.ceil(element.getBoundingClientRect().height)),
 		);
 		watch.observe(element);
 		return () => watch.disconnect();
@@ -294,8 +299,10 @@ export function Tray() {
 						}
 						style={{
 							transformOrigin: side === "below" ? "50% 0%" : "50% 100%",
+							// Only a menu that's taller than the screen scrolls, and then inside of itself.
+							maxHeight: `calc(${window.screen.availHeight}px - 1.5rem)`,
 						}}
-						className="bg-popover text-popover-foreground inset-ring-border flex flex-col overflow-hidden rounded-[20px] shadow-[0_6px_12px_rgb(0_0_0/38%),0_1px_2px_rgb(0_0_0/40%)] inset-ring outline-none select-none"
+						className="bg-popover text-popover-foreground inset-ring-border flex flex-col overflow-x-hidden overflow-y-auto rounded-[20px] shadow-[0_6px_12px_rgb(0_0_0/38%),0_1px_2px_rgb(0_0_0/40%)] inset-ring outline-none select-none"
 					>
 						<OverviewProvider
 							fallback={

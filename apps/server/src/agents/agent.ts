@@ -129,7 +129,7 @@ The app has a 3D page, where the user watches models come together, turns them, 
 const IMAGES = `
 
 You can make pictures with image_generate: icons, thumbnails, textures, decals, concept art, references for 3D models.
-- Load the skill “images” with kubyx_skill before the first one. The user chooses in the app what makes them, and a model on OpenRouter costs their money for each picture, so make few and good ones.
+- Load the skill “images” with kubyx_skill before the first one. The user chooses in the app what makes them, and Google's API and models on OpenRouter cost their money for each picture, so make few and good ones.
 - When you have a picture tool of your own as well, use image_generate instead: the user chose what makes their pictures, and sees what they cost.`;
 
 /** Whoever talks about 3D models knows it from the first message on. */

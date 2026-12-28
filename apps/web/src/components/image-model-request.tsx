@@ -2,6 +2,7 @@ import {
 	ANTIGRAVITY_IMAGES,
 	type Approval,
 	CODEX_IMAGES,
+	GOOGLE_IMAGES,
 	RECOMMENDED_IMAGES,
 } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
@@ -94,8 +95,8 @@ export function ImageModelRequest({
 	onAnswer: (model: string, isStandard: boolean) => void;
 	onSkip: () => void;
 }) {
-	const { openRouter } = useOverview();
-	const all = useImageModels(openRouter?.label);
+	const { openRouter, googleKey } = useOverview();
+	const all = useImageModels(`${openRouter?.label} ${googleKey !== null}`);
 	const [picked, setPicked] = React.useState<string>();
 	const [search, setSearch] = React.useState("");
 	const [isStandard, setIsStandard] = React.useState(false);
@@ -104,13 +105,15 @@ export function ImageModelRequest({
 	const recommended = models.find(({ id }) => id === RECOMMENDED_IMAGES);
 	const chosen =
 		picked ??
-		(all?.hasKey && recommended
-			? recommended.id
-			: all?.hasCodex
-				? CODEX_IMAGES
-				: all?.hasAntigravity
-					? ANTIGRAVITY_IMAGES
-					: undefined);
+		(all?.hasGoogleKey && !googleKey?.isUsedUp
+			? GOOGLE_IMAGES
+			: all?.hasKey && recommended
+				? recommended.id
+				: all?.hasCodex
+					? CODEX_IMAGES
+					: all?.hasAntigravity
+						? ANTIGRAVITY_IMAGES
+						: undefined);
 	const found = searchImageModels(models, search);
 	// The recommended one stands above the list, unless somebody looks for another.
 	const listed = search
@@ -184,6 +187,29 @@ export function ImageModelRequest({
 							onChoose={() => setPicked(ANTIGRAVITY_IMAGES)}
 						/>
 					)}
+					{all.hasGoogleKey && googleKey?.isUsedUp && (
+						<div className="flex items-center gap-3 px-1.5 py-2">
+							<p className="text-warning min-w-0 flex-1 text-xs text-pretty">
+								Your spending limit for Google’s Nano Banana 3 is reached.
+							</p>
+							<Button
+								variant="secondary"
+								onClick={() => askForSettings("images")}
+							>
+								Look at it
+							</Button>
+						</div>
+					)}
+					{all.hasGoogleKey && !googleKey?.isUsedUp && (
+						<Choice
+							name={all.google.name}
+							icon={AntigravityIcon}
+							detail={`From Google, paid with your key · up to ${all.google.maxReferences} references · up to 8K · transparent`}
+							price={priceLine(all.google)}
+							isChosen={chosen === GOOGLE_IMAGES}
+							onChoose={() => setPicked(GOOGLE_IMAGES)}
+						/>
+					)}
 					{all.hasKey ? (
 						<>
 							<div className="flex items-center gap-3 px-1.5 pt-1.5 pb-1">
@@ -238,8 +264,9 @@ export function ImageModelRequest({
 					) : (
 						<div className="flex items-center gap-3 px-1.5 py-2">
 							<p className="text-muted-foreground min-w-0 flex-1 text-xs text-pretty">
-								With an OpenRouter key you can also use Nano Banana 3 and other
-								models. They cost a few cents for each picture.
+								{all.hasGoogleKey
+									? "With an OpenRouter key you can also use other models. They cost a few cents for each picture."
+									: "With a key from Google AI Studio or OpenRouter you can also use Nano Banana 3 and others. They cost a few cents for each picture."}
 							</p>
 							<Button
 								variant="secondary"

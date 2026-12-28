@@ -88,13 +88,15 @@ export type SignInEvent =
 export const CODEX_IMAGES = "codex";
 /** Google's Antigravity makes them with Nano Banana, on the user's Google plan. */
 export const ANTIGRAVITY_IMAGES = "antigravity";
+/** Nano Banana 3 straight from Google, paid with the user's own key from AI Studio. */
+export const GOOGLE_IMAGES = "google-ai-studio";
 /** Nothing is paid for each picture. */
 export const isOnPlan = (model: string) =>
 	model === CODEX_IMAGES || model === ANTIGRAVITY_IMAGES;
 /** What the app suggests from OpenRouter. */
 export const RECOMMENDED_IMAGES = "google/gemini-nano-banana-3";
 
-/** A model on OpenRouter that makes pictures. */
+/** A model that makes pictures, on OpenRouter or at Google itself. */
 export type ImageModel = {
 	id: string;
 	/** Without its maker, such as "Nano Banana 3". */
@@ -121,12 +123,17 @@ export type ImageModels = {
 	hasCodex: boolean;
 	/** Antigravity's command line is installed and signed in. */
 	hasAntigravity: boolean;
+	/** There's a key from Google AI Studio. */
+	hasGoogleKey: boolean;
+	/** What that key makes them with. */
+	google: ImageModel;
+	/** There's a key for OpenRouter. */
 	hasKey: boolean;
 	/** The newest first. Empty when OpenRouter didn't answer. */
 	models: ImageModel[];
 };
 
-/** All in dollars, of what this app made with OpenRouter. */
+/** All in dollars, of what this app made with OpenRouter and Google's API. */
 export type ImageCosts = {
 	today: number;
 	month: number;
@@ -145,6 +152,20 @@ export type OpenRouterKey = {
 	limit: number | null;
 	problem: string | null;
 };
+
+/** The user's key from Google AI Studio, and what the app may spend with it. In dollars. */
+export type GoogleKey = {
+	problem: string | null;
+	/** Since the user last reset it. */
+	spent: number;
+	limit: number;
+	/** No more pictures with it until the user resets it. */
+	isUsedUp: boolean;
+};
+/** Until the user chooses another one. */
+export const GOOGLE_LIMIT = 10;
+/** It stops a bit before the limit, because what a picture costs is only known afterwards. */
+export const GOOGLE_STOPS_AT = 0.9;
 
 /** What agents do with the other Threads of a Project. */
 export const threadTools = ["list", "read", "send", "start", "change"] as const;
@@ -1615,6 +1636,9 @@ export type Approval = {
 	canAlwaysAllow: boolean;
 };
 
+/** The id of the limit that only pictures have. */
+export const PICTURE_LIMIT = "pictures";
+
 /** One of a plan's limits. All of them count at the same time. */
 export type UsageWindow = {
 	/** Stays the same whenever it's read again. */
@@ -1994,6 +2018,8 @@ export type Overview = {
 	places: Place[];
 	robloxKey: RobloxKey | null;
 	openRouter: OpenRouterKey | null;
+	/** The user's key from Google AI Studio, without the key itself. */
+	googleKey: GoogleKey | null;
 	/** The newest first. The one without an end is being played right now. */
 	playtests: PlaytestSummary[];
 	/** Goes up whenever a plan or an issue changes. */
@@ -2200,7 +2226,8 @@ export const inputs = {
 		provider: z.enum(providers),
 		name: z.string().min(1).max(200),
 	}),
-	openRouterKey: z.object({ key: z.string().trim().max(500) }),
+	imageKey: z.object({ key: z.string().trim().max(500) }),
+	googleLimit: z.object({ limit: z.number().min(1).max(10_000) }),
 	addPlaces: z.object({
 		projectId: id,
 		/** All places of this game. */

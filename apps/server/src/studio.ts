@@ -31,6 +31,7 @@ import {
 	type ModelWay,
 	type MoveModels,
 	type Overview,
+	PICTURE_LIMIT,
 	type PictureRef,
 	type Place,
 	type PlaceDetails,
@@ -598,6 +599,16 @@ export class KubyxStudio implements Studio {
 				studio.#usage[provider] = last;
 			}
 		}
+		if (antigravity) {
+			// Google doesn't say it again after a restart.
+			antigravity.picturesAt =
+				usage.gemini?.windows?.find(({ id }) => id === PICTURE_LIMIT)
+					?.resetsAt ?? null;
+			antigravity.refused = () =>
+				void antigravity
+					.limits()
+					.then((news) => news && studio.#setUsage("gemini", news));
+		}
 		for (const thread of await store.threads()) {
 			studio.#threads.set(thread.id, thread);
 		}
@@ -697,6 +708,7 @@ export class KubyxStudio implements Studio {
 			places: this.#places(),
 			robloxKey: this.#roblox?.key ?? null,
 			openRouter: this.#images.key,
+			googleKey: this.#images.googleKey,
 			playtests: this.#playtests
 				.list()
 				.filter((playtest) => !this.#isRemoved(playtest)),
@@ -1748,6 +1760,19 @@ export class KubyxStudio implements Studio {
 
 	async setOpenRouterKey(key: string) {
 		await plainly(this.#images.setKey(key));
+	}
+
+	async setGoogleLimit(limit: number) {
+		await this.#images.setGoogleLimit(limit);
+	}
+
+	/** Only the user can do this. Agents have no tool for it. */
+	async resetGoogleSpend() {
+		await this.#images.resetGoogleSpend();
+	}
+
+	async setGoogleKey(key: string) {
+		await plainly(this.#images.setGoogleKey(key));
 	}
 
 	imageModels() {

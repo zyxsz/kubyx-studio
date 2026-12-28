@@ -106,7 +106,7 @@ const pages: RailSection<SettingsPage>[] = [
 		value: "images",
 		label: "Images",
 		about:
-			"What makes pictures for agents: Codex or Antigravity on your plan, or a model on OpenRouter.",
+			"What makes pictures for agents: Codex or Antigravity on your plan, or Nano Banana 3 and others with a key of your own.",
 		icon: ImageIcon,
 	},
 	{

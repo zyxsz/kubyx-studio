@@ -175,6 +175,9 @@ export type Studio = {
 	imageCosts(): Promise<ImageCosts>;
 	/** An empty key removes it. */
 	setOpenRouterKey(key: string): Promise<void>;
+	setGoogleKey(key: string): Promise<void>;
+	setGoogleLimit(limit: number): Promise<void>;
+	resetGoogleSpend(): Promise<void>;
 	/** What could be better about the app. It only leaves this PC as a file. */
 	feedback(): Promise<Feedback>;
 	writeFeedback(kind: FeedbackKind, text: string): Promise<void>;

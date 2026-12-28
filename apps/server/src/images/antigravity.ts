@@ -1,9 +1,17 @@
 import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
-import type { ImageModel, UsageWindow } from "@kubyx-studio/api/contract";
+import {
+	type ImageModel,
+	PICTURE_LIMIT,
+	type UsageWindow,
+} from "@kubyx-studio/api/contract";
 import type { AgentProvider } from "../agents/agent";
-import { forgetGemini } from "../agents/gemini-history";
+import {
+	forgetGemini,
+	readChildren,
+	readGeminiSteps,
+} from "../agents/gemini-history";
 import type { UsageNews } from "../agents/usage";
 import { mediaTypeOf } from "./media";
 
@@ -101,16 +109,50 @@ export function pictureIn(answer: Answer) {
 	const path = said?.path;
 	if (path && id && basename(dirname(path)) === id) return path;
 	const problem = said?.error || answer.error || answer.response?.trim();
-	throw new Error(describeProblem(problem));
+	throw isRefusal(problem)
+		? new Refused(fullAgainAt(problem))
+		: new Error(describeProblem(problem));
+}
+
+const isRefusal = (problem = "") =>
+	/\b429\b|quota|exhausted|rate limit/i.test(problem);
+
+/** "Your quota will reset after 3h56m14s" as a time. */
+export function fullAgainAt(problem = "", now = Date.now()) {
+	const [, d = 0, h = 0, m = 0, s = 0] =
+		problem.match(
+			/reset after (?=\d)(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i,
+		) ?? [];
+	const seconds =
+		((Number(d) * 24 + Number(h)) * 60 + Number(m)) * 60 + Number(s);
+	return seconds > 0 ? now + seconds * 1000 : null;
+}
+
+/** "01:33, in 3 h 56 min" */
+export function resetText(at: number, now = Date.now()) {
+	const minutes = Math.max(1, Math.round((at - now) / 60_000));
+	const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+	const clock = new Date(at).toLocaleTimeString("en-GB", {
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+	return `${clock}, in ${[h && `${h} h`, m && `${m} min`].filter(Boolean).join(" ")}`;
+}
+
+/** Google makes no more pictures at this moment. */
+export class Refused extends Error {
+	constructor(readonly resetsAt: number | null) {
+		super(
+			`Google's picture limit is used up. ${resetsAt ? `It resets at ${resetText(resetsAt)}.` : "Google didn't say when it resets."} It's a limit of its own, so the usual Gemini limits can still look nearly unused. It was tried several times, so don't repeat it now: until the reset, only a few get through, by luck. Tell the user when it resets, and let them choose something else with image_choose, or go on with other work.`,
+		);
+	}
 }
 
 export function describeProblem(problem = "") {
 	if (/authentication required|not (signed|logged) in/i.test(problem)) {
 		return "Antigravity isn't signed in. The user can run “agy” in a terminal once and sign in.";
 	}
-	if (/\b429\b|quota|exhausted|rate limit/i.test(problem)) {
-		return "The Antigravity limit for pictures is used up for now. The user can wait until it refreshes, or choose something else with image_choose.";
-	}
+	if (isRefusal(problem)) return new Refused(fullAgainAt(problem)).message;
 	return problem
 		? `Antigravity didn't make a picture: ${problem.slice(0, 500)}`
 		: "Antigravity didn't make a picture.";
@@ -156,17 +198,86 @@ async function run(
 	}
 }
 
+/** Once pictures run short, Google still lets one through now and then. Asking for longer rarely helps, and holds the agent up. */
+const REFUSED_FOR = 90_000;
+const ASKS_EVERY = 15_000;
+
+/** Tries again while Google refuses, until it lets one through or that took too long. */
+export async function untilAllowed<Result>(
+	attempt: () => Promise<Result>,
+	signal: AbortSignal,
+	{ every = ASKS_EVERY, atMost = REFUSED_FOR } = {},
+): Promise<Result> {
+	const until = Date.now() + atMost;
+	for (;;) {
+		try {
+			return await attempt();
+		} catch (error) {
+			if (!(error instanceof Refused) || Date.now() + every > until)
+				throw error;
+		}
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(resolve, every);
+			signal.addEventListener(
+				"abort",
+				() => {
+					clearTimeout(timer);
+					resolve();
+				},
+				{ once: true },
+			);
+		});
+		signal.throwIfAborted();
+	}
+}
+
+/** The time Google gave, out of what the conversation and its helpers wrote down. */
+async function resetIn(conversation: string) {
+	for (const { id } of readChildren(conversation)) {
+		const steps = await readGeminiSteps(id).catch(() => []);
+		const said = steps.findLast(({ content = "" }) => fullAgainAt(content));
+		if (said) return fullAgainAt(said.content, Date.parse(said.created_at));
+	}
+	return null;
+}
+
 export class Antigravity {
+	/** Several at once would only take the next free one away from each other. */
+	#line: Promise<unknown> = Promise.resolve();
 	#known: { at: number; isReady: boolean } | undefined;
 	#asking: Promise<boolean> | undefined;
 	/** What its limits were when it was asked the last time. */
 	windows: UsageWindow[] = [];
 
+	/** When the limit for pictures resets. Google only says so when it refuses one. */
+	picturesAt: number | null = null;
+	/** Google refused a picture, so the limits look different. */
+	refused: () => void = () => {};
+
 	/** How much of the plan is used, or null when nobody can say. Gemini's agents and pictures share it. */
 	async limits(): Promise<UsageNews | null> {
 		await this.refresh();
-		const { windows } = this;
-		return windows.length > 0 ? { windows, isAll: true } : null;
+		const { windows, picturesAt } = this;
+		if (windows.length === 0) return null;
+		return {
+			// Before those of other companies, which hardly anyone uses.
+			windows: [
+				...(picturesAt && picturesAt > Date.now()
+					? [
+							{
+								id: PICTURE_LIMIT,
+								kind: "session" as const,
+								model: "Pictures",
+								used: 1,
+								resetsAt: picturesAt,
+								minutes: 5 * HOUR,
+							},
+						]
+					: []),
+				...windows,
+			],
+			isAll: true,
+		};
 	}
 
 	/** Asks again, unless that was a moment ago. */
@@ -203,11 +314,21 @@ export class Antigravity {
 		return isReady;
 	}
 
-	async picture({
+	picture(wanted: Omit<Parameters<Picture>[0], "folder">): ReturnType<Picture> {
+		const made = this.#line.then(() => {
+			wanted.signal.throwIfAborted();
+			return untilAllowed(() => this.#make(wanted), wanted.signal);
+		});
+		this.#line = made.catch(() => {});
+		return made;
+	}
+
+	async #make({
 		prompt,
 		references,
 		signal,
 	}: Omit<Parameters<Picture>[0], "folder">): ReturnType<Picture> {
+		let conversation = "";
 		// Its own folder, so it sees the references and nothing of the Project.
 		const folder = await mkdtemp(join(tmpdir(), "kubyx-picture-"));
 		try {
@@ -231,13 +352,22 @@ export class Antigravity {
 				],
 				{ cwd: folder, time: PICTURE_TIME, signal },
 			);
+			conversation = answer.conversation_id ?? "";
 			const path = pictureIn(answer);
 			const data = (await readFile(path)).toString("base64");
-			// The app keeps it from here on, and the user's own list stays theirs.
-			void forgetGemini([answer.conversation_id ?? ""]);
 			void this.refresh(0);
 			return { mediaType: mediaTypeOf(data), data };
+		} catch (error) {
+			if (!(error instanceof Refused)) throw error;
+			// The small model often leaves the time out. The one that makes the pictures was told it.
+			const at = error.resetsAt ?? (await resetIn(conversation));
+			if (at) this.picturesAt = at;
+			else if ((this.picturesAt ?? 0) <= Date.now()) this.picturesAt = null;
+			this.refused();
+			throw new Refused(this.picturesAt);
 		} finally {
+			// The app keeps the picture from here on, and the user's own list stays theirs.
+			void forgetGemini([conversation]).catch(() => {});
 			await rm(folder, { recursive: true, force: true }).catch(() => {});
 		}
 	}

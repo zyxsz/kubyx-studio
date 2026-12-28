@@ -4,9 +4,13 @@ import { toAppAction, withAppResult, withPictures } from "../agents/app-tools";
 import {
 	ANTIGRAVITY_CAN,
 	describeProblem,
+	fullAgainAt,
 	pictureIn,
+	Refused,
+	resetText,
 	toGoogleWindows,
 	toOrder,
+	untilAllowed,
 } from "./antigravity";
 import { fitTo, toCosts } from "./images";
 import { mediaTypeOf } from "./media";
@@ -96,6 +100,55 @@ test("Antigravity only gives a picture from its own conversation", () => {
 		pictureIn({ ...answer, structured_output: { path: "", error: "429" } }),
 	).toThrow("limit");
 	expect(describeProblem("authentication required")).toContain("sign in");
+});
+
+test("says when pictures can be made again", () => {
+	const now = new Date(2026, 11, 27, 21, 37).getTime();
+	const at = fullAgainAt("Your quota will reset after 3h56m14s.: (429)", now);
+	expect(resetText(at ?? 0, now)).toBe("01:33, in 3 h 56 min");
+	expect(fullAgainAt("reset after 45m", now)).toBe(now + 45 * 60_000);
+	expect(fullAgainAt("quota exceeded, reset after a while", now)).toBeNull();
+});
+
+test("a picture Google refuses is tried again, and other problems aren't", async () => {
+	const { signal } = new AbortController();
+	const refused = {
+		conversation_id: "a",
+		structured_output: {
+			// It names a folder even when there's no picture.
+			path: "C:/Temp/kubyx-picture-1",
+			error:
+				"RESOURCE_EXHAUSTED (code 429): Your quota will reset after 3h56m14s.",
+		},
+	};
+	let tries = 0;
+	const attempt = async () => {
+		tries += 1;
+		return tries < 3 ? pictureIn(refused) : "made";
+	};
+	expect(await untilAllowed(attempt, signal, { every: 1, atMost: 500 })).toBe(
+		"made",
+	);
+	expect(tries).toBe(3);
+	const always = () => Promise.resolve().then(() => pictureIn(refused));
+	await expect(
+		untilAllowed(always, signal, { every: 5, atMost: 20 }),
+	).rejects.toThrow("in 3 h 56 min");
+	let others = 0;
+	const broken = async () => {
+		others += 1;
+		throw new Error("No.");
+	};
+	await expect(untilAllowed(broken, signal, { every: 1 })).rejects.toThrow(
+		"No.",
+	);
+	expect(others).toBe(1);
+	const stopped = AbortSignal.timeout(20);
+	await expect(
+		untilAllowed(async () => {
+			throw new Refused(null);
+		}, stopped),
+	).rejects.toThrow();
 });
 
 test("Antigravity hears the references in order, and what it can't do is said", () => {

@@ -2,6 +2,13 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.6
+
+- **Nano Banana 3 with your own Google key**: put a key from Google AI Studio into the settings, under Images. It costs about 3 cents a picture, makes transparent backgrounds and up to 8K, and doesn't have Antigravity's limit. The key's project needs billing. A spending limit, $10 at first, stops it at 90 % until you reset it in the settings.
+- **When Google's limit for pictures is used up**, the app says when it resets: in the agent's message, and as “Pictures” with your Gemini limits. A picture Google refuses is also tried again a few times first.
+- **Your limits are shorter to read**: those of a single model, such as Fable, aren't listed anymore, and the list scrolls when it doesn't fit.
+- The menu beside the clock no longer shows scrollbars around itself.
+
 ## 0.2.5
 
 - **Gemini works in your Threads too**, beside Claude and Codex, with everything they can do: all tools of the app, questions, goals, sub-agents, going back and forking. It uses your Google plan through Antigravity's `agy`. Sign in there once, and its models are in the list.

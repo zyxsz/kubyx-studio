@@ -328,7 +328,7 @@ export function AppSidebar({
 						}
 						card={<UsageBreakdown plans={plans} news={codexNews} />}
 						className="h-auto w-full flex-col items-stretch gap-2 rounded-xl px-[11px] py-2 text-left"
-						cardClassName="w-84 p-4"
+						cardClassName="max-h-[calc(100vh-1rem)] w-84 overflow-y-auto p-4"
 					>
 						{plans.map(({ provider, used, resetsAt }) => (
 							<Usage

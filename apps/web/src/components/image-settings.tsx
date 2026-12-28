@@ -1,6 +1,8 @@
 import {
 	ANTIGRAVITY_IMAGES,
 	CODEX_IMAGES,
+	GOOGLE_IMAGES,
+	type GoogleKey,
 	type ImageCosts,
 	isOnPlan,
 	RECOMMENDED_IMAGES,
@@ -35,32 +37,45 @@ import { useOverview } from "@/lib/overview";
 import { changeSettings } from "./settings-parts";
 
 /** The key is checked, encrypted, and never shown again. */
-function KeySetting() {
-	const { openRouter } = useOverview();
+function KeySetting({
+	name,
+	hasKey,
+	problem,
+	detail,
+	page,
+	save: keep,
+}: {
+	/** Whose key it is, such as "OpenRouter". */
+	name: string;
+	hasKey: boolean;
+	problem?: string | null;
+	detail: string;
+	/** Where keys are made. */
+	page: string;
+	/** An empty one removes it. */
+	save: (key: string) => Promise<unknown>;
+}) {
 	const [isChanging, setIsChanging] = React.useState(false);
 	const [isSaving, setIsSaving] = React.useState(false);
-	const { problem, remaining, limit } = openRouter ?? {};
 	const save = async (event: React.FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const form = event.currentTarget;
 		const key = String(new FormData(form).get("key")).trim();
 		if (!key) return;
 		setIsSaving(true);
-		const isSaved = await attempt(
-			api.image.key.mutate({ key }).then(() => true),
-		);
+		const isSaved = await attempt(keep(key).then(() => true));
 		setIsSaving(false);
 		if (!isSaved) return;
 		form.reset();
 		setIsChanging(false);
-		notify({ kind: "success", title: "OpenRouter accepted the key" });
+		notify({ kind: "success", title: `${name} accepted the key` });
 	};
 	return (
 		<SettingRow
 			title={
 				<span className="flex items-center gap-2.5">
 					API key
-					{openRouter && (
+					{hasKey && (
 						<span
 							className={cn(
 								"flex items-center gap-1 text-xs",
@@ -77,16 +92,9 @@ function KeySetting() {
 					)}
 				</span>
 			}
-			detail={
-				openRouter
-					? (tr(problem ?? undefined) ??
-						(typeof remaining === "number"
-							? `${toDollars(remaining)} of its limit of ${toDollars(limit ?? remaining)} are left.`
-							: "It has no limit of its own. You can set one on OpenRouter, so it can never cost more."))
-					: "One account for models from Google, OpenAI, Black Forest Labs and others. You pay OpenRouter for each picture."
-			}
+			detail={tr(problem ?? undefined) ?? detail}
 			below={
-				(!openRouter || isChanging) && (
+				(!hasKey || isChanging) && (
 					<div className="flex flex-col gap-2.5">
 						<form className="flex gap-2" onSubmit={(event) => void save(event)}>
 							<Input
@@ -94,7 +102,7 @@ function KeySetting() {
 								type="password"
 								autoComplete="off"
 								spellCheck={false}
-								aria-label="OpenRouter API key"
+								aria-label={`${name} API key`}
 								placeholder="Paste your key"
 							/>
 							<Button type="submit" className="h-8" loading={isSaving}>
@@ -105,12 +113,7 @@ function KeySetting() {
 							<p className="text-soft min-w-0 flex-1 text-xs text-pretty">
 								Windows encrypts it for your account, and agents never see it.
 							</p>
-							<Button
-								variant="ghost"
-								onClick={() =>
-									openOutside("https://openrouter.ai/settings/keys")
-								}
-							>
+							<Button variant="ghost" onClick={() => openOutside(page)}>
 								Make a key
 								<Icon icon={OpenOutsideIcon} size={13} />
 							</Button>
@@ -119,12 +122,9 @@ function KeySetting() {
 				)
 			}
 		>
-			{openRouter && !isChanging && (
+			{hasKey && !isChanging && (
 				<div className="flex shrink-0 gap-1">
-					<Button
-						variant="ghost"
-						onClick={() => void attempt(api.image.key.mutate({ key: "" }))}
-					>
+					<Button variant="ghost" onClick={() => void attempt(keep(""))}>
 						Remove
 					</Button>
 					<Button variant="secondary" onClick={() => setIsChanging(true)}>
@@ -133,6 +133,70 @@ function KeySetting() {
 				</div>
 			)}
 		</SettingRow>
+	);
+}
+
+/** How much the app may spend with Google's key. Only the user can start it over. */
+function GoogleSpend({
+	google: { spent, limit, isUsedUp },
+}: {
+	google: GoogleKey;
+}) {
+	const [text, setText] = React.useState(String(limit));
+	React.useEffect(() => setText(String(limit)), [limit]);
+	const save = () => {
+		const next = Math.round(Number(text.replace(",", ".")) * 100) / 100;
+		if (!(next >= 1 && next <= 10_000)) return setText(String(limit));
+		if (next !== limit) {
+			void attempt(api.image.googleLimit.mutate({ limit: next }));
+		}
+	};
+	return (
+		<>
+			<SettingRow
+				title="Spending limit"
+				detail="It stops at 90 % of this, because a picture’s exact cost is only known afterwards."
+			>
+				<label
+					htmlFor="google-limit"
+					className="text-muted-foreground flex items-center gap-2"
+				>
+					$
+					<Input
+						id="google-limit"
+						aria-label="Spending limit in dollars"
+						inputMode="decimal"
+						value={text}
+						onChange={({ target }) => setText(target.value)}
+						onBlur={save}
+						onKeyDown={({ key, currentTarget }) =>
+							key === "Enter" && currentTarget.blur()
+						}
+						className="w-20 text-right tabular-nums"
+					/>
+				</label>
+			</SettingRow>
+			<SettingRow
+				title={
+					<span className={cn("tabular-nums", isUsedUp && "text-warning")}>
+						{`${toDollars(spent)} of ${toDollars(limit)} spent`}
+					</span>
+				}
+				detail={
+					isUsedUp
+						? "The limit is reached, so agents can’t make pictures with this key. Reset it to go on."
+						: "Every picture counts, since you last reset it."
+				}
+			>
+				<Button
+					variant={isUsedUp ? "default" : "secondary"}
+					disabled={spent === 0}
+					onClick={() => void attempt(api.image.resetGoogleSpend.mutate())}
+				>
+					Reset limit
+				</Button>
+			</SettingRow>
+		</>
 	);
 }
 
@@ -175,8 +239,9 @@ function ModelRow({
 
 /** Whether agents make pictures, what makes them, and what that cost. */
 export function ImageSettings() {
-	const { settings, openRouter } = useOverview();
-	const all = useImageModels(openRouter?.label);
+	const { settings, openRouter, googleKey } = useOverview();
+	const { remaining, limit } = openRouter ?? {};
+	const all = useImageModels(`${openRouter?.label} ${googleKey !== null}`);
 	const [search, setSearch] = React.useState("");
 	const [costs, setCosts] = React.useState<ImageCosts>();
 	React.useEffect(() => {
@@ -199,8 +264,36 @@ export function ImageSettings() {
 					/>
 				</SettingRow>
 			</SettingGroup>
+			<SettingGroup title="Google AI Studio">
+				<KeySetting
+					name="Google"
+					hasKey={googleKey !== null}
+					problem={googleKey?.problem}
+					detail={
+						googleKey
+							? "For Nano Banana 3, straight from Google."
+							: "Nano Banana 3 straight from Google, for about 3 cents a picture. The key’s project needs billing, because this model isn’t in Google’s free tier."
+					}
+					page="https://aistudio.google.com/apikey"
+					save={(key) => api.image.googleKey.mutate({ key })}
+				/>
+				{googleKey && <GoogleSpend google={googleKey} />}
+			</SettingGroup>
 			<SettingGroup title="OpenRouter">
-				<KeySetting />
+				<KeySetting
+					name="OpenRouter"
+					hasKey={openRouter !== null}
+					problem={openRouter?.problem}
+					detail={
+						!openRouter
+							? "One account for models from Google, OpenAI, Black Forest Labs and others. You pay OpenRouter for each picture."
+							: typeof remaining === "number"
+								? `${toDollars(remaining)} of its limit of ${toDollars(limit ?? remaining)} are left.`
+								: "It has no limit of its own. You can set one on OpenRouter, so it can never cost more."
+					}
+					page="https://openrouter.ai/settings/keys"
+					save={(key) => api.image.key.mutate({ key })}
+				/>
 			</SettingGroup>
 			<SettingGroup
 				title="What makes them"
@@ -250,6 +343,21 @@ export function ImageSettings() {
 								isChosen={settings.imageModel === ANTIGRAVITY_IMAGES}
 								onChoose={() => use(ANTIGRAVITY_IMAGES)}
 							/>
+							<ModelRow
+								name="Nano Banana 3, from Google"
+								detail={
+									googleKey === null
+										? "Needs a key from AI Studio"
+										: googleKey.isUsedUp
+											? "Spending limit reached"
+											: all
+												? priceLine(all.google)
+												: ""
+								}
+								isUsable={googleKey !== null}
+								isChosen={settings.imageModel === GOOGLE_IMAGES}
+								onChoose={() => use(GOOGLE_IMAGES)}
+							/>
 						</>
 					)}
 					{[
@@ -274,7 +382,7 @@ export function ImageSettings() {
 			{costs && costs.pictures > 0 && (
 				<SettingGroup
 					title="What they cost"
-					detail="As OpenRouter billed them. Agents can look this up too."
+					detail="As OpenRouter billed them, and by Google’s price list. Agents can look this up too."
 				>
 					<SettingRow title="This month">
 						<span className="tabular-nums">{toDollars(costs.month)}</span>
