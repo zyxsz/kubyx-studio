@@ -288,7 +288,7 @@ export class DescribedShell {
 				content: [
 					{
 						type: "text",
-						text: `${isWanted ? "It runs in the background now." : `It still runs after ${Math.round(this.times.holds / 1000)} seconds, so it goes on in the background.`} You get the result as a message when it's over, also after your turn. Go on with something else, or end your turn. Don't start it again, and don't wait or check in a loop.`,
+						text: `${isWanted ? "It runs in the background now." : `It still runs after ${Math.round(this.times.holds / 1000)} seconds, so it goes on in the background.`} Its id is ${job.id}: stop_background ends it. What it prints comes with the result, as a message when it's over, also after your turn. Go on with something else, or end your turn. Don't start it again, and don't wait or check in a loop.`,
 					},
 				],
 				isError: false,
@@ -309,11 +309,11 @@ export class DescribedShell {
 		this.#toShell({
 			jsonrpc: "2.0",
 			method: "notifications/cancelled",
-			params: { requestId: id, reason: "The user stopped it." },
+			params: { requestId: id, reason: "It was stopped." },
 		});
 	}
 
-	/** The user stopped one, so its agent hears about it. */
+	/** The user stopped one, or the agent itself. The agent hears about it. */
 	stopJob(jobId: string) {
 		for (const [id, job] of this.#jobs) {
 			if (job.id !== jobId) continue;

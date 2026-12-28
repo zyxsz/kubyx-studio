@@ -40,6 +40,10 @@ _Avoid_: Info panel, inspector
 The steps an agent laid out for what it does right now, each with a state. The user sees them beside the Thread.
 _Avoid_: Plan (which has issues), to-do list, tasks
 
+**Scheduled Task**:
+A prompt that agents work on by themselves: again and again, at a time of day, once, or when a request comes in. Each time is a run.
+_Avoid_: Automation, routine, cron job, loop
+
 **Queued Message**:
 A message held back until the agent finishes its current work, instead of steering it.
 _Avoid_: Follow-up, draft

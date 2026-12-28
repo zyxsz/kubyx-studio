@@ -169,6 +169,8 @@ export const GOOGLE_STOPS_AT = 0.9;
 
 /** What agents do with the other Threads of a Project. */
 export const threadTools = ["list", "read", "send", "start", "change"] as const;
+export const scheduleTools = ["list", "set", "run", "remove"] as const;
+export type ScheduleTool = (typeof scheduleTools)[number];
 export type ThreadTool = (typeof threadTools)[number];
 
 export const pictureTools = ["generate", "models", "choose", "costs"] as const;
@@ -1241,6 +1243,13 @@ export type StepAction =
 			/** What was sent, or what changed. */
 			text?: string;
 	  }
+	/** Something with what runs by itself. */
+	| {
+			type: "schedule";
+			tool: ScheduleTool;
+			about: string;
+			text?: string;
+	  }
 	/** Looked how much of the plans is used. */
 	| { type: "limits"; text?: string }
 	| { type: "skill"; name: string }
@@ -1449,6 +1458,8 @@ export type Item =
 			fromAgent?: boolean;
 			/** The Thread of that agent, when it isn't the one that started this. */
 			fromThread?: string;
+			/** It came by itself, at its time. */
+			fromSchedule?: string;
 			replyTo?: Reply;
 			playtest?: PlaytestRef;
 			work?: WorkRef[];
@@ -1840,6 +1851,12 @@ export type Settings = {
 	imageModel: string;
 	/** Kubyx puts some emojis into what it says to the user. */
 	emojis: boolean;
+	/** The PC doesn't fall asleep while an agent works, or waits a few hours for a limit. */
+	keepAwake: boolean;
+	/** Where requests for schedules arrive on this PC. */
+	requestPort: number;
+	/** How the same port is reached from the internet, when the user has a tunnel. Empty means only from this PC. */
+	requestAddress: string;
 };
 
 /** `problem`: something is wrong or misleading. `idea`: something is missing, or could be much easier. */
@@ -1931,6 +1948,9 @@ export const defaultSettings: Settings = {
 	images: true,
 	imageModel: "",
 	emojis: false,
+	keepAwake: true,
+	requestPort: 4517,
+	requestAddress: "",
 };
 
 /** Everything outside a Thread's own conversation. Sent whole whenever it changes. */
@@ -2003,7 +2023,117 @@ export type Job = {
 	share?: number | null;
 };
 
+/** When something runs by itself. */
+export type ScheduleTime =
+	| { type: "every"; minutes: number }
+	/** `time` is "HH:MM" on this PC. `days`: 0 is Sunday, and none means every day. */
+	| { type: "daily"; time: string; days: number[] }
+	| { type: "once"; at: number }
+	/** A request from another program starts it. */
+	| ({ type: "request" } & RequestRules);
+
+export const requestTests = [
+	"is",
+	"is-not",
+	"one-of",
+	"starts-with",
+	"exists",
+] as const;
+export type RequestTest = (typeof requestTests)[number];
+
+/** What a request has to be like. */
+export type RequestRules = {
+	/** Every one has to fit. `path` is such as "body.action" or "headers.x-event". */
+	filters: { path: string; test: RequestTest; value: string }[];
+	/** Requests with the same text here run only once, such as "{{body.id}}". Empty turns it off. */
+	onceKey: string;
+	/** Requests with the same text here within a while become one run, with the newest. */
+	mergeKey: string;
+	mergeSeconds: number;
+	/** The sender signs each request with a secret that both know. */
+	signature: {
+		header: string;
+		encoding: "hex" | "base64";
+		/** What's in front of it, such as "sha256=". */
+		prefix: string;
+	} | null;
+};
+
+/** `new`: each run has a new Thread. `own`: all have one together, and know what was before. `fresh`: the same, but without knowing it. */
+export const scheduleTargets = ["new", "own", "fresh"] as const;
+export type ScheduleTarget = (typeof scheduleTargets)[number];
+
+/** Something agents do by themselves, later or again and again. */
+export type Schedule = {
+	id: string;
+	projectId: string;
+	title: string;
+	prompt: string;
+	isOn: boolean;
+	when: ScheduleTime;
+	target: ScheduleTarget;
+	/** Where `own` and `fresh` run. Null until the first run starts it. */
+	threadId: string | null;
+	/** While that Thread works: wait until it's done, or tell it right away. */
+	whenBusy: "wait" | "steer";
+	/** What a Thread it starts gets. */
+	agent: AgentKind;
+	model: string;
+	effort: Effort;
+	fast: boolean;
+	accessMode: AccessMode;
+	/** A command that decides before each run at a time. Only when it ends with 0, the run starts. Empty means none. */
+	check: string;
+	/** The agent that made it, or null for the user. */
+	madeBy: { threadId: string; title: string } | null;
+	createdAt: number;
+	/** Null when it's off, over, or waits for requests. */
+	nextAt: number | null;
+	lastAt: number | null;
+	last: "never" | "waiting" | "running" | "done" | "failed";
+	lastError: string | null;
+	/** Why the last time was left out: the app was closed, the check said no, or the run before still went on. */
+	skipped: {
+		at: number;
+		why: "late" | "check" | "busy";
+		detail?: string;
+	} | null;
+	lastThreadId: string | null;
+	runs: number;
+	/** For requests: where they go, and whether a secret is set. */
+	request: { url: string; hasSecret: boolean } | null;
+};
+
+export const requestOutcomes = [
+	"run",
+	"merged",
+	"repeated",
+	"filtered",
+	"off",
+	"unsigned",
+	"too-many",
+	"failed",
+] as const;
+/** One request that came in. Headers and query have nothing that looks like a password. */
+export type ScheduleRequest = {
+	id: string;
+	at: number;
+	method: string;
+	query: string;
+	headers: Record<string, string>;
+	body: string;
+	isCut: boolean;
+	outcome: (typeof requestOutcomes)[number];
+	why?: string;
+	/** Placeholders the request had nothing for. */
+	missing: string[];
+	prompt?: string;
+};
+
 export type Overview = {
+	schedules: Schedule[];
+	/** Where requests arrive on this PC. `problem`: why they can't. */
+	requests: { isOpen: boolean; problem: string | null };
 	jobs: (Job & { threadId: string })[];
 	projects: Project[];
 	threads: Thread[];
@@ -2103,6 +2233,50 @@ const preferences = {
 	accessMode: z.enum(accessModes),
 };
 const point = z.object({ x: z.number(), y: z.number() });
+/** Text with at least one placeholder for something in a request. */
+const requestKey = z
+	.string()
+	.trim()
+	.max(500)
+	.regex(/^$|\{\{\s*(body|headers|query)[^{}]*\}\}/);
+export const scheduleTime = z.discriminatedUnion("type", [
+	z.object({
+		type: z.literal("every"),
+		minutes: z.number().int().min(1).max(527_040),
+	}),
+	z.object({
+		type: z.literal("daily"),
+		time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+		days: z.array(z.number().int().min(0).max(6)).max(7),
+	}),
+	z.object({ type: z.literal("once"), at: z.number().int() }),
+	z.object({
+		type: z.literal("request"),
+		filters: z
+			.array(
+				z.object({
+					path: z
+						.string()
+						.trim()
+						.max(300)
+						.regex(/^(body|headers|query)(\.[^.\s][^.]*)*$/),
+					test: z.enum(requestTests),
+					value: z.string().max(1000),
+				}),
+			)
+			.max(16),
+		onceKey: requestKey,
+		mergeKey: requestKey,
+		mergeSeconds: z.number().int().min(10).max(3600),
+		signature: z
+			.object({
+				header: z.string().trim().min(1).max(100),
+				encoding: z.enum(["hex", "base64"]),
+				prefix: z.string().max(50),
+			})
+			.nullable(),
+	}),
+]);
 const font = z.string().trim().min(1).max(100);
 
 const designState = z.record(
@@ -2207,6 +2381,24 @@ export const inputs = {
 		answer: z.enum(["allow", "always", "deny"]),
 	}),
 	job: z.object({ id, jobId: z.string().max(200) }),
+	saveSchedule: z.object({
+		/** Left out for a new one. */
+		id: id.optional(),
+		projectId: id,
+		title: z.string().trim().min(1).max(80),
+		prompt: z.string().trim().min(1).max(50_000),
+		isOn: z.boolean(),
+		when: scheduleTime,
+		target: z.enum(scheduleTargets),
+		threadId: id.nullable(),
+		whenBusy: z.enum(["wait", "steer"]),
+		agent: z.enum(agentKinds),
+		...preferences,
+		check: z.string().trim().max(4000),
+		/** Left out, it stays as it is. */
+		secret: z.string().trim().max(1000).optional(),
+	}),
+	switchSchedule: z.object({ id, isOn: z.boolean() }),
 	alone: z.object({ id, on: z.boolean() }),
 	/** Answers the agent's questions, one text for each. */
 	reply: z.object({
@@ -2463,6 +2655,14 @@ export const inputs = {
 			autoFeedback: z.boolean(),
 			images: z.boolean(),
 			emojis: z.boolean(),
+			keepAwake: z.boolean(),
+			requestPort: z.number().int().min(1024).max(65_535),
+			requestAddress: z
+				.string()
+				.trim()
+				.max(500)
+				.regex(/^(https?:\/\/[^\s?#]+)?$/)
+				.transform((url) => url.replace(/\/+$/, "")),
 			imageModel: z.string().trim().max(200),
 			blender: z.string().trim().max(1000),
 			font,
@@ -2496,6 +2696,7 @@ export type AnswerReview = z.infer<typeof inputs.answerReview>;
 export type RojoAction = z.infer<typeof inputs.rojo>["action"];
 export type Upload = z.infer<typeof upload>;
 export type StartThread = z.infer<typeof inputs.startThread>;
+export type SaveSchedule = z.infer<typeof inputs.saveSchedule>;
 export type Send = z.infer<typeof inputs.send>;
 export type Answer = z.infer<typeof inputs.answer>["answer"];
 export type Preferences = {

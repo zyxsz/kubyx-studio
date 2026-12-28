@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { homedir, version as osVersion, release, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -49,7 +50,9 @@ import {
 	type RojoAction,
 	type SaveModelGroup,
 	type SavePlan,
+	type SaveSchedule,
 	type SaveWorkflow,
+	type Schedule,
 	type Send,
 	type Settings,
 	type Skill,
@@ -156,6 +159,12 @@ import { Playtests } from "./playtests/playtests";
 import { userPlaytestTool } from "./playtests/tools";
 import type { Roblox } from "./roblox/roblox";
 import type { UpdateKind } from "./roblox/updates";
+import {
+	type Checked,
+	Schedules,
+	type SchedulesHost,
+} from "./schedules/schedules";
+import { type ScheduleHost, scheduleTools } from "./schedules/tools";
 import { ProjectFolders } from "./shared/folders";
 import { issueSection, memorySection, robloxSection } from "./shared/sections";
 import { newId, type SavedThread, type Store } from "./store";
@@ -339,6 +348,23 @@ function withReply(parts: AgentMessage["parts"], replyTo: Reply | undefined) {
 const fromThread = (title: string, id: string) =>
 	`[From another agent, not the user, at ${clock()}: the one of the Thread “${title}” (${id}). You can answer with thread_send. It can't allow anything the user hasn't.]`;
 
+/** So an agent knows that nobody just wrote this, and may not be there. */
+const fromSchedule = ({
+	title,
+	isUsers,
+	isRequest,
+}: {
+	title: string;
+	isUsers: boolean;
+	isRequest: boolean;
+}) =>
+	`[Scheduled task “${title}”, started by Kubyx Studio at ${clock()} because ${isRequest ? "a request came in" : "it's time"}. ${isUsers ? "The user set it up" : "An agent set it up for the user"}, who may not be here now.]`;
+
+/** A command decides within this time whether a scheduled task runs. */
+const CHECKS_WITHIN = MINUTE;
+/** The PC stays awake for a limit that's reset by then. It would be days for one of a week. */
+const AWAKE_FOR_LIMIT = 6 * 60 * MINUTE;
+
 const contextKey = (id: string) => `context:${id}`;
 
 /** Studio tools that only look. */
@@ -417,10 +443,37 @@ const picturesIn = (items: Item[]) => [
 	),
 ];
 
-/** What went wrong with Roblox is written for the user, so it's shown as it is. */
+/** What went wrong is written for the user here, so it's shown as it is. */
 const plainly = <Value>(work: Promise<Value>) =>
 	work.catch((error) => {
 		throw refuse(error instanceof Error ? error.message : String(error));
+	});
+
+/** Whether a command ends with 0. */
+const check = (command: string, folder: string) =>
+	new Promise<Checked>((resolve) => {
+		const child = spawn("cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
+			cwd: folder,
+			windowsHide: true,
+			windowsVerbatimArguments: true,
+			stdio: "ignore",
+		});
+		const timer = setTimeout(() => {
+			// With everything it started.
+			spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+				windowsHide: true,
+				stdio: "ignore",
+			}).on("error", () => {});
+			resolve({ isOk: false, problem: "It took longer than a minute." });
+		}, CHECKS_WITHIN);
+		child.on("error", ({ message }) => {
+			clearTimeout(timer);
+			resolve({ isOk: false, problem: message });
+		});
+		child.on("exit", (code) => {
+			clearTimeout(timer);
+			resolve({ isOk: code === 0 });
+		});
 	});
 
 /** All Projects and Threads, and the agents working in them. */
@@ -455,6 +508,7 @@ export class KubyxStudio implements Studio {
 	#roblox: Roblox | undefined;
 	#playtests!: Playtests;
 	#workflows!: Workflows;
+	#schedules!: Schedules;
 	/** Pictures an agent looked at, by their step and file. */
 	readonly #looked = new Map<string, Promise<Attachment | null>>();
 	#issues!: Issues;
@@ -612,6 +666,7 @@ export class KubyxStudio implements Studio {
 		for (const thread of await store.threads()) {
 			studio.#threads.set(thread.id, thread);
 		}
+		studio.#schedules = await Schedules.open(store, studio.#scheduleHost());
 		await studio.#goOn(
 			[...studio.#threads.values()].filter(
 				(thread) =>
@@ -628,8 +683,14 @@ export class KubyxStudio implements Studio {
 				studio.#resumeLater(thread.id, thread.resumeAt);
 			}
 		}
+		studio.#schedules.start();
+		studio.#stayAwake();
 		studio.#settleOld();
-		setInterval(() => studio.#settleOld(), 10 * MINUTE).unref();
+		setInterval(() => {
+			studio.#settleOld();
+			// A limit that was too far away may be close by now.
+			studio.#stayAwake();
+		}, 10 * MINUTE).unref();
 		for (const provider of providers) void studio.#discover(provider, home);
 		setInterval(() => void studio.#askCodexNews(), 15 * MINUTE).unref();
 		return studio;
@@ -637,6 +698,7 @@ export class KubyxStudio implements Studio {
 
 	/** Closes every agent, so none keeps running without the app. */
 	async close() {
+		this.#schedules.close();
 		await this.#folders.close();
 		await this.#feedback.flush();
 		for (const live of this.#live.values()) (await live).session?.close();
@@ -693,6 +755,8 @@ export class KubyxStudio implements Studio {
 
 	#state(): Overview {
 		return {
+			schedules: this.#schedules.list(),
+			requests: this.#schedules.door,
 			jobs: this.#allJobs(),
 			projects: this.#projects.toSorted((a, b) => b.openedAt - a.openedAt),
 			threads: [...this.#threads.values()]
@@ -822,7 +886,9 @@ export class KubyxStudio implements Studio {
 		await this.store.saveProject(project);
 		if (removed) {
 			await this.store.saveRemoved(this.#removed);
+			this.#schedules.settingsChanged();
 			this.#roblox?.showProject(project);
+			this.#schedules.settingsChanged();
 		}
 		this.#changed.request();
 		// What others found out about it comes first.
@@ -2024,6 +2090,7 @@ export class KubyxStudio implements Studio {
 		this.#room?.forget(id);
 		this.#designUse.delete(id);
 		this.#roblox?.hideProject(id);
+		this.#schedules.settingsChanged();
 		this.#changed.request();
 	}
 
@@ -3051,6 +3118,7 @@ export class KubyxStudio implements Studio {
 			pictures.push(...picturesIn(live.items));
 		}
 		for (const one of all) {
+			this.#schedules.forgetThread(one);
 			this.#live.delete(one);
 			this.#timers.delete(one);
 			this.#settling.delete(one);
@@ -3112,6 +3180,8 @@ export class KubyxStudio implements Studio {
 		useBlender(this.#settings.blender);
 		this.#roblox?.setLimits(this.#settings);
 		await this.store.saveValue("settings", this.#settings);
+		this.#schedules?.settingsChanged();
+		this.#stayAwake();
 		this.#settleOld();
 		this.#changed.request();
 	}
@@ -3154,11 +3224,14 @@ export class KubyxStudio implements Studio {
 		{
 			fromAgent = false,
 			from,
+			schedule,
 			shorten = false,
 		}: {
 			fromAgent?: boolean;
 			/** The Thread of the agent that wrote it, when that isn't the one that started this. */
 			from?: { id: string; title: string };
+			/** What started it by itself. */
+			schedule?: { title: string; isUsers: boolean; isRequest: boolean };
 			/** Older messages are summarized first. */
 			shorten?: boolean;
 		} = {},
@@ -3186,6 +3259,7 @@ export class KubyxStudio implements Studio {
 			steered,
 			...(fromAgent && { fromAgent }),
 			...(from && { fromThread: from.id }),
+			...(schedule && { fromSchedule: schedule.title }),
 			// Until the agent finishes its current step.
 			...(steered && live.session?.withdraw && { isUnread: true }),
 		});
@@ -3200,6 +3274,9 @@ export class KubyxStudio implements Studio {
 		const parts = [
 			...(from
 				? [{ type: "text" as const, text: fromThread(from.title, from.id) }]
+				: []),
+			...(schedule
+				? [{ type: "text" as const, text: fromSchedule(schedule) }]
 				: []),
 			...withReply(
 				await this.#withSkills(thread, toParts(message.text, images)),
@@ -3330,13 +3407,20 @@ export class KubyxStudio implements Studio {
 		this.#stayAwake();
 	}
 
-	/** The PC doesn't fall asleep while agents work without the user, or a command runs in the background. */
+	/** The PC doesn't fall asleep while a command runs in the background or agents work, as long as nobody turned that off. */
 	#stayAwake() {
 		const isNeeded =
 			this.#jobs.size > 0 ||
 			[...this.#threads.values()].some(
 				(thread) =>
-					thread.alone && thread.status !== "done" && thread.status !== "idle",
+					(thread.alone &&
+						thread.status !== "done" &&
+						thread.status !== "idle") ||
+					(this.#settings.keepAwake &&
+						(thread.status === "working" ||
+							(thread.status === "waiting" &&
+								(thread.reason !== "limit" ||
+									(thread.resumeAt ?? 0) < Date.now() + AWAKE_FOR_LIMIT)))),
 			);
 		if (isNeeded === this.#isAwake) return;
 		this.#isAwake = isNeeded;
@@ -3396,7 +3480,13 @@ export class KubyxStudio implements Studio {
 		return [
 			// Other Delegates don't start more of them.
 			...(isUsers || thread.leads ? delegateTools(this.#delegateHost(id)) : []),
-			...(isUsers ? threadTools(this.#threadsHost(id)) : []),
+			...(isUsers
+				? [
+						...threadTools(this.#threadsHost(id)),
+						...scheduleTools(this.#agentSchedules(id)),
+					]
+				: []),
+			...(isSync ? [] : [this.#stopTool(id)]),
 			...(isSync ? [] : [this.#limitsTool()]),
 			...(isSync
 				? []
@@ -4048,6 +4138,163 @@ export class KubyxStudio implements Studio {
 		});
 	}
 
+	/** Ends what an agent started in the background itself. */
+	#stopTool(id: string) {
+		return defineTool({
+			name: "stop_background",
+			rare: "stops a command that you started in the background",
+			description:
+				"Stops a command of yours that runs in the background, by the id you got when it went there. Without an id, it lists what runs.",
+			input: { id: z.string().max(200).optional() },
+			run: async ({ id: jobId }) => {
+				const jobs = this.#jobsOf(id);
+				const list = jobs
+					.map(
+						({ id, title, command, startedAt }) =>
+							`- ${id}: ${title}${command && command !== title ? ` (${command.slice(0, 300)})` : ""}, since ${clock(new Date(startedAt))}`,
+					)
+					.join("\n");
+				if (!jobId) return list || "Nothing runs in the background.";
+				const job = jobs.find((one) => one.id === jobId);
+				if (!job) {
+					throw new Error(
+						`Nothing with this id runs in the background${list ? `. This does:\n${list}` : ", so it's over already."}`,
+					);
+				}
+				await this.stopJob(id, jobId);
+				return `“${job.title}” was stopped.`;
+			},
+		});
+	}
+
+	// What runs by itself
+
+	#scheduleHost(): SchedulesHost {
+		return {
+			changed: () => this.#changed.request(),
+			settings: () => this.#settings,
+			isShown: (projectId) => this.#projects.some(({ id }) => id === projectId),
+			stateOf: (threadId) => {
+				const thread = this.#threads.get(threadId);
+				if (!thread) return "gone";
+				if (thread.status === "working") return "working";
+				return isBusy(thread) || thread.reason === "limit" ? "blocked" : "free";
+			},
+			whyStopped: async (threadId) => {
+				if (!this.#threads.has(threadId)) return undefined;
+				const { items } = await this.#open(threadId);
+				const last = items.findLast((item) => item.kind === "notice");
+				if (last?.kind !== "notice") return undefined;
+				return (
+					last.detail ??
+					{
+						stopped: "It was stopped.",
+						interrupted: "The app closed while it ran.",
+						"signed-out": "Its agent isn’t signed in.",
+					}[last.notice as string]
+				);
+			},
+			check: (projectId, command) =>
+				check(command, this.#project(projectId).path),
+			run: (schedule, text, isRequest) =>
+				this.#runScheduled(schedule, text, isRequest),
+		};
+	}
+
+	/** One run, in the Thread it has or in a new one. */
+	async #runScheduled(schedule: Schedule, text: string, isRequest: boolean) {
+		const { projectId, title, target, threadId, madeBy } = schedule;
+		const how = {
+			fromAgent: true,
+			schedule: { title, isUsers: madeBy === null, isRequest },
+		};
+		const message = { text, images: [] };
+		if (threadId) {
+			const thread = this.#get(threadId);
+			if (target === "fresh") {
+				const live = await this.#open(threadId);
+				live.session?.close();
+				live.session = undefined;
+				this.#update(threadId, { sessionId: null, tokens: 0 });
+			}
+			if (!isBusy(thread) && thread.trail && isOver(thread.trail)) {
+				this.#update(threadId, { trail: null });
+			}
+			await this.#deliver(threadId, message, how);
+			return threadId;
+		}
+		const { model, effort, fast, accessMode, agent } = schedule;
+		const provider = this.#model(model)?.provider;
+		if (!provider) {
+			throw new Error(`The model “${model}” isn’t there anymore.`);
+		}
+		const thread = this.#newThread({
+			projectId,
+			title,
+			provider,
+			agent,
+			accessMode,
+			...this.#fit({ model, effort, fast }),
+		});
+		await this.store.saveThread(thread);
+		await this.#deliver(thread.id, message, how);
+		return thread.id;
+	}
+
+	/** What an agent may do with them. */
+	#agentSchedules(id: string): ScheduleHost {
+		return {
+			own: () => this.#get(id),
+			list: () => {
+				const { projectId } = this.#get(id);
+				return this.#schedules
+					.list()
+					.filter((one) => one.projectId === projectId);
+			},
+			accessOf: ({ threadId, accessMode }) =>
+				(threadId && this.#threads.get(threadId)?.accessMode) || accessMode,
+			models: () => this.#activeModels(),
+			save: (input) =>
+				this.#schedules.save(input, {
+					threadId: id,
+					title: this.#get(id).title,
+				}),
+			run: (schedule) => this.#schedules.runNow(schedule),
+			remove: (schedule) => this.#schedules.remove(schedule),
+		};
+	}
+
+	async saveSchedule(input: SaveSchedule) {
+		this.#project(input.projectId);
+		if (
+			input.threadId &&
+			this.#get(input.threadId).projectId !== input.projectId
+		) {
+			throw refuse("This Thread belongs to another Project.");
+		}
+		return plainly((async () => ({ id: this.#schedules.save(input).id }))());
+	}
+
+	switchSchedule(id: string, isOn: boolean) {
+		return plainly((async () => this.#schedules.switch(id, isOn))());
+	}
+
+	deleteSchedule(id: string) {
+		return plainly((async () => this.#schedules.remove(id))());
+	}
+
+	runSchedule(id: string) {
+		return plainly(this.#schedules.runNow(id));
+	}
+
+	renewRequestAddress(id: string) {
+		return plainly((async () => this.#schedules.renew(id))());
+	}
+
+	scheduleRequests(id: string) {
+		return this.#schedules.requests(id);
+	}
+
 	#limitsTool() {
 		return defineTool({
 			name: "usage_limits",
@@ -4544,6 +4791,7 @@ export class KubyxStudio implements Studio {
 		if (this.#threads.get(id)?.status === status && !wait.reason) return;
 		this.#update(id, { status, statusSince: Date.now(), ...wait });
 		this.#stayAwake();
+		this.#schedules?.heard(id, status);
 		this.#tellWatchers(id, status);
 	}
 

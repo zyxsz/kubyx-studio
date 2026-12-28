@@ -36,7 +36,7 @@ export const jobReport = (
 		{
 			done: "is done",
 			failed: "didn’t work",
-			stopped: "was stopped by the user",
+			stopped: "was stopped, by the user or by you,",
 		}[how]
 	} after ${spoken(Date.now() - startedAt) || "a moment"}.${output.trim() ? `\n\n${output.trim()}` : ""}`;
 

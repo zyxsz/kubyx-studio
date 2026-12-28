@@ -46,6 +46,7 @@ import {
 	PlaytestIcon,
 	QuestionIcon,
 	SaveIcon,
+	ScheduleIcon,
 	SearchIcon,
 	SkillIcon,
 	StudioIcon,
@@ -745,6 +746,19 @@ export function lookOf(action: StepAction): Look {
 			};
 		case "thread":
 			return threadLook(action);
+		case "schedule":
+			return {
+				icon: ScheduleIcon,
+				verb: {
+					list: ["Looking at", "Looked at", "look at"],
+					set: ["Scheduling", "Scheduled", "schedule"],
+					run: ["Starting", "Started", "start"],
+					remove: ["Deleting", "Deleted", "delete"],
+				}[action.tool] as Look["verb"],
+				target:
+					action.about ||
+					(action.tool === "list" ? "the scheduled tasks" : "a scheduled task"),
+			};
 		case "limits":
 			return {
 				icon: EffortIcon,
@@ -1040,6 +1054,9 @@ function bodyOf({ action, error }: StepItem): React.ReactNode {
 	}
 	if (action.type === "thread" && !error) {
 		return (action.text || action.threadId) && <ThreadBody action={action} />;
+	}
+	if (action.type === "schedule" && !error) {
+		return action.text && <Output>{action.text}</Output>;
 	}
 	if (action.type === "limits" && !error) {
 		return action.text && <Output>{action.text}</Output>;

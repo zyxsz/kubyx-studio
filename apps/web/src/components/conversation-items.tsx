@@ -355,7 +355,7 @@ function Said({
 
 /** What the agent that started this one asked for. */
 function Task({
-	block: { text, steered, fromThread },
+	block: { text, steered, fromThread, fromSchedule },
 	threadId,
 }: {
 	block: Extract<Block, { kind: "user" }>;
@@ -370,11 +370,13 @@ function Task({
 			provider={provider}
 			isKubyx={parent?.agent === "kubyx"}
 			from={
+				fromSchedule ||
 				(fromThread && parent?.title) ||
 				(models.find(({ id }) => id === parent?.model)?.name ??
 					providerLooks[provider].name)
 			}
 			steered={steered}
+			isScheduled={fromSchedule !== undefined}
 		>
 			{text}
 		</AgentTask>

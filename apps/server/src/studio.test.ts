@@ -135,6 +135,8 @@ let hasWriter = false;
 let drawn: string[] = [];
 let forks: { sessionId: string; cut: { id: string } | null }[] = [];
 let studio: KubyxStudio;
+/** Each time the PC was told to stay awake, or that it may sleep again. */
+let awake: boolean[] = [];
 
 async function open(memory?: Memory, hasDesigns = false, hasModels = false) {
 	const db = createDb({
@@ -187,7 +189,7 @@ async function open(memory?: Memory, hasDesigns = false, hasModels = false) {
 		undefined,
 		memory,
 		undefined,
-		undefined,
+		(on) => void awake.push(on),
 		hasDesigns
 			? (host) => new DesignRoom({ ...host, dataFolder: folder, address: "" })
 			: undefined,
@@ -256,6 +258,7 @@ const say = (id: string, text: string, mode: "send" | "steer" | "queue") =>
 beforeEach(async () => {
 	folder = mkdtempSync(join(tmpdir(), "kubyx-"));
 	agents = [];
+	awake = [];
 	writers = [];
 	hasWriter = false;
 	drawn = [];
@@ -1675,6 +1678,100 @@ test("an agent changes how hard its Delegate thinks", async () => {
 	expect(agent.use("change_delegate", { delegate_id })).rejects.toThrow(
 		"Say what should change",
 	);
+});
+
+test("an agent sets up something for later, and it comes back to it by itself", async () => {
+	const { id, agent } = await start();
+	const said = await agent.use("schedule_set", {
+		title: "Pictures again",
+		prompt: "Make the other two icons.",
+		in_minutes: 30,
+	});
+	expect(said).toContain("in this Thread");
+	const [made] = (await look((signal) => studio.overview(signal))).schedules;
+	expect(made).toMatchObject({
+		threadId: id,
+		target: "own",
+		madeBy: { threadId: id },
+	});
+	// While it works, it waits.
+	const wanted = { id: made?.id };
+	await agent.use("schedule_run", wanted);
+	expect(await agent.use("schedule_list", {})).toContain("waiting");
+	agent.end({ type: "done" });
+	await Bun.sleep(200);
+	const heard = agent.heard.at(-1) ?? "";
+	expect(heard).toContain("Scheduled task “Pictures again”");
+	expect(heard).toContain("Make the other two icons.");
+	expect(
+		(await items(id)).findLast(({ kind }) => kind === "user"),
+	).toMatchObject({
+		text: "Make the other two icons.",
+		fromSchedule: "Pictures again",
+	});
+	await agent.use("schedule_remove", wanted);
+	expect(await agent.use("schedule_list", {})).toContain("no scheduled tasks");
+	// A command nobody is asked about needs the same trust.
+	await expect(
+		agent.use("schedule_set", { prompt: "x", time: "02:00", check: "dir" }),
+	).rejects.toThrow("Full Access");
+});
+
+test("the PC stays awake while an agent works or waits a few hours for a limit", async () => {
+	const { id, agent } = await start();
+	expect(awake).toEqual([true]);
+	agent.end({ type: "limit", resetsAt: Date.now() + 3 * 3_600_000 });
+	expect(awake).toEqual([true]);
+	await studio.stop(id);
+	expect(awake).toEqual([true, false]);
+	await say(id, "Go on", "send");
+	agents.at(-1)?.end({ type: "limit", resetsAt: Date.now() + 72 * 3_600_000 });
+	// Nobody wants it on for days.
+	expect(awake).toEqual([true, false, true, false]);
+	await studio.stop(id);
+	await studio.changeSettings({ keepAwake: false });
+	await say(id, "Go on", "send");
+	expect(awake).toHaveLength(4);
+});
+
+test("a run gets a Thread of its own, and a fresh one forgets what was before", async () => {
+	const { id: first } = await start();
+	const { projectId } = await thread(first);
+	const about = {
+		projectId,
+		title: "Bug hunt",
+		prompt: "Look for bugs",
+		isOn: true,
+		when: { type: "every" as const, minutes: 60 },
+		target: "fresh" as const,
+		threadId: null,
+		whenBusy: "wait" as const,
+		agent: "plain" as const,
+		model: "opus",
+		effort: "high" as const,
+		fast: false,
+		accessMode: "auto" as const,
+		check: "",
+	};
+	const { id } = await studio.saveSchedule(about);
+	await studio.runSchedule(id);
+	const own = async () =>
+		(await look((signal) => studio.overview(signal))).schedules[0];
+	const threadId = (await own())?.threadId ?? "";
+	expect(await thread(threadId)).toMatchObject({
+		title: "Bug hunt",
+		status: "working",
+	});
+	agents.at(-1)?.end({ type: "done" });
+	await settle();
+	expect(await own()).toMatchObject({ last: "done", runs: 1 });
+	const before = agents.length;
+	await studio.runSchedule(id);
+	expect(agents.length).toBe(before + 1);
+	expect(agents.at(-1)?.options.sessionId).toBeNull();
+	expect((await own())?.threadId).toBe(threadId);
+	await studio.deleteThread(threadId);
+	expect(await own()).toBeUndefined();
 });
 
 test("one Thread's agent writes to another, and hears when it's done", async () => {

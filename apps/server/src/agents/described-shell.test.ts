@@ -188,6 +188,8 @@ test("a command that takes long goes on in the background, and the agent hears h
 	const { shell, call, lists, reports } = await open();
 	const said = await call({ cmd: "slow", description: "Export the island" });
 	expect(said).toContain("goes on in the background");
+	// So the agent can stop it.
+	expect(said).toContain(`Its id is ${lists.at(-1)?.[0]?.id}`);
 	expect(lists.at(-1)).toMatchObject([
 		{ title: "Export the island", command: "slow" },
 	]);
@@ -209,7 +211,7 @@ test("the user can stop one, and it really ends", async () => {
 	const { shell, call, lists, reports } = await open();
 	await call({ cmd: "slow", description: "Bake the fur" });
 	shell.stopJob(lists.at(-1)?.[0]?.id ?? "");
-	expect(reports[0]).toContain("was stopped by the user");
+	expect(reports[0]).toContain("was stopped, by the user or by you");
 	expect(lists.at(-1)).toEqual([]);
 	expect(await call({ cmd: "pwd" })).toMatch(/"cancelled":\[\d+\]/);
 	await pause(300);
@@ -232,7 +234,8 @@ test("when fastsh ends, the agent hears that its commands ended too", async () =
 });
 
 test("an agent goes on when a session hangs, without losing what runs in the background", async () => {
-	const { shell, call, lists } = await open();
+	// Long enough for it to start again.
+	const { shell, call, lists } = await open({ holds: 800, patience: 100 });
 	const hang = { action: "read", cmd: "hang", timeout_ms: 50 };
 	expect(await call(hang, "session")).toContain("started again");
 	expect(await call({ cmd: "pwd" })).toContain('"cmd":"pwd"');
@@ -301,7 +304,7 @@ test("Codex's commands reach the app through the program in between", async () =
 	await until(() => lists.at(-1)?.length === 1);
 	link.stop(lists.at(-1)?.[0]?.id ?? "");
 	await until(() => reports.length === 1 && lists.at(-1)?.length === 0);
-	expect(reports[0]).toContain("“hang” was stopped by the user");
+	expect(reports[0]).toContain("“hang” was stopped");
 	// The program ends, and what it ran with it.
 	run(4, "hang");
 	await until(() => lists.at(-1)?.length === 1);

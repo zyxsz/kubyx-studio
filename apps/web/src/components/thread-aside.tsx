@@ -1,5 +1,6 @@
 import type {
 	GitFacts,
+	Job,
 	MachineFacts,
 	Thread,
 } from "@kubyx-studio/api/contract";
@@ -16,10 +17,7 @@ import { Icon, type IconShape } from "@kubyx-studio/ui/components/icon";
 import { Markdown } from "@kubyx-studio/ui/components/markdown";
 import { PixelIcon } from "@kubyx-studio/ui/components/pixel-icon";
 import { PixelMeter } from "@kubyx-studio/ui/components/pixel-meter";
-import {
-	AgentIcon,
-	ProviderIcon,
-} from "@kubyx-studio/ui/components/provider-icon";
+import { ProviderIcon } from "@kubyx-studio/ui/components/provider-icon";
 import { ScrollArea } from "@kubyx-studio/ui/components/scroll-area";
 import { StudioStatus } from "@kubyx-studio/ui/components/studio-status";
 import {
@@ -29,12 +27,15 @@ import {
 import { useElapsed } from "@kubyx-studio/ui/hooks/use-elapsed";
 import { formatDuration } from "@kubyx-studio/ui/lib/duration";
 import {
+	ArrowRightIcon,
 	AssetIcon,
 	BranchIcon,
 	CodeIcon,
+	DelegateIcon,
 	DesignIcon,
 	GoalIcon,
 	MoreIcon,
+	ScheduleIcon,
 	StopIcon,
 	StudioIcon,
 	UploadIcon,
@@ -46,6 +47,7 @@ import { cn } from "@kubyx-studio/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
+import { askForSettings } from "@/lib/background";
 import { PIECES, useDesigns } from "@/lib/designs";
 import { changeDraft, draftOf } from "@/lib/drafts";
 import { stateOf, useModels } from "@/lib/models-3d";
@@ -56,6 +58,7 @@ import {
 	useOverviewPart,
 } from "@/lib/overview";
 import { usePanelActions } from "@/lib/panel";
+import { formatNext } from "@/lib/schedules";
 import { useThreadStudio } from "@/lib/studios";
 import { marksOf, openStep } from "@/lib/trail";
 import { plansOf } from "@/lib/usage";
@@ -70,6 +73,7 @@ const parts = {
 	steps: "Steps",
 	agents: "Sub-agents",
 	jobs: "Background jobs",
+	schedules: "Scheduled tasks",
 	designs: "Designs",
 	models: "3D models",
 	studio: "Studio",
@@ -512,7 +516,15 @@ function Since({ at }: { at: number }) {
 /** The rest is a click away, in the side panel. */
 const MOST = 3;
 
-function More({ count, onClick }: { count: number; onClick: () => void }) {
+function More({
+	count,
+	onClick,
+	children = <>See all {count}</>,
+}: {
+	count: number;
+	onClick: () => void;
+	children?: React.ReactNode;
+}) {
 	return (
 		<button
 			type="button"
@@ -522,7 +534,7 @@ function More({ count, onClick }: { count: number; onClick: () => void }) {
 				focusRing,
 			)}
 		>
-			See all {count}
+			{children}
 		</button>
 	);
 }
@@ -530,17 +542,42 @@ function More({ count, onClick }: { count: number; onClick: () => void }) {
 function Agents({ thread }: { thread: Thread }) {
 	const { openDelegate, openView } = usePanelActions();
 	const children = useChildren(thread.id);
-	const urgency = (one: Thread) =>
-		one.status === "needs-you" ? 0 : isBusy(one) ? 1 : 2;
-	const sorted = children.toSorted((a, b) => urgency(a) - urgency(b));
-	useShown(thread.id, "agents", sorted.length > 0);
-	if (sorted.length === 0) return null;
+	const isActive = (one: Thread) => one.status === "needs-you" || isBusy(one);
+	// Whoever is done says nothing new, and would push the others out.
+	const sorted = children
+		.filter(isActive)
+		.toSorted(
+			(a, b) =>
+				Number(b.status === "needs-you") - Number(a.status === "needs-you"),
+		);
+	useShown(thread.id, "agents", children.length > 0);
+	if (children.length === 0) return null;
+	if (sorted.length === 0) {
+		return (
+			<Part>
+				<Row
+					icon={DelegateIcon}
+					onClick={() => openView("agents")}
+					aside={<Icon icon={ArrowRightIcon} size={13} />}
+				>
+					{children.length === 1
+						? "See the finished sub-agent"
+						: `See all ${children.length} finished sub-agents`}
+				</Row>
+			</Part>
+		);
+	}
+	const done = children.length - sorted.length;
 	return (
 		<Part
 			title="Sub-agents"
 			aside={
 				sorted.length > MOST ? (
-					<More count={sorted.length} onClick={() => openView("agents")} />
+					<More count={children.length} onClick={() => openView("agents")} />
+				) : done > 0 ? (
+					<More count={done} onClick={() => openView("agents")}>
+						{`See ${done} finished`}
+					</More>
 				) : (
 					sorted.length
 				)
@@ -569,32 +606,97 @@ function Agents({ thread }: { thread: Thread }) {
 					key={child.id}
 					title={child.title}
 					media={
-						child.status === "needs-you" || isBusy(child) ? (
-							<PixelIcon
-								name={
-									child.status === "needs-you"
-										? "needs-you"
-										: child.status === "working"
-											? "working"
-											: "waiting"
-								}
-							/>
-						) : (
-							<AgentIcon
-								provider={child.provider}
-								isKubyx={child.agent === "kubyx"}
-							/>
-						)
+						<PixelIcon
+							name={
+								child.status === "needs-you"
+									? "needs-you"
+									: child.status === "working"
+										? "working"
+										: "waiting"
+							}
+						/>
 					}
 					aside={<Since at={child.statusSince} />}
 					onClick={() => openDelegate(child.id)}
 				>
-					<span className={cn(!isBusy(child) && "text-muted-foreground")}>
-						{child.title}
-					</span>
+					{child.title}
 				</Row>
 			))}
 		</Part>
+	);
+}
+
+/** What runs in the background. The command is always there, and a click shows all of it. */
+function JobRow({
+	job: { id, title, command, share, startedAt },
+	onStop,
+}: {
+	job: Job;
+	onStop: () => void;
+}) {
+	const [isOpen, setIsOpen] = React.useState(false);
+	const said = command?.trim();
+	const isSame = said === title;
+	return (
+		<div className="flex items-start">
+			<button
+				type="button"
+				aria-expanded={isOpen}
+				aria-controls={isOpen ? `job-${id}` : undefined}
+				disabled={!said}
+				onClick={() => setIsOpen(!isOpen)}
+				className={cn(
+					"text-2sm enabled:hover:bg-hover flex min-w-0 flex-1 gap-2.5 rounded-[9px] px-2.5 py-1.5 text-left transition-colors duration-100 enabled:cursor-pointer",
+					focusRing,
+				)}
+			>
+				<span className="grid h-5 w-4 shrink-0 place-items-center">
+					<PixelIcon name="working" />
+				</span>
+				<span className="min-w-0 flex-1">
+					<span className="flex min-w-0 items-baseline gap-2">
+						<span
+							className={cn(
+								"min-w-0 flex-1",
+								isOpen ? "[overflow-wrap:anywhere]" : "truncate",
+								isSame && "font-mono text-xs",
+							)}
+						>
+							{title}
+						</span>
+						<span className="text-soft shrink-0 text-xs tabular-nums">
+							{typeof share === "number" ? (
+								`${Math.round(share * 100)}%`
+							) : (
+								<Since at={startedAt} />
+							)}
+						</span>
+					</span>
+					{said && !isSame && (
+						<code
+							id={`job-${id}`}
+							className={cn(
+								"text-soft block pt-0.5 font-mono text-xs",
+								isOpen
+									? "max-h-48 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap"
+									: "truncate",
+							)}
+						>
+							{isOpen ? said : said.replace(/\s+/g, " ")}
+						</code>
+					)}
+				</span>
+			</button>
+			<Button
+				variant="ghost"
+				size="icon"
+				aria-label="Stop this job"
+				title="Stop this job"
+				onClick={onStop}
+			>
+				<Icon icon={StopIcon} size={14} />
+			</Button>
+		</div>
 	);
 }
 
@@ -605,35 +707,61 @@ function Jobs({ thread }: { thread: Thread }) {
 	if (jobs.length === 0) return null;
 	return (
 		<Part title="In the background">
-			{jobs.map(({ id, title, command, share, startedAt }) => (
-				<div key={id} className="flex items-center">
-					<Row
-						media={<PixelIcon name="working" />}
-						title={command}
-						aside={
-							typeof share === "number" ? (
-								`${Math.round(share * 100)}%`
-							) : (
-								<Since at={startedAt} />
-							)
-						}
-					>
-						{title}
-					</Row>
-					<Button
-						variant="ghost"
-						size="icon"
-						aria-label="Stop this job"
-						title="Stop this job"
-						onClick={() =>
-							void attempt(
-								api.thread.stopJob.mutate({ id: thread.id, jobId: id }),
-							)
-						}
-					>
-						<Icon icon={StopIcon} size={14} />
-					</Button>
-				</div>
+			{jobs.map((job) => (
+				<JobRow
+					key={job.id}
+					job={job}
+					onStop={() =>
+						void attempt(
+							api.thread.stopJob.mutate({ id: thread.id, jobId: job.id }),
+						)
+					}
+				/>
+			))}
+		</Part>
+	);
+}
+
+/** What comes back to this Thread by itself, or was set up in it. */
+function Scheduled({ thread }: { thread: Thread }) {
+	const all = useOverviewPart(({ schedules }) => schedules);
+	const own = all
+		.filter(
+			({ threadId, madeBy, isOn }) =>
+				isOn && (threadId === thread.id || madeBy?.threadId === thread.id),
+		)
+		.toSorted((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0));
+	if (own.length === 0) return null;
+	const open = () => askForSettings("schedules");
+	return (
+		<Part
+			title="Scheduled"
+			aside={
+				own.length > MOST ? (
+					<More count={own.length} onClick={open} />
+				) : (
+					own.length
+				)
+			}
+		>
+			{own.slice(0, MOST).map(({ id, title, prompt, when, nextAt, last }) => (
+				<Row
+					key={id}
+					icon={ScheduleIcon}
+					title={prompt}
+					onClick={open}
+					aside={
+						last === "running"
+							? "Runs now"
+							: last === "waiting"
+								? "Waits"
+								: nextAt
+									? formatNext(nextAt)
+									: when.type === "request" && "Listens"
+					}
+				>
+					{title}
+				</Row>
 			))}
 		</Part>
 	);
@@ -877,6 +1005,7 @@ export function ThreadAside({ thread }: { thread: Thread }) {
 					{has("steps") && <Steps thread={thread} />}
 					{has("agents") && <Agents thread={thread} />}
 					{has("jobs") && <Jobs thread={thread} />}
+					{has("schedules") && <Scheduled thread={thread} />}
 					{has("designs") && <Designs thread={thread} />}
 					{has("models") && <Models thread={thread} />}
 					{has("studio") && <Studio thread={thread} />}

@@ -9,17 +9,18 @@ import { useOverview, useThreads } from "./overview";
 // The app's own window does what's chosen beside the clock, also while nobody sees it.
 
 /** Settings are part of the app behind other pages, so they may have to wait until that's there. */
-let wantsSettings: "any" | "images" | null = null;
+type Asked = "images" | "schedules";
+let wantsSettings: "any" | Asked | null = null;
 const SETTINGS = "kubyx-settings";
 
 /** Opens the settings from anywhere in the app, at one of their pages. */
-export function askForSettings(page: "any" | "images") {
+export function askForSettings(page: "any" | Asked) {
 	wantsSettings = page;
 	window.dispatchEvent(new Event(SETTINGS));
 }
 
 /** Opens the settings when something else asked for them, such as the menu beside the clock. */
-export function useAskedSettings(open: (page?: "images") => void) {
+export function useAskedSettings(open: (page?: Asked) => void) {
 	const ask = React.useEffectEvent(() => {
 		if (!wantsSettings) return;
 		const page = wantsSettings;

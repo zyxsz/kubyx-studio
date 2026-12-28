@@ -32,6 +32,7 @@ import {
 	InfoIcon,
 	PlayIcon,
 	PluginIcon,
+	ScheduleIcon,
 	StudioIcon,
 	TerminalIcon,
 	UnreadIcon,
@@ -56,12 +57,14 @@ import { InfoSettings } from "./info-settings";
 import { McpSettings } from "./mcp-settings";
 import { ModelPicker } from "./preference-pickers";
 import { RobloxSettings } from "./roblox-settings";
+import { ScheduleSettings } from "./schedule-settings";
 import { changeSettings as change } from "./settings-parts";
 
 export type SettingsPage =
 	| "look"
 	| "models"
 	| "threads"
+	| "schedules"
 	| "fastsh"
 	| "3d"
 	| "images"
@@ -88,6 +91,12 @@ const pages: RailSection<SettingsPage>[] = [
 		label: "Threads",
 		about: "What happens around a conversation.",
 		icon: UnreadIcon,
+	},
+	{
+		value: "schedules",
+		label: "Scheduled tasks",
+		about: "Prompts that agents work on by themselves, at their time.",
+		icon: ScheduleIcon,
 	},
 	{
 		value: "fastsh",
@@ -483,6 +492,16 @@ function ThreadSettings() {
 				</SettingRow>
 				<OpenWithWindows />
 				<SettingRow
+					title="Keep the PC awake"
+					detail="It doesn’t fall asleep while an agent works, or waits for a limit that resets in the next 6 hours. The screen may still turn off."
+				>
+					<Switch
+						aria-label="Keep the PC awake"
+						checked={settings.keepAwake}
+						onCheckedChange={(keepAwake) => change({ keepAwake })}
+					/>
+				</SettingRow>
+				<SettingRow
 					title="Continue after quitting"
 					detail="Agents that were working when the app ended go on when you open it again."
 				>
@@ -637,6 +656,9 @@ export function SettingsDialog({
 			{page === "look" && <LookSettings />}
 			{page === "models" && <ModelSettings />}
 			{page === "threads" && <ThreadSettings />}
+			{page === "schedules" && (
+				<ScheduleSettings onClose={() => onOpenChange(false)} />
+			)}
 			{page === "fastsh" && <FastshSettings />}
 			{page === "3d" && <BlenderSettings />}
 			{page === "images" && <ImageSettings />}

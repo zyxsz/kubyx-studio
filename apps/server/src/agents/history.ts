@@ -121,6 +121,12 @@ function toCall(action: StepAction): {
 				input: action.about,
 				output: action.text,
 			};
+		case "schedule":
+			return {
+				name: `schedule_${action.tool}`,
+				input: action.about,
+				output: action.text,
+			};
 		case "limits":
 			return { name: "usage_limits", input: "", output: action.text };
 		case "skill":

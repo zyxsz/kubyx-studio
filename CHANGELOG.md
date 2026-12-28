@@ -2,6 +2,15 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.7
+
+- **Scheduled tasks**: agents work by themselves at a time of day, again and again, once, or when another program sends a request. Each run gets a new Thread, or they all go on in one. Set them up in the settings, or just ask an agent, such as “come back when the limit for pictures resets”. The app has to be open for it, and the PC awake.
+- **A command can decide first** whether a scheduled task runs, so nothing of your limits is used when there's nothing to do.
+- **Your PC stays awake** while an agent works, or waits for a limit that resets in the next 6 hours. You can turn that off in the settings, under Threads.
+- **The details beside a Thread** are a little wider, show the command of each background job, and all of it with a click. Finished sub-agents no longer take the place of those that work: one line leads to them.
+- Agents can stop a command they started in the background.
+- Agents know that Studio goes to sleep when nobody uses it, so they don't leave work running in it that then stands still.
+
 ## 0.2.6
 
 - **Nano Banana 3 with your own Google key**: put a key from Google AI Studio into the settings, under Images. It costs about 3 cents a picture, makes transparent backgrounds and up to 8K, and doesn't have Antigravity's limit. The key's project needs billing. A spending limit, $10 at first, stops it at 90 % until you reset it in the settings.

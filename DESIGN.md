@@ -38,7 +38,7 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 ## Constraints
 
 - Windows desktop only, dark only in v1.
-- Designed at 1440 px wide. Smallest window: 960 x 640. Below 1200 px, the side panel covers the Thread. The details beside a Thread need 1170 px with the sidebar, and 906 without it.
+- Designed at 1440 px wide. Smallest window: 960 x 640. Below 1200 px, the side panel covers the Thread. The details beside a Thread are 304 px wide, and need 1210 px with the sidebar, or 946 without it.
 - Readable text keeps at least 4.5:1 contrast. Status never relies on color alone. Everything works from the keyboard.
 - Motion is 100 to 200 ms, or a soft spring of about 380 ms when something changes size or place. It's built with Motion (motion.dev), except inside the conversation, which has its own engine in `conversation-motion.ts`. The three pixel icons loop slowly: the comet circles, a ripple crosses the triangle and then rests, and the hourglass sand falls and flips. With Windows animations off, only fades remain and the pixel icons hold still.
 - Interface icons: things (pages, tool steps, states, files) have the app's own two-tone icons (`duo-icons.ts`, and larger ones for the rail in `rail-icon.tsx`). Controls such as arrows, close and copy are HugeIcons, and agent activity stays pixelated. An icon moves once when you point at the button or tool call it's in, always finishes, and never moves by itself in a conversation. In the rail: Those move once when the app opens and once when you point at them, always finish, and stay still on the page you're on.
@@ -202,3 +202,5 @@ Never like: boxy or blocky interfaces, or a copy of the reference app.
 - 2026-12-27: Small pictures of 3D models are never drawn in the app's own window. The hidden browser does it, for what's in view first.
 - 2026-12-27: A right click on 3D in the rail marks all models that wait for the user as done. Nothing is approved, comments stay, and no agent is told. The user's request.
 - 2026-12-27: Gemini looks and works like Claude and Codex everywhere: its own sign, its models in the picker, its limits in the sidebar, the tray and the details. The interface says Gemini, and Antigravity only where the user has to sign in or install it. The user's request.
+- 2026-12-27: The details show only sub-agents that work or need the user. Finished ones are one line that leads to all of them. A background job shows its command below its name, and all of it with a click. They're 304 px wide instead of 264. The user's request.
+- 2026-12-27: Scheduled tasks are a page of the settings, by Project, and in the details of the Thread they belong to. One opens in place of the list, with Save always in view. A run begins with an outlined message that has the task's name, like one from another agent, because the user didn't write it just then.

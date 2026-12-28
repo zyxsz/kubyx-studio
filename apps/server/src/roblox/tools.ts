@@ -207,6 +207,7 @@ ${describePlaces(host.places())}`,
 - \`edit\` is the place itself. Changes stay until they're undone, and every run can be undone as one step. Save with studio_save.
 - \`server\` and \`client\` only exist while the game plays, and are gone after it.
 - Don't wait in loops for something to happen: use studio_playtest with \`wait\`, or \`background\` for long work. You then end your turn and get the result as a message.
+- A Studio nobody uses goes to sleep, and everything in it stands still. So what a script leaves running after it returned, such as with task.spawn or task.delay, isn't finished. Do the work inside of the script and return at its end. With \`background\`, Studio stays awake until then, for up to 900 \`seconds\`.
 - Never require the game's own data or save modules from here. That loads a second copy, which can overwrite a player's save.`,
 			input: {
 				place,

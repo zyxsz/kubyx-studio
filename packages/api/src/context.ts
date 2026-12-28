@@ -48,7 +48,9 @@ import type {
 	RojoAction,
 	SaveModelGroup,
 	SavePlan,
+	SaveSchedule,
 	SaveWorkflow,
+	ScheduleRequest,
 	Send,
 	Settings,
 	SignInEvent,
@@ -138,6 +140,17 @@ export type Studio = {
 	threadTools(id: string): Promise<ToolGroup[]>;
 	stop(id: string): Promise<void>;
 	stopJob(id: string, jobId: string): Promise<void>;
+	/** Something an agent does by itself, later or again and again. */
+	saveSchedule(input: SaveSchedule): Promise<{ id: string }>;
+	/** Turned on again, it counts from now. */
+	switchSchedule(id: string, isOn: boolean): Promise<void>;
+	/** Its Threads stay. */
+	deleteSchedule(id: string): Promise<void>;
+	runSchedule(id: string): Promise<void>;
+	/** The address requests go to changes, and the old one stops working. */
+	renewRequestAddress(id: string): Promise<void>;
+	/** The last requests that came in, the newest first. */
+	scheduleRequests(id: string): ScheduleRequest[];
 	/** Summarizes the older messages, so there's room for more. */
 	shorten(id: string): Promise<void>;
 	answer(id: string, approvalId: string, answer: Answer): Promise<void>;

@@ -100,7 +100,7 @@ export function describeItem(item: Item, most = LONGEST): string | null {
 	const at = clock(new Date(item.at));
 	switch (item.kind) {
 		case "user":
-			return `${item.fromAgent ? "Agent" : "User"} ${at}: ${cut(item.text, most)}${item.images.length > 0 ? ` [${item.images.length} pictures]` : ""}`;
+			return `${item.fromSchedule ? "Scheduled task" : item.fromAgent ? "Agent" : "User"} ${at}: ${cut(item.text, most)}${item.images.length > 0 ? ` [${item.images.length} pictures]` : ""}`;
 		case "agent":
 			return `Its agent ${at}: ${cut(item.text, most)}`;
 		case "step":

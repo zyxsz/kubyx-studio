@@ -521,6 +521,14 @@ export const ShortenIcon: DuoShape = {
 export const QueuedIcon: DuoShape = {
 	duo: [tone(DISC), inkLine("M12 6.75V12l3.5 2.25", 2.4, moves("turn-360"))],
 };
+/** A calendar with a clock: something that happens by itself, later. */
+export const ScheduleIcon: DuoShape = {
+	duo: [
+		tone(box(2.75, 4, 18.5, 17.5, 4.5)),
+		inkLine("M7.75 2.5v3.25M16.25 2.5v3.25", 2.4, moves("drop", "12px 4px")),
+		inkLine("M12 10v3.75l2.5 1.5", 2.2),
+	],
+};
 export const LockIcon: DuoShape = {
 	duo: [
 		tone(box(3.75, 10, 16.5, 12, 4)),

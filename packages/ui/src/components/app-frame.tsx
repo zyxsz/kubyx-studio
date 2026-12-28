@@ -15,8 +15,8 @@ const HEADER_END = { controls: 218, panel: 10 };
  * Thread always keeps enough room. Everything else is in pixels.
  */
 const PANEL = { min: 360, normal: 0.34, thread: 440, sidebar: 264, rail: 72 };
-/** As wide as the sidebar. */
-const ASIDE = 264;
+/** A little wider than the sidebar, so a command or a title fits. */
+const ASIDE = 304;
 /** With less, the buttons of the message box don't fit beside each other. */
 const ASIDE_THREAD = 560;
 /** The narrowest window that has room for it beside the Thread. */

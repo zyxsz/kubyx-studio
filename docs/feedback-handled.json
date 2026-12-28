@@ -288,5 +288,15 @@
 		"done": "Since 0.2.3 a Studio never sleeps while it asks something or shares the keyboard with another one, lets go of it first, and studio_close closes one.",
 		"version": "0.2.3",
 		"count": 1
+	},
+	"288ff0d6-26cc-4718-a694-bce03f3ded1c": {
+		"done": "A command that moves to the background says its id, and stop_background ends it, or lists what runs. What it printed so far isn't shown, because fastsh only answers at the end.",
+		"version": "0.2.7",
+		"count": 1
+	},
+	"2dbebf10-28b7-481b-a119-3876c51c56dc": {
+		"done": "studio_run says that an unused Studio sleeps and work left running in it stands still, and that background keeps it awake.",
+		"version": "0.2.7",
+		"count": 1
 	}
 }

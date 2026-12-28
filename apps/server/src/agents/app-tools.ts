@@ -14,8 +14,10 @@ import {
 	type PictureTool,
 	pageTools,
 	pictureTools,
+	type ScheduleTool,
 	type StepAction,
 	type StudioTool,
+	scheduleTools,
 	studioTools,
 	type ThreadTool,
 	threadTools,
@@ -93,6 +95,15 @@ export function toAppAction(
 			about: text(input.title) || text(input.search) || text(input.find),
 			...(text(input.thread) && { threadId: text(input.thread) }),
 			...(text(input.message) && { text: text(input.message) }),
+		};
+	}
+	const schedule = name.replace(/^schedule_/, "") as ScheduleTool;
+	if (name.startsWith("schedule_") && scheduleTools.includes(schedule)) {
+		return {
+			type: "schedule",
+			tool: schedule,
+			about: text(input.title),
+			...(text(input.prompt) && { text: text(input.prompt) }),
 		};
 	}
 	if (name === "usage_limits") return { type: "limits" };
@@ -553,6 +564,9 @@ export function withAppResult(action: StepAction, output: string): StepAction {
 	if (action.type === "issue") return withIssues(action, output);
 	if (action.type === "workflow") return withWorkflow(action, output);
 	if (action.type === "limits") {
+		return { ...action, text: output.slice(0, MAX_OUTPUT) };
+	}
+	if (action.type === "schedule") {
 		return { ...action, text: output.slice(0, MAX_OUTPUT) };
 	}
 	if (action.type === "thread") return withThread(action, output);

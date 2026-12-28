@@ -568,6 +568,28 @@ export const appRouter = router({
 			.input(inputs.id)
 			.query(({ ctx, input }) => ctx.studio.machineFacts(input.id)),
 	}),
+	schedule: router({
+		save: publicProcedure
+			.input(inputs.saveSchedule)
+			.mutation(({ ctx, input }) => ctx.studio.saveSchedule(input)),
+		switch: publicProcedure
+			.input(inputs.switchSchedule)
+			.mutation(({ ctx, input }) =>
+				ctx.studio.switchSchedule(input.id, input.isOn),
+			),
+		delete: publicProcedure
+			.input(inputs.id)
+			.mutation(({ ctx, input }) => ctx.studio.deleteSchedule(input.id)),
+		run: publicProcedure
+			.input(inputs.id)
+			.mutation(({ ctx, input }) => ctx.studio.runSchedule(input.id)),
+		renewAddress: publicProcedure
+			.input(inputs.id)
+			.mutation(({ ctx, input }) => ctx.studio.renewRequestAddress(input.id)),
+		requests: publicProcedure
+			.input(inputs.id)
+			.query(({ ctx, input }) => ctx.studio.scheduleRequests(input.id)),
+	}),
 	settings: router({
 		about: publicProcedure.query(({ ctx }) => ctx.studio.aboutApp()),
 		checkProviders: publicProcedure.mutation(({ ctx }) =>
