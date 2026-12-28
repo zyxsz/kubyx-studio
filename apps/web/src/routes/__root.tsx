@@ -19,6 +19,7 @@ import {
 	openLinksOutside,
 	windowActions,
 } from "@/lib/desktop";
+import { SoundsProvider } from "@/lib/game-sounds";
 import { MemoryProvider } from "@/lib/memory";
 import { ModelsProvider } from "@/lib/models-3d";
 import { OverviewProvider } from "@/lib/overview";
@@ -35,6 +36,7 @@ const pages = {
 	issues: "issues",
 	designs: "designs",
 	"3d": "3d",
+	sounds: "sounds",
 	places: "places",
 	playtests: "playtests",
 	studios: "studios",
@@ -78,22 +80,24 @@ function Root() {
 							<MemoryProvider>
 								<WorkflowsProvider>
 									<ModelsProvider>
-										<Welcome>
-											<NewProjectPage isOpen={first === "new"}>
-												<Shell
-													threadId={threadId ?? null}
-													page={page}
-													placeId={placeId}
-													playtestId={playtestId}
-													issueId={issueId}
-													planId={planId}
-													designId={designId}
-													modelId={modelId}
-													groupId={groupId}
-													workflowId={workflowId}
-												/>
-											</NewProjectPage>
-										</Welcome>
+										<SoundsProvider>
+											<Welcome>
+												<NewProjectPage isOpen={first === "new"}>
+													<Shell
+														threadId={threadId ?? null}
+														page={page}
+														placeId={placeId}
+														playtestId={playtestId}
+														issueId={issueId}
+														planId={planId}
+														designId={designId}
+														modelId={modelId}
+														groupId={groupId}
+														workflowId={workflowId}
+													/>
+												</NewProjectPage>
+											</Welcome>
+										</SoundsProvider>
 									</ModelsProvider>
 								</WorkflowsProvider>
 							</MemoryProvider>

@@ -33,6 +33,7 @@ import {
 	PlayIcon,
 	PluginIcon,
 	ScheduleIcon,
+	SoundIcon,
 	StudioIcon,
 	TerminalIcon,
 	UnreadIcon,
@@ -59,6 +60,7 @@ import { ModelPicker } from "./preference-pickers";
 import { RobloxSettings } from "./roblox-settings";
 import { ScheduleSettings } from "./schedule-settings";
 import { changeSettings as change } from "./settings-parts";
+import { SoundSettings } from "./sound-settings";
 
 export type SettingsPage =
 	| "look"
@@ -68,6 +70,7 @@ export type SettingsPage =
 	| "fastsh"
 	| "3d"
 	| "images"
+	| "sounds"
 	| "mcp"
 	| "roblox"
 	| "feedback"
@@ -117,6 +120,13 @@ const pages: RailSection<SettingsPage>[] = [
 		about:
 			"What makes pictures for agents: Codex or Antigravity on your plan, or Nano Banana 3 and others with a key of your own.",
 		icon: ImageIcon,
+	},
+	{
+		value: "sounds",
+		label: "Sounds",
+		about:
+			"What makes sound effects and music for agents: Codex on your plan, or ElevenLabs with a key of your own.",
+		icon: SoundIcon,
 	},
 	{
 		value: "mcp",
@@ -662,6 +672,7 @@ export function SettingsDialog({
 			{page === "fastsh" && <FastshSettings />}
 			{page === "3d" && <BlenderSettings />}
 			{page === "images" && <ImageSettings />}
+			{page === "sounds" && <SoundSettings />}
 			{page === "mcp" && <McpSettings />}
 			{page === "roblox" && <RobloxSettings />}
 			{page === "feedback" && <FeedbackSettings />}

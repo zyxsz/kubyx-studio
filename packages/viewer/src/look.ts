@@ -70,6 +70,13 @@ Object.assign(window, {
 	kubyx: {
 		shoot,
 		stage,
+		moments: async (url: string, kind: LookShot["kind"], clip: string) => {
+			if (shown !== url) {
+				await stage.load(url, { kind, clips: [] });
+				shown = url;
+			}
+			return stage.momentsOf(clip);
+		},
 		pack: (url: string, loops: Record<string, boolean>) =>
 			pack(url, "./draco/", loops),
 	},

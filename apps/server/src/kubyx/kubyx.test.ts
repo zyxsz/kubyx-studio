@@ -39,7 +39,7 @@ test("every skill a prompt names can be loaded, and the other way round", async 
 
 test("skills only name tools and skills that exist", () => {
 	const known =
-		/^(studio_(look|run|picture|playtest|entry|more|save|show|publish|close|upload|pull|copy|setup)|issue_\w+|memory_\w+|design_(list|guide|kit|look|pictures|comments)|model_(list|way|publish|start|progress|show|look|review|comments|groups|paces)|blender_run|page_(check|show)|browser_(open|look|act|run)|delegate|message_delegate|change_delegate|thread_(list|read|send|start|change)|schedule_(list|set|run|remove)|stop_background|usage_limits|notify_user|user_playtest|goal|show_beside|work_alone|image_(generate|models|choose|costs)|kubyx_skill)$/;
+		/^(studio_(look|run|picture|playtest|entry|more|save|show|publish|close|upload|pull|copy|setup)|issue_\w+|memory_\w+|design_(list|guide|kit|look|pictures|comments)|model_(list|way|publish|start|progress|show|look|review|comments|groups|paces)|blender_run|page_(check|show)|browser_(open|look|act|run)|delegate|message_delegate|change_delegate|thread_(list|read|send|start|change)|schedule_(list|set|run|remove)|stop_background|usage_limits|notify_user|user_playtest|goal|show_beside|work_alone|image_(generate|models|choose|costs)|sound_(create|generate|music|review|sync|show|list|publish)|kubyx_skill)$/;
 	const texts = Object.values(kubyxSkills).flatMap((skill) => [
 		skill.text,
 		...("ways" in skill ? Object.values(skill.ways) : []),
@@ -47,9 +47,14 @@ test("skills only name tools and skills that exist", () => {
 	for (const text of texts) {
 		for (const [, name = ""] of text.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)) {
 			if (
-				!["blocked_by", "keep_playing", "execute_luau", "save_to"].includes(
-					name,
-				)
+				![
+					"blocked_by",
+					"keep_playing",
+					"execute_luau",
+					"save_to",
+					"add_to",
+					"fit_to",
+				].includes(name)
 			)
 				expect(name).toMatch(known);
 		}

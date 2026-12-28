@@ -7,7 +7,7 @@ import type {
 } from "@kubyx-studio/api/contract";
 import { z } from "zod";
 import { type AgentTool, defineTool, type ToolResult } from "../agents/agent";
-import { EDIT_POINT, lookLuau, quote, withPrints } from "./luau";
+import { EDIT_POINT, lookLuau, onlyReads, quote, withPrints } from "./luau";
 import { cut } from "./output";
 import { markPlayed } from "./played";
 import {
@@ -64,6 +64,11 @@ export type StudioHost = {
 	reopen(
 		place: string | undefined,
 		isDiscarding: boolean,
+	): Promise<string | null>;
+	/** Says so when Studio would play other scripts than the Project's files. */
+	aboutOldScripts(
+		place: string | undefined,
+		studio: OpenStudio,
 	): Promise<string | null>;
 	/** Closes the Studio of a place, and gives back its name. */
 	close(place: string | undefined, isDiscarding: boolean): Promise<string>;
@@ -251,13 +256,14 @@ ${describePlaces(host.places())}`,
 					? `local args = game:GetService("HttpService"):JSONDecode(${quote(JSON.stringify(args))}) ${source}`
 					: source;
 				await mayChange("run", code);
+				const isChange = where === "edit" && !onlyReads(code);
 				const run = () =>
 					host.use(
 						wanted,
 						async (studio) => {
 							if (where !== "edit") await studio.play(true);
 							// Before it runs, because code that fails or takes too long may have changed something too.
-							else studio.markUnsaved(true);
+							else if (isChange) studio.markUnsaved(true);
 							const answer = await studio.call(
 								"execute_luau",
 								{
@@ -266,7 +272,7 @@ ${describePlaces(host.places())}`,
 										server: "Server",
 										client: "Client",
 									}[where],
-									code: withPrints(code, where === "edit" ? EDIT_POINT : ""),
+									code: withPrints(code, isChange ? EDIT_POINT : ""),
 									timeout: seconds,
 								},
 								(seconds + 10) * 1000,
@@ -300,7 +306,7 @@ Plan the whole test in one call. Scripts are checked before Play. It stops at th
 Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"}, {"do":"wait","until":"game.Players.LocalPlayer.PlayerGui.Shop.Enabled"}, {"do":"picture"}, {"do":"click","on":"Buy"}, {"do":"run","on":"server","code":"return game.Players:GetPlayers()[1].leaderstats.Coins.Value"}`,
 			input: {
 				place,
-				about: z.string().max(100).describe("What you test, in a few words."),
+				about: z.string().max(200).describe("What you test, in a few words."),
 				steps: z
 					.array(stepInput)
 					.max(60)
@@ -374,6 +380,10 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				const played = host.use(wanted, async (studio) => {
 					const wayIn = skip_entry ? null : await host.wayIn(studio.name);
 					const wasPlaying = studio.isPlaying;
+					const old =
+						wasPlaying && !restart
+							? null
+							: await host.aboutOldScripts(wanted, studio);
 					const { isOk, lines, output, pictures, took, results, notIn } =
 						await playtest(studio, {
 							steps,
@@ -425,6 +435,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 											? "The game runs."
 											: "The game is stopped."
 										: "All steps ran. Whether that's good depends on what came back:",
+								old,
 								lines.join("\n"),
 								output,
 								took && `Took ${took}.`,

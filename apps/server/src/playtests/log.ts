@@ -82,16 +82,24 @@ const isPlayerLog = (name: string) =>
 /** A game that's older than this when the app starts is over. */
 const RECENT = 5 * 60_000;
 
-/** Follows the newest log of the Roblox player, for as long as the app runs. */
+/** Every launch leaves a log or two behind, and only the last ones can still grow. */
+const FOLLOWED = 10;
+
+type Log = { name: string; offset: number; rest: string };
+
+/**
+ * Follows the logs of the Roblox player, for as long as the app runs. The newest one alone isn't enough: Roblox waits in
+ * the tray, and playing starts a second one that writes a small log of its own, hands the game to the first, and closes.
+ */
 export function followLog(
 	folder: string,
 	onEvent: (event: LogEvent, clientVersion: string) => void,
 	every = 1000,
 ) {
-	let current: { name: string; offset: number; rest: string } | undefined;
-	let isFirst = true;
+	let logs: Log[] | undefined;
+	const seen = new Set<string>();
 	let isLooking = false;
-	const readOn = async (log: NonNullable<typeof current>) => {
+	const readOn = async (log: Log) => {
 		const added = await readFrom(join(folder, log.name), log.offset);
 		log.offset += added.length;
 		const lines = (log.rest + added.toString("utf8")).split("\n");
@@ -101,29 +109,41 @@ export function followLog(
 			if (event) onEvent(event, clientOf(log.name));
 		}
 	};
+	/** What's there when the app starts is over, except for the log that was written last. */
+	const begin = async (names: string[]) => {
+		const found = await Promise.all(
+			names.slice(-FOLLOWED).map(async (name) => {
+				const { mtimeMs, size } = await stat(join(folder, name));
+				return { name, mtimeMs, size };
+			}),
+		);
+		const last = Math.max(...found.map(({ mtimeMs }) => mtimeMs));
+		const isRecent = Date.now() - last <= RECENT;
+		return found.map(({ name, mtimeMs, size }) => ({
+			name,
+			offset: isRecent && mtimeMs === last ? 0 : size,
+			rest: "",
+		}));
+	};
 	const look = async () => {
 		if (isLooking) return;
 		isLooking = true;
 		try {
 			// The name begins with the version, and then the time it was started.
-			const newest = (await readdir(folder))
+			const names = (await readdir(folder))
 				.filter(isPlayerLog)
-				.sort((a, b) => startOf(a).localeCompare(startOf(b)))
-				.at(-1);
-			if (!newest) return;
-			const path = join(folder, newest);
-			if (current?.name !== newest) {
-				// When Roblox closes, a new one starts in the tray right away. The end is still in the old log.
-				if (current) await readOn(current).catch(() => {});
-				const { mtimeMs, size } = await stat(path);
-				const isOver = isFirst && Date.now() - mtimeMs > RECENT;
-				current = { name: newest, offset: isOver ? size : 0, rest: "" };
-			}
-			await readOn(current);
+				.sort((a, b) => startOf(a).localeCompare(startOf(b)));
+			const added = names.filter((name) => !seen.has(name));
+			logs = logs
+				? [...logs, ...added.map((name) => ({ name, offset: 0, rest: "" }))]
+				: await begin(names);
+			for (const name of added) seen.add(name);
+			// The oldest first: when Roblox closes, a new one starts in the tray right away.
+			for (const log of logs) await readOn(log).catch(() => {});
+			logs = logs.slice(-FOLLOWED);
 		} catch {
 			// Roblox isn't installed, or it just removed an old log.
 		} finally {
-			isFirst = false;
 			isLooking = false;
 		}
 	};

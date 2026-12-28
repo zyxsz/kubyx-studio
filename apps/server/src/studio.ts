@@ -165,8 +165,10 @@ import {
 	type SchedulesHost,
 } from "./schedules/schedules";
 import { type ScheduleHost, scheduleTools } from "./schedules/tools";
-import { ProjectFolders } from "./shared/folders";
+import { FOLDER, ProjectFolders } from "./shared/folders";
 import { issueSection, memorySection, robloxSection } from "./shared/sections";
+import type { SoundRoom } from "./sounds/room";
+import { playedBy, type SoundHost, soundTools } from "./sounds/tools";
 import { newId, type SavedThread, type Store } from "./store";
 import { type ThreadsHost, threadTools } from "./threads/tools";
 import {
@@ -517,6 +519,7 @@ export class KubyxStudio implements Studio {
 	#room: DesignRoom | undefined;
 	readonly #designUse = new Map<string, Promise<DesignUse>>();
 	#modelRoom: ModelRoom | undefined;
+	#soundRoom: SoundRoom | undefined;
 	readonly #browser = new BrowserLink();
 	/** Commands that agents run in the background, by their Thread and by who runs them. */
 	readonly #jobs = new Map<
@@ -560,6 +563,10 @@ export class KubyxStudio implements Studio {
 		pages?: PageRoom,
 		blenderMcp?: BlenderMcp,
 		antigravity?: Antigravity,
+		openSounds?: (host: {
+			changed: () => void;
+			projects: () => Project[];
+		}) => Promise<SoundRoom>,
 	) {
 		const studio = new KubyxStudio(
 			store,
@@ -598,6 +605,10 @@ export class KubyxStudio implements Studio {
 					(isBusy(thread) || thread.status === "waiting")
 				);
 			},
+		});
+		studio.#soundRoom = await openSounds?.({
+			changed: () => studio.#changed.request(),
+			projects: () => studio.#projects,
 		});
 		studio.#images = await Images.open(
 			store,
@@ -709,6 +720,7 @@ export class KubyxStudio implements Studio {
 		await Promise.all([
 			this.#room?.close(),
 			this.#modelRoom?.close(),
+			this.#soundRoom?.close(),
 			this.pages?.close(),
 		]);
 	}
@@ -773,12 +785,14 @@ export class KubyxStudio implements Studio {
 			robloxKey: this.#roblox?.key ?? null,
 			openRouter: this.#images.key,
 			googleKey: this.#images.googleKey,
+			elevenLabs: this.#soundRoom?.key ?? null,
 			playtests: this.#playtests
 				.list()
 				.filter((playtest) => !this.#isRemoved(playtest)),
 			workRevision: this.#issues.revision,
 			designRevision: this.#room?.designs.revision ?? 0,
 			modelRevision: this.#modelRoom?.models.revision ?? 0,
+			soundRevision: this.#soundRoom?.sounds.revision ?? 0,
 			workflowRevision: this.#workflows.revision,
 		};
 	}
@@ -1023,6 +1037,12 @@ export class KubyxStudio implements Studio {
 						sources.flatMap(({ image }) => image ?? []),
 					)
 				).map(({ mediaType, data }) => ({ mediaType, data })),
+			catchUp: async () =>
+				(await this.#folders.catchUp(projectId)).flatMap(({ path, problem }) =>
+					/^(plans|issues)\//.test(path)
+						? { path: `${FOLDER}/${path}`, problem }
+						: [],
+				),
 		};
 	}
 
@@ -1251,6 +1271,183 @@ export class KubyxStudio implements Studio {
 
 	drawModelThumb(projectId: string, model: string) {
 		this.#models3d().thumbs.want(this.#project(projectId), model);
+	}
+
+	// Sounds
+
+	#sounds() {
+		if (!this.#soundRoom) throw refuse("Sounds aren’t available here.");
+		return this.#soundRoom;
+	}
+
+	sounds(projectId: string) {
+		return plainly(this.#sounds().all(this.#project(projectId)));
+	}
+
+	async setElevenLabsKey(key: string) {
+		await plainly(this.#sounds().setKey(key));
+		// Without it, only Codex is left.
+		if (!key) this.changeSettings({ soundMaker: "codex", musicMaker: "codex" });
+	}
+
+	async refreshElevenLabs() {
+		await this.#sounds().refreshKey();
+	}
+
+	async chooseSound(projectId: string, id: string, variant: string | null) {
+		const { sounds } = this.#sounds();
+		const project = this.#project(projectId);
+		let ask: { id: string; threadId: string } | null = null;
+		await plainly(
+			sounds.change(project, id, (sound) => {
+				if (variant && !sound.variants.some((one) => one.id === variant)) {
+					throw new Error("This variant no longer exists.");
+				}
+				sound.chosen = variant;
+				if (variant && sound.ask) {
+					sound.ask.isAnswered = true;
+					ask = sound.ask;
+				}
+			}),
+		);
+		if (ask) await this.#tellAboutSounds(project, ask, "");
+	}
+
+	/** Something the user says about Sounds an agent showed. Those they didn't choose from don't fit. */
+	async answerSounds(projectId: string, askId: string, text: string) {
+		const project = this.#project(projectId);
+		const all = await plainly(this.#sounds().sounds.all(project));
+		const ask = all.find(({ sound }) => sound.ask?.id === askId)?.sound.ask;
+		if (!ask) throw refuse("The agent doesn’t wait for this anymore.");
+		await this.#tellAboutSounds(project, ask, text, true);
+	}
+
+	/** The agent hears it once, when the user is done with everything it showed together. */
+	async #tellAboutSounds(
+		project: Project,
+		{ id: askId, threadId }: { id: string; threadId: string },
+		text: string,
+		isDone = false,
+	) {
+		const { sounds } = this.#sounds();
+		const shown = (await sounds.all(project)).filter(
+			({ sound }) => sound.ask?.id === askId,
+		);
+		if (!isDone && shown.some(({ sound }) => !sound.ask?.isAnswered)) return;
+		for (const { id } of shown) {
+			await sounds.change(project, id, (sound) => {
+				sound.ask = null;
+			});
+		}
+		if (!this.#threads.has(threadId)) return;
+		const about = shown.map(({ id, sound }) => {
+			const variant = sound.ask?.isAnswered
+				? sound.variants.find((one) => one.id === sound.chosen)
+				: undefined;
+			return {
+				title: sound.title,
+				forAgent: variant
+					? `- “${sound.title}” (\`${id}\`): they chose “${variant.title}” (\`${variant.id}\`).`
+					: `- “${sound.title}” (\`${id}\`): none of them fits yet.`,
+				forUser: `**${sound.title}:** ${variant?.title ?? "none of them"}`,
+			};
+		});
+		const live = await this.#open(threadId);
+		const now = Date.now();
+		this.#put(threadId, live, {
+			id: newId(),
+			kind: "step",
+			at: now,
+			endedAt: now,
+			status: "done",
+			action: {
+				type: "sound",
+				tool: "answer",
+				about: about.map(({ title }) => title).join(", "),
+				text: [...about.map(({ forUser }) => forUser), text]
+					.filter(Boolean)
+					.join("\n\n"),
+			},
+		});
+		await this.#tell(
+			threadId,
+			`The user listened to the sounds.\n\n${about.map(({ forAgent }) => forAgent).join("\n")}${text && `\n\nThey wrote: ${text}`}`,
+		);
+	}
+
+	async deleteSound(projectId: string, id: string) {
+		const project = this.#project(projectId);
+		await plainly(this.#sounds().sounds.delete(project, id));
+		const { models } = this.#models3d();
+		for (const { id: model, model: known } of await models.all(project)) {
+			if (!known.cues.some(({ sound }) => sound === id)) continue;
+			await models.change(project, model, (next) => {
+				next.cues = next.cues.filter(({ sound }) => sound !== id);
+			});
+		}
+	}
+
+	async changeCue({
+		id,
+		model,
+		cue,
+		change,
+	}: Parameters<Studio["changeCue"]>[0]) {
+		const { models } = this.#models3d();
+		await plainly(
+			models.change(this.#project(id), model, (next) => {
+				if (change === null) {
+					next.cues = next.cues.filter((one) => one.id !== cue);
+					return;
+				}
+				const found = next.cues.find((one) => one.id === cue);
+				if (!found) throw new Error("This sound isn’t there anymore.");
+				Object.assign(found, change);
+			}),
+		);
+	}
+
+	#soundHost(id: string, project: Project, room: SoundRoom): SoundHost {
+		const rootId = this.#rootOf(id).id;
+		return {
+			room,
+			models: this.#modelRoom,
+			project,
+			threadId: id,
+			rootId,
+			makers: () => ({
+				effect: this.#settings.soundMaker,
+				music: this.#settings.musicMaker,
+			}),
+			ask: (tool, input) => this.#ask(id, tool, input),
+			isAlone: () => this.#rootOf(id).alone,
+			present: async (soundIds, about) => {
+				const live = await this.#open(rootId);
+				const now = Date.now();
+				this.#put(rootId, live, {
+					id: newId(),
+					kind: "step",
+					at: now,
+					endedAt: now,
+					status: "done",
+					action: { type: "sound", tool: "show", about, soundIds },
+				});
+			},
+			later: (title, run) => {
+				room.start(
+					{ projectId: project.id, threadId: id, title },
+					run,
+					(text) => {
+						if (text === null || !this.#threads.has(id)) return;
+						void this.#tell(id, `[From Kubyx Studio, not the user] ${text}`);
+					},
+				);
+			},
+			...(this.#roblox && {
+				upload: (name, file, group) =>
+					(this.#roblox as Roblox).uploadSound(project.id, name, file, group),
+			}),
+		};
 	}
 
 	async workflows(projectId: string) {
@@ -1515,6 +1712,10 @@ export class KubyxStudio implements Studio {
 			...(this.#roblox && {
 				publish: (input) => this.#publishModel(threadId, project, input),
 			}),
+			sounds: async (modelId) =>
+				this.#soundRoom
+					? playedBy(project, this.#soundRoom, this.#models3d(), null, modelId)
+					: [],
 			review: async (modelId, title, review) => {
 				await this.#models3d().models.askReview(project, modelId, review);
 				if (this.#rootOf(threadId).alone) {
@@ -2806,6 +3007,7 @@ export class KubyxStudio implements Studio {
 		}
 		const live = await this.#open(id);
 		this.#roblox?.stop(id);
+		this.#soundRoom?.stopThread(id);
 		this.#dropQuestions(id, live);
 		const back: UserItem[] = [];
 		for (const item of this.#unread(live)) {
@@ -3550,6 +3752,9 @@ export class KubyxStudio implements Studio {
 			...(isSync || !this.#settings.images
 				? []
 				: imageTools(this.#imageHost(id, project))),
+			...(isSync || !this.#settings.sounds || !this.#soundRoom
+				? []
+				: soundTools(this.#soundHost(id, project, this.#soundRoom))),
 			...(isSync ? [] : workflowTools(this.#workflows, project, id)),
 			...(this.memory?.toolsFor(project, id) ?? []),
 		];
@@ -4067,7 +4272,12 @@ export class KubyxStudio implements Studio {
 				threadId,
 			}),
 		);
-		return [...own, ...blender].sort((a, b) => a.startedAt - b.startedAt);
+		const sounds = (this.#soundRoom?.jobs() ?? []).map(
+			({ projectId: _, doing, ...job }) => ({ ...job, command: doing }),
+		);
+		return [...own, ...blender, ...sounds].sort(
+			(a, b) => a.startedAt - b.startedAt,
+		);
 	}
 
 	#setJobs(id: string, from: "provider" | "shell", jobs: Job[]) {
@@ -4087,7 +4297,7 @@ export class KubyxStudio implements Studio {
 
 	async stopJob(id: string, jobId: string) {
 		this.#get(id);
-		if (this.#modelRoom?.stopRun(jobId)) return;
+		if (this.#modelRoom?.stopRun(jobId) || this.#soundRoom?.stop(jobId)) return;
 		(await this.#open(id)).session?.stopJob?.(jobId);
 	}
 
@@ -4096,6 +4306,7 @@ export class KubyxStudio implements Studio {
 		return (
 			this.#jobsOf(id).length > 0 ||
 			this.#roblox?.isBusyFor(id) ||
+			this.#soundRoom?.isBusyFor(id) ||
 			this.#hasHelpers(id)
 		);
 	}

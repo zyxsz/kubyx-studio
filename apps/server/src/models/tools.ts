@@ -354,6 +354,8 @@ export type ModelHost = {
 		at?: number[];
 		group?: number;
 	}): Promise<{ path: string; place: string; asset: string }>;
+	/** Lets the game play the sounds of its animations. Says what the agent should know. */
+	sounds?(modelId: string): Promise<string[]>;
 	/** Tells the user to look at it. Gives back what the agent should do meanwhile. */
 	review(
 		modelId: string,
@@ -1083,6 +1085,7 @@ export function modelTools(
 								: `${path}/${PLAYER}.luau plays them. Make sure the game's client code calls its \`start()\` once.`,
 							`${firstClip(plan) ? `It plays ${firstClip(plan)} by itself. ` : ""}Any script changes that with the attribute “Playing” of the model, and its pace with “PlayingSpeed”. The top of ${PLAYER}.luau says more.`,
 							"Check that Rojo syncs the folder, and see it move once in a playtest.",
+							...((await host.sounds?.(id)) ?? []),
 						].join(" ");
 					}
 					return [

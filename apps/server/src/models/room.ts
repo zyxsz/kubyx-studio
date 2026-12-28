@@ -12,6 +12,7 @@ import type {
 	Project,
 	Models as ProjectModels,
 } from "@kubyx-studio/api/contract";
+import type { Moment } from "@kubyx-studio/viewer/moments";
 import type { Plan } from "@kubyx-studio/viewer/plan";
 import type { LookShot } from "@kubyx-studio/viewer/shot";
 import { Hono } from "hono";
@@ -575,6 +576,27 @@ export class ModelRoom {
 				}
 				return pictures;
 			},
+		);
+	}
+
+	/** Moments of an animation that one would hear, worked out from how its parts move. */
+	async moments(
+		project: Project,
+		id: string,
+		variant: string,
+		clip: string,
+	): Promise<Moment[]> {
+		const file = this.models.file(project, id, variant);
+		const info = await stat(file).catch(() => null);
+		if (!info) throw new Error(`The variant “${variant}” was never shown.`);
+		const { kind } = await this.models.get(project, id);
+		const url = `./file/${id}/${variant}.glb?v=${Math.round(info.mtimeMs)}`;
+		return this.#browser.open(
+			`${this.host.address}/${this.path(project)}look`,
+			(tab) =>
+				tab.run<Moment[]>(
+					`window.kubyx.moments(${JSON.stringify(url)}, ${JSON.stringify(kind)}, ${JSON.stringify(clip)})`,
+				),
 		);
 	}
 

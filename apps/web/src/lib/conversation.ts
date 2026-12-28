@@ -143,6 +143,8 @@ export type Block =
 	| { kind: "steps"; id: string; rows: (StepRow | ReportsRow)[] }
 	/** Something the agent showed stands by itself, not among its steps. */
 	| { kind: "page"; id: string; step: StepItem; pageId: string }
+	/** Sounds to hear and to choose from. */
+	| { kind: "sounds"; id: string; step: StepItem; soundIds: string[] }
 	| Exclude<Item, StepItem | ReportItem>;
 
 export type UserItem = Extract<Item, { kind: "user" }>;
@@ -234,6 +236,14 @@ export function toBlocks(items: Item[]): Block[] {
 		) {
 			const { pageId } = item.action;
 			blocks.push({ kind: "page", id: item.id, step: item, pageId });
+		} else if (
+			item.kind === "step" &&
+			item.action.type === "sound" &&
+			item.action.tool === "show" &&
+			item.action.soundIds
+		) {
+			const { soundIds } = item.action;
+			blocks.push({ kind: "sounds", id: item.id, step: item, soundIds });
 		} else if (item.kind === "step") {
 			const row: StepRow = { kind: "step", id: item.id, step: item };
 			if (item.action.type === "delegate" && item.action.threadId) {
@@ -270,6 +280,9 @@ export function keepSame(before: Block[], next: Block[]): Block[] {
 	return next.map((block, index) => {
 		const old = before[index];
 		if (block.kind === "page" && old?.kind === "page") {
+			return old.step === block.step ? old : block;
+		}
+		if (block.kind === "sounds" && old?.kind === "sounds") {
 			return old.step === block.step ? old : block;
 		}
 		if (block.kind !== "steps" || old?.kind !== "steps") return block;

@@ -31,6 +31,7 @@ import ideas from "./skills/ideas.md" with { type: "text" };
 import images from "./skills/images.md" with { type: "text" };
 import issues from "./skills/issues.md" with { type: "text" };
 import orchestration from "./skills/orchestration.md" with { type: "text" };
+import sounds from "./skills/sounds.md" with { type: "text" };
 import studio from "./skills/studio.md" with { type: "text" };
 import worker from "./skills/worker.md" with { type: "text" };
 
@@ -151,6 +152,13 @@ export const kubyxSkills = {
 		about:
 			"Make icons, thumbnails, textures and concept art, without spending more than needed",
 	},
+	sounds: {
+		title: "Sounds",
+		when: "Before you make, choose, place or judge a sound or music for the game with the sound_ tools: an effect, an ambience, a theme, the sounds of an animation. Also when the user says something should be heard, or that it's too quiet in the game.",
+		text: sounds,
+		about:
+			"Make sound effects and music, hear them on your animations, and choose the best variant",
+	},
 	studio: {
 		title: "Studio",
 		when: "Before you build in the map, take pictures or run a playtest.",
@@ -252,7 +260,7 @@ export const sharedSkillTool = (
 ): AgentTool =>
 	defineTool({
 		name: "kubyx_skill",
-		rare: "loads the app's own skills for designing the game's interface, 3D models, animation, making pictures, and bringing a game out of Studio",
+		rare: "loads the app's own skills for designing the game's interface, 3D models, animation, making pictures, sounds and music, and bringing a game out of Studio",
 		description: `Loads a skill of this app:\n${shared.map((name) => `- ${name}: ${kubyxSkills[name].when}`).join("\n")}`,
 		input: {
 			name: z.enum(shared as [SkillName, ...SkillName[]]),

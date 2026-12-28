@@ -197,3 +197,76 @@ return table.concat(said, "\\n")`;
 
 /** So a change to the map can be undone as one step. */
 export const EDIT_POINT = `game:GetService("ChangeHistoryService"):SetWaypoint("Kubyx") `;
+
+const words = (text: string) => new Set(text.trim().split(/\s+/));
+
+const KEYWORDS = words(
+	"and break do else elseif end false for function if in local nil not or repeat return then true until while continue",
+);
+/** Functions that change nothing in a place. */
+const PLAIN = words(
+	"print warn tostring tonumber type typeof ipairs pairs next select unpack assert error rawget rawequal rawlen pcall",
+);
+const LIBRARIES = words(
+	"string table math utf8 bit32 os buffer Vector2 Vector3 CFrame Color3 UDim UDim2 Region3 RaycastParams OverlapParams",
+);
+const METHODS = words(`
+	GetService FindService GetChildren GetDescendants FindFirstChild FindFirstChildOfClass FindFirstChildWhichIsA
+	FindFirstDescendant FindFirstAncestor FindFirstAncestorOfClass FindFirstAncestorWhichIsA WaitForChild IsA
+	IsDescendantOf IsAncestorOf GetFullName GetAttribute GetAttributes GetTags HasTag GetTagged GetPivot GetBoundingBox
+	GetExtentsSize Raycast GetPartBoundsInBox GetPartBoundsInRadius GetPartsInPart JSONEncode JSONDecode
+	find match gmatch gsub sub lower upper format rep split len byte reverse
+	Dot Cross Lerp Min Max FuzzyEq Inverse ToObjectSpace ToWorldSpace PointToObjectSpace PointToWorldSpace
+	VectorToObjectSpace VectorToWorldSpace GetComponents ToOrientation ToEulerAnglesXYZ ToEulerAnglesYXZ ToHex ToHSV`);
+
+/**
+ * Whether a script surely only looks at a place, so there's nothing to save afterwards. Anything it doesn't know counts as
+ * a change: asking once too often is better than losing something.
+ */
+export function onlyReads(code: string) {
+	const plain = code.replace(
+		/--\[(=*)\[[\s\S]*?\]\1\]|--[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g,
+		(found) => (found.startsWith("--") ? " " : '""'),
+	);
+	// Code can hide in text with values in it.
+	if (plain.includes("`")) return false;
+	const tables = new Set(
+		[...plain.matchAll(/\blocal\s+(\w+)\s*=\s*\{/g)].map(([, name]) => name),
+	);
+	// Writing into the script's own tables is fine.
+	const rest = plain.replace(
+		/(?<!\w|[.:]\s*)(\w+)\s*\[[^[\]]*\](?=\s*(?:\/\/|\.\.|[-+*/%^])?=(?!=))/g,
+		(found, name) => (tables.has(name) ? "own" : found),
+	);
+	const target = String.raw`(?:\.\s*\w+|\])\s*`;
+	if (new RegExp(`${target}(?://|\\.\\.|[-+*/%^])?=(?!=)`).test(rest)) {
+		return false;
+	}
+	if (new RegExp(`${target},[\\w\\s.,[\\]]*=(?!=)`).test(rest)) return false;
+	// A function that comes out of something could be any.
+	if (
+		/[\])]\s*\(/.test(rest.replace(/function\s*\w*\s*\([^()]*\)/g, "function"))
+	) {
+		return false;
+	}
+	if (/\bpcall\s*\(\s*(?!function\b)/.test(rest)) return false;
+	const defined = new Set(
+		[
+			...rest.matchAll(/\bfunction\s+(\w+)\s*\(/g),
+			...rest.matchAll(/\blocal\s+(\w+)\s*=\s*function\b/g),
+		].map(([, name]) => name),
+	);
+	for (const [, before = "", name = ""] of rest
+		// Joining text isn't reaching into something.
+		.replace(/\.\.\.?/g, " + ")
+		.matchAll(/(\w+\s*\.|[.:])?\s*\b([A-Za-z_]\w*)\s*(?=\(|""|\{)/g)) {
+		const isKnown =
+			before === ""
+				? KEYWORDS.has(name) || PLAIN.has(name) || defined.has(name)
+				: before === ":"
+					? METHODS.has(name)
+					: LIBRARIES.has(before.replace(/\s*\.$/, ""));
+		if (!isKnown) return false;
+	}
+	return true;
+}

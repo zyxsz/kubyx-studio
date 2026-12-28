@@ -16,6 +16,7 @@ import { tt } from "@kubyx-studio/ui/lib/language";
 import { useNavigate } from "@tanstack/react-router";
 import { api, attempt } from "@/lib/api";
 import { useAppUpdate } from "@/lib/app-update";
+import { useGameSounds } from "@/lib/game-sounds";
 import { stateOf, useModels } from "@/lib/models-3d";
 import { useOverview, useProject, useThreads } from "@/lib/overview";
 import { usePlaying } from "@/lib/playtest-overlay";
@@ -68,6 +69,8 @@ export function AppRail({
 			description: "Nothing was sent to the agents.",
 		});
 	};
+	const sounds = useGameSounds();
+	const waiting = sounds?.sounds.filter(({ ask }) => ask).length ?? 0;
 	const { workflows = [], runs = [] } = useWorkflows() ?? {};
 	const running = runs.filter(
 		({ state, threadId }) =>
@@ -134,8 +137,24 @@ export function AppRail({
 				</ContextMenuContent>
 			</ContextMenu>
 			<RailItem
-				icon="workflows"
+				icon="sounds"
 				order={3}
+				about={
+					count(waiting, "sound waits for you", "sounds wait for you") ??
+					(sounds?.jobs.length
+						? "Sounds are being made"
+						: count(sounds?.sounds.length ?? 0, "sound", "sounds"))
+				}
+				dot={sounds?.jobs.length ? "on" : waiting > 0 ? "some" : undefined}
+				disabled={!project}
+				aria-current={current("sounds")}
+				onClick={() => void navigate({ to: "/sounds" })}
+			>
+				Sounds
+			</RailItem>
+			<RailItem
+				icon="workflows"
+				order={4}
 				about={
 					count(running, "workflow is running", "workflows are running") ??
 					count(workflows.length, "workflow", "workflows")
@@ -149,7 +168,7 @@ export function AppRail({
 			</RailItem>
 			<RailItem
 				icon="places"
-				order={4}
+				order={5}
 				about={count(own(places), "place", "places")}
 				disabled={!project}
 				aria-current={current("places")}
@@ -159,7 +178,7 @@ export function AppRail({
 			</RailItem>
 			<RailItem
 				icon="playtests"
-				order={5}
+				order={6}
 				about={
 					playing
 						? "You’re playing right now"
@@ -174,7 +193,7 @@ export function AppRail({
 			</RailItem>
 			<RailItem
 				icon="studios"
-				order={6}
+				order={7}
 				about={count(studios, "Studio is open", "Studios are open")}
 				dot={studios > 0 ? "on" : undefined}
 				aria-current={current("studios")}
@@ -184,7 +203,7 @@ export function AppRail({
 			</RailItem>
 			<RailItem
 				icon="memory"
-				order={7}
+				order={8}
 				disabled={!project}
 				aria-current={current("memory") ?? current("memory-review")}
 				onClick={() => void navigate({ to: "/memory" })}
@@ -194,7 +213,7 @@ export function AppRail({
 			</RailItem>
 			<RailItem
 				icon="settings"
-				order={8}
+				order={9}
 				about={
 					found ? tt("Version {0} is ready for you", [found.version]) : "Ctrl ,"
 				}

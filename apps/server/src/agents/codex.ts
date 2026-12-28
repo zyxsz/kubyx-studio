@@ -23,6 +23,8 @@ import {
 	BARE,
 	type Discovery,
 	instructionsFor,
+	type SoundFile,
+	type SoundTalk,
 	type SubagentEvent,
 	type ToolResult,
 	type TurnEnd,
@@ -144,6 +146,14 @@ const ANSWERS_WITHIN = 8000;
 
 const PICTURES =
 	"You make pictures. Call your image generation tool exactly once, with the user's whole description word for word, and with every reference picture they gave you. Don't add ideas of your own, don't look at files, and don't call another tool. Then reply “Done”.";
+
+/** The only model that hears. */
+const HEARS = "gpt-6.3-astra";
+
+type SoundLink = {
+	mimeType?: string;
+	_meta?: { "openai/downloadUrl"?: string };
+};
 
 /** Codex itself: one process for all its Threads, started when it's first needed. */
 class Codex implements AgentProvider {
@@ -399,6 +409,165 @@ class Codex implements AgentProvider {
 				data: result,
 				...(revisedPrompt && { prompt: revisedPrompt }),
 			};
+		} finally {
+			signal.removeEventListener("abort", stop);
+			server.unfollow(thread.id);
+		}
+	}
+
+	/**
+	 * A conversation of its own about sounds. The model hears them, and makes new ones with Codex' own Sound tool, which runs
+	 * on the user's plan. It has no files and no shell: the app takes each new sound from the tool's answer itself.
+	 */
+	async talkAboutSounds({
+		folder,
+		instructions,
+		parts,
+		tools,
+		onSound,
+		onDoing,
+		signal,
+	}: SoundTalk) {
+		const server = await this.server();
+		const { data } = await server.request<{ data: CodexModel[] }>(
+			"model/list",
+			{},
+		);
+		if (!data.some(({ id }) => id === HEARS)) {
+			throw new Error(
+				"This needs GPT-6.3 Astra, and Codex doesn’t offer it here. Update Codex, or look at the plan.",
+			);
+		}
+		signal.throwIfAborted();
+		const { thread } = await server.request<{ thread: { id: string } }>(
+			"thread/start",
+			{
+				cwd: folder,
+				model: HEARS,
+				approvalPolicy: "never",
+				sandbox: "read-only",
+				ephemeral: true,
+				baseInstructions: instructions,
+				developerInstructions: instructions,
+				config: { web_search: "disabled" },
+				environments: [],
+				dynamicTools: tools.map(
+					({ name, description, input }): Json => ({
+						type: "function",
+						name,
+						description,
+						inputSchema: z.toJSONSchema(z.object(input)),
+					}),
+				),
+			},
+		);
+		const { promise, resolve, reject } = Promise.withResolvers<string>();
+		promise.catch(() => {});
+		let said = "";
+		/** Sounds on their way here, in the order they were made. */
+		let arriving: Promise<unknown> = Promise.resolve();
+		const stop = () => {
+			reject(new Error("Stopped."));
+			server
+				.request("thread/unsubscribe", { threadId: thread.id })
+				.catch(() => {});
+		};
+		signal.addEventListener("abort", stop);
+		server.follow(thread.id, {
+			onNotice: (method, params) => {
+				const item = params.item as CodexItem | undefined;
+				if (
+					method === "item/started" &&
+					item?.type === "mcpToolCall" &&
+					/generate_audio$/.test(item.tool)
+				) {
+					onDoing?.("Making a sound");
+				}
+				if (method === "item/completed" && item?.type === "agentMessage") {
+					said = item.text;
+				}
+				if (method === "item/completed" && item?.type === "mcpToolCall") {
+					const { result, arguments: asked } = item as {
+						result?: { content?: SoundLink[] } | null;
+						arguments?: unknown;
+					};
+					const link = result?.content?.find(
+						({ mimeType }) => mimeType === "audio/wav",
+					);
+					const url = link?._meta?.["openai/downloadUrl"];
+					if (url && onSound) {
+						const wanted = JSON.stringify(asked ?? {});
+						arriving = arriving.then(async () => {
+							const answer = await fetch(url, {
+								signal: AbortSignal.timeout(60_000),
+							});
+							if (!answer.ok) {
+								throw new Error("A sound couldn’t be fetched from OpenAI.");
+							}
+							await onSound(new Uint8Array(await answer.arrayBuffer()), wanted);
+						});
+						arriving.catch(reject);
+					}
+				}
+				if (method === "turn/completed") {
+					const { error } = params.turn as CodexTurn;
+					if (error) reject(new Error(error.message));
+					else arriving.then(() => resolve(said), reject);
+				}
+			},
+			onRequest: async (method, params) => {
+				if (method !== "item/tool/call") {
+					throw new Error("This isn't supported here.");
+				}
+				const reply = (
+					success: boolean,
+					text: string,
+					sounds: SoundFile[] = [],
+				) => ({
+					success,
+					contentItems: [
+						{ type: "inputText", text },
+						...sounds.map(({ data, type }) => ({
+							type: "inputAudio",
+							audioUrl: `data:${type};base64,${Buffer.from(data).toString("base64")}`,
+						})),
+					],
+				});
+				const tool = tools.find(({ name }) => name === params.tool);
+				if (!tool) return reply(false, "This tool doesn't exist.");
+				const read = z.object(tool.input).safeParse(params.arguments);
+				if (!read.success) return reply(false, read.error.message);
+				try {
+					// What it made a moment ago has to be here first.
+					await arriving;
+					const { text, sounds } = await tool.run(read.data);
+					return reply(true, text, sounds);
+				} catch (error) {
+					return reply(
+						false,
+						error instanceof Error ? error.message : String(error),
+					);
+				}
+			},
+			onExit: (detail) => reject(new Error(detail)),
+		});
+		try {
+			signal.throwIfAborted();
+			await server.request("turn/start", {
+				threadId: thread.id,
+				effort: "medium",
+				input: parts.map((part) =>
+					part.type === "text"
+						? { type: "text", text: part.text, text_elements: [] }
+						: part.type === "picture"
+							? {
+									type: "image",
+									url: `data:${part.mediaType};base64,${part.data}`,
+								}
+							: { type: "localAudio", path: part.path },
+				),
+			});
+			return await promise;
 		} finally {
 			signal.removeEventListener("abort", stop);
 			server.unfollow(thread.id);

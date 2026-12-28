@@ -116,6 +116,54 @@ test("an agent plans, and works through the plan in order", async () => {
 	);
 });
 
+test("one decision changes passages of the brief and of several issues at once", async () => {
+	await plan();
+	await three();
+	expect(
+		await use("issue_plan", {
+			title: "Overnight fixes",
+			replace: [
+				{ old: "small things", new: "large things" },
+				{ issue: 1, old: "a lamp", new: "two lamps, for $& and $1" },
+				{ issue: 1, old: "two lamps", new: "three lamps" },
+				{ issue: 2, old: "At night.", new: "By day." },
+			],
+		}),
+	).toBe("Changed the plan “Overnight fixes”, #1 and #2.");
+	expect(issues.findPlan(projectId, "overnight").brief).toBe(
+		"Only large things.",
+	);
+	expect(issues.find(projectId, 1).spec).toBe(
+		"Add three lamps, for $& and $1.",
+	);
+	expect(issues.find(projectId, 2).spec).toBe("By day.");
+	await use("issue_update", {
+		number: 3,
+		status: "ready-for-agent",
+		replace: [{ old: "Ask.", new: "Red." }],
+	});
+	expect(issues.find(projectId, 3)).toMatchObject({
+		spec: "Red.",
+		status: "ready-for-agent",
+	});
+	// One that doesn't fit changes nothing at all.
+	const fail = (replace: object[]) =>
+		use("issue_plan", { title: "Overnight fixes", replace });
+	await expect(
+		fail([
+			{ old: "large", new: "small" },
+			{ issue: 2, old: "At night.", new: "x" },
+		]),
+	).rejects.toThrow("#2 doesn't have this passage");
+	await expect(fail([{ old: "l", new: "x" }])).rejects.toThrow("2 times");
+	expect(issues.findPlan(projectId, "overnight").brief).toBe(
+		"Only large things.",
+	);
+	await expect(
+		use("issue_plan", { title: "New one", replace: [{ old: "a", new: "b" }] }),
+	).rejects.toThrow("no plan");
+});
+
 test("the order, plans and numbers stay after a restart", async () => {
 	await plan();
 	await three();

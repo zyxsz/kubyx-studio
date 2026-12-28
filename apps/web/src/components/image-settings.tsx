@@ -37,7 +37,7 @@ import { useOverview } from "@/lib/overview";
 import { changeSettings } from "./settings-parts";
 
 /** The key is checked, encrypted, and never shown again. */
-function KeySetting({
+export function KeySetting({
 	name,
 	hasKey,
 	problem,

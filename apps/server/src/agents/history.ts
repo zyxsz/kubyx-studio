@@ -167,6 +167,12 @@ function toCall(action: StepAction): {
 				input: action.about,
 				output: action.text,
 			};
+		case "sound":
+			return {
+				name: `sound_${action.tool}`,
+				input: action.about,
+				output: action.text,
+			};
 		case "feedback":
 			return { name: FEEDBACK, input: `${action.title}\n${action.text}` };
 		case "page":

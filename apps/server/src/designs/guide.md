@@ -100,7 +100,7 @@ Give components real names, because parts, comments and the inspector use them.
 
 ## What the Design can use
 
-- The game's own modules, with `require` and the paths they have in Roblox. To show an existing screen, require it and give it its props. That's also how its next version stays the same as the game.
+- The game's own modules, with `require` and the paths they have in Roblox, also as strings such as `require("./Card")` or `require("@game/ReplicatedStorage/UI/Card")`. Client modules are there under `StarterPlayer.StarterPlayerScripts`, not under the player's `PlayerScripts`. To show an existing screen, require it and give it its props. That's also how its next version stays the same as the game.
 - `lab.log(name, ...)` shows something in the Design's log, such as what a button would do.
 - `lab.set({ coins = 5 })` changes the state, as a control would. `lab.state()` reads it.
 - `lab.file("Card")` and `lab.piece("Button")` load a module of the Design or the kit.

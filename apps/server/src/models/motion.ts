@@ -12,7 +12,7 @@ import player from "./player.luau" with { type: "text" };
 export const PLAYER = "ModelPlayer";
 /** Studio takes scripts up to 200,000 characters. */
 const MOST = 150_000;
-const HEADER =
+export const HEADER =
 	"-- Kubyx Studio writes this file each time the model goes into the game, so changes in here get lost.";
 
 /** “Hero, the Brave” as “HeroTheBrave”. */

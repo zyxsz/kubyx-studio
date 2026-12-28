@@ -1,14 +1,21 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toRobloxKey, uploadPictures } from "./cloud";
 import { lastLogin } from "./login";
-import { quote } from "./luau";
+import { onlyReads, quote } from "./luau";
 import { tidyOutput } from "./output";
 import { findPlaces, placesInJson, toIsPublic } from "./places";
 import { kickIn } from "./playtest";
 import { servesProject } from "./rojo";
+import { archiveRecovery } from "./system";
 import { onlyLooks } from "./tools";
 import { isNewer, versionInPlugin } from "./versions";
 import { protect, unprotect } from "./windows";
@@ -39,6 +46,57 @@ test("a place counts as unsaved after any tool that may change it", () => {
 	]) {
 		expect(onlyLooks(tool)).toBe(true);
 	}
+});
+
+test("a script that only reads leaves nothing to save", () => {
+	for (const code of [
+		'local s=game.ReplicatedStorage.Shared local a=s.Policy.Source:find("function x.hub = 1",1,true) local e=0 for _,d in s:GetDescendants() do if d:IsA("MeshPart") and d.MeshId=="" then e+=1 end end return "is "..tostring(a~=nil)..e',
+		"local n = {} for _, c in workspace:GetChildren() do n[c.Name] = (n[c.Name] or 0) + 1 end return n",
+		"-- part.Name = 1\nlocal function size(p) return p.Size.Magnitude end return size(workspace.A), #workspace:GetTags()",
+		"local ok, v = pcall(function() return workspace.A.Position end) print(ok, math.floor(v.X)) return {a = 1}",
+	]) {
+		expect([code, onlyReads(code)]).toEqual([code, true]);
+	}
+	for (const code of [
+		"workspace.A.Name = 'B'",
+		"workspace.A.Size *= 2",
+		"local p = workspace.A p[prop] = 1",
+		"workspace.A.Name, x = 1, 2",
+		"workspace.A:Destroy()",
+		"local d = workspace.A.Destroy d(workspace.A)",
+		"pcall(workspace.A.Destroy, workspace.A)",
+		"workspace.A['Destroy'](workspace.A)",
+		'Instance.new("Part", workspace)',
+		"require(game.ServerStorage.Build)",
+		'require "x"',
+		"workspace.A:SetAttribute('a', 1)",
+		"workspace.Terrain:FillBall(Vector3.zero, 4, Enum.Material.Grass)",
+		"print(`{workspace.A:Destroy()}`)",
+		"game.Selection:Set{workspace.A}",
+	]) {
+		expect([code, onlyReads(code)]).toEqual([code, false]);
+	}
+});
+
+test("recovery copies of one place are put away, not deleted", () => {
+	const folder = mkdtempSync(join(tmpdir(), "kubyx-recovery-"));
+	const write = (name: string, at: number) => {
+		writeFileSync(join(folder, name), name);
+		utimesSync(join(folder, name), at, at);
+	};
+	write("12_AutoRecovery_0.rbxl", 1000);
+	write("12_AutoRecovery_1.rbxl", 3000);
+	write("123_AutoRecovery_0.rbxl", 1000);
+	const moved = archiveRecovery("12", 0, 2_000_000, folder);
+	expect(moved).toHaveLength(1);
+	expect(readdirSync(folder).sort()).toEqual([
+		"123_AutoRecovery_0.rbxl",
+		"12_AutoRecovery_1.rbxl",
+		"Archived",
+	]);
+	expect(readdirSync(join(folder, "Archived"))[0]).toStartWith(
+		"12_AutoRecovery_0_",
+	);
 });
 
 test("a Rojo the user runs is only used for the project it serves", () => {

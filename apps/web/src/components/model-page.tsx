@@ -5,6 +5,7 @@ import type {
 	ModelVariant,
 	Shown,
 } from "@kubyx-studio/api/contract";
+import { soundGain, soundLead } from "@kubyx-studio/api/contract";
 import { Button } from "@kubyx-studio/ui/components/button";
 import {
 	DropdownMenu,
@@ -50,6 +51,7 @@ import {
 	NotFavoriteIcon,
 	ScaleIcon,
 	SidePanelIcon,
+	SoundIcon,
 	WalkIcon,
 } from "@kubyx-studio/ui/lib/icons";
 import { spring, swift } from "@kubyx-studio/ui/lib/motion";
@@ -62,12 +64,15 @@ import type {
 	StageLight,
 	StageLook,
 	StageOptions,
+	StageState,
 	StageView,
 } from "@kubyx-studio/viewer/stage";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { api, attempt } from "@/lib/api";
+import { startsBetween } from "@/lib/cue-starts";
+import { CueSounds, soundUrl, useGameSounds } from "@/lib/game-sounds";
 import { keepStage, leaveStage, peekStage, takeStage } from "@/lib/kept-stage";
 import {
 	markOfAll,
@@ -84,6 +89,7 @@ import {
 } from "@/lib/models-3d";
 import { useProject, useThreads } from "@/lib/overview";
 import { usePanelActions } from "@/lib/panel";
+import { CueLane, variantFor } from "./cue-lane";
 import { FloorControl, SizeMenu, type Tuned } from "./floor-control";
 import { DeleteModelDialog, MoveDialog } from "./model-groups";
 import { BlenderStrip, ModelMaking, progressOf } from "./model-making";
@@ -534,6 +540,66 @@ function Viewer({
 		(comment) => !comment.isDone && comment.variant === variant.id,
 	);
 
+	// Its sounds
+	const gameSounds = useGameSounds();
+	const [isHeard, setIsHeard] = React.useState(false);
+	const [tried, setTried] = React.useState<Record<string, string>>({});
+	/** Where the user dragged one to, until the server says the same. */
+	const [moved, setMoved] = React.useState<Record<string, number>>({});
+	const { cues: savedCues } = model;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: whatever comes from the server counts.
+	React.useEffect(() => setMoved({}), [savedCues]);
+	const cues = savedCues.map((cue) => ({
+		...cue,
+		at: moved[cue.id] ?? cue.at,
+	}));
+	const [player] = React.useState(() => new CueSounds());
+	const heardCues = cues.flatMap((cue) => {
+		const sound = gameSounds?.sounds.find(({ id }) => id === cue.sound);
+		const variant = sound && variantFor(sound, tried);
+		if (!gameSounds || !sound || !variant) return [];
+		return {
+			id: cue.id,
+			clip: cue.clip,
+			at: cue.at,
+			lead: soundLead(cue, variant, sound.kind),
+			url: soundUrl(gameSounds.files, sound.id, variant),
+			how: {
+				gain: cue.volume * soundGain(variant, sound.kind),
+				rate: cue.rate,
+				loops: variant.loops,
+			},
+		};
+	});
+	const urlsOfSounds = heardCues.map(({ url }) => url).join("\n");
+	React.useEffect(() => {
+		if (isHeard && urlsOfSounds) player.prepare(urlsOfSounds.split("\n"));
+	}, [player, isHeard, urlsOfSounds]);
+	React.useEffect(() => () => player.stop(), [player]);
+	/** Where the last picture was that sounds were started for. */
+	const heardAt = React.useRef<{ clip: string; time: number } | null>(null);
+	const hear = ({ clip, time, isPlaying: isMoving, isWalking }: StageState) => {
+		const before = heardAt.current;
+		const isOn = isHeard && isMoving && !isWalking;
+		const isAnew = !before || before.clip !== clip || time < before.time;
+		heardAt.current = isOn ? { clip, time } : null;
+		if ((!isOn && before) || (isAnew && before?.clip !== clip)) player.stop();
+		if (!isOn) return;
+		const pace = speed * (tunedFor(clip)?.rate ?? 1);
+		const own = heardCues.filter((cue) => cue.clip === clip);
+		for (const start of startsBetween(
+			own,
+			isAnew ? null : before.time,
+			time,
+			pace,
+		)) {
+			const cue = own.find(({ id }) => id === start.id);
+			if (cue) player.start(cue.url, start, cue.how);
+		}
+	};
+	const hearing = React.useRef(hear);
+	hearing.current = hear;
+
 	const latest = React.useRef({ clips, open, showsPlayer });
 	latest.current = { clips, open, showsPlayer };
 	const clipOf = (name: string) =>
@@ -552,7 +618,9 @@ function Viewer({
 			({ ModelStage }) => {
 				if (isGone) return;
 				const place = () => {
-					const { clip, time, isWalking } = (made as ModelStage).state;
+					const now = (made as ModelStage).state;
+					const { clip, time, isWalking } = now;
+					hearing.current(now);
 					const found = latest.current.clips.find(({ name }) => name === clip);
 					if (found) timeline.current?.show(clip, time, frameAt(time, found));
 					setPlaying(clip);
@@ -823,6 +891,8 @@ function Viewer({
 		if (clip) {
 			setLock([clip.name]);
 			setRange(null);
+			// Whoever wants to see one that has sounds wants to hear them too.
+			setIsHeard(true);
 			if (asked.frame === undefined) setIsPlaying(true);
 			else {
 				setIsPlaying(false);
@@ -1007,7 +1077,8 @@ function Viewer({
 		if (clips.length === 0 || !stage) return;
 		if (code === "Space" && !repeat) {
 			event.preventDefault();
-			setIsPlaying((value) => !value);
+			if (!isPlaying) setIsHeard(true);
+			setIsPlaying(!isPlaying);
 		} else if (key === "ArrowLeft" || key === "ArrowRight") {
 			event.preventDefault();
 			const { clip, time } = stage.state;
@@ -1432,11 +1503,54 @@ function Viewer({
 						isPlaying={isPlaying && !note}
 						speed={speed}
 						isNarrow={isNarrow}
-						onPlay={setIsPlaying}
+						onPlay={(isOn) => {
+							setIsPlaying(isOn);
+							if (isOn) setIsHeard(true);
+						}}
 						onSeek={(clip, time) => stage?.seek(clip, time)}
 						onLock={changeLock}
 						onSpeed={setSpeed}
+						below={
+							gameSounds && cues.length > 0
+								? (name) => {
+										const clip = clipOf(name);
+										const own = cues.filter((cue) => cue.clip === name);
+										return (
+											clip &&
+											own.length > 0 && (
+												<CueLane
+													cues={own}
+													sounds={gameSounds.sounds}
+													clip={clip}
+													projectId={projectId}
+													modelId={id}
+													tried={tried}
+													onTry={(sound, variant) => {
+														setTried((all) => ({ ...all, [sound]: variant }));
+														setIsHeard(true);
+													}}
+													onMove={(cue, at) =>
+														setMoved((all) => ({ ...all, [cue]: at }))
+													}
+												/>
+											)
+										);
+									}
+								: undefined
+						}
 					>
+						{cues.length > 0 && (
+							<Button
+								variant="ghost"
+								aria-pressed={isHeard}
+								title={isHeard ? "Turn its sounds off" : "Hear its sounds"}
+								onClick={() => setIsHeard(!isHeard)}
+								className="aria-pressed:bg-secondary aria-pressed:text-foreground"
+							>
+								<Icon icon={SoundIcon} size={14} />
+								{!isNarrow && (isHeard ? "Sound on" : "Sound off")}
+							</Button>
+						)}
 						<CommentButton
 							isOn={marking === "part"}
 							onChange={(isOn) => setMarking(isOn ? "part" : null)}

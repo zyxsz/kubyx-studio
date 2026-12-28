@@ -66,8 +66,10 @@ export type StudioSystem = {
 	pressPublish(pid: number): boolean;
 	/** How far it is with sending its place to Roblox since then. `null` when that can't be known. */
 	uploadOf(startedAt: number, since: number): Upload | null;
-	/** Puts away the recovery copies a Studio of the app left behind. */
-	archiveRecovery(name: string, since: number): void;
+	/** The user works in one of its windows right now. */
+	isForeground(pid: number): boolean;
+	/** Puts away the recovery copies of a place that were written between then and `until`. Answers where they are now. */
+	archiveRecovery(name: string, since: number, until?: number): string[];
 	/** Whether Play is still starting or stopping in the Studio that started then. `null` when nobody knows. */
 	isChanging(startedAt: number): boolean | null;
 	suspend(pid: number): boolean;
@@ -116,6 +118,8 @@ const defaultTimes = {
 	/** Studio is asked for a sign of life this long before it counts as frozen. */
 	signOfLife: 15 * SECOND,
 	startPlay: 2 * MINUTE,
+	/** A place that's on its way to Roblox although Studio gave no good answer. */
+	arrive: 3 * MINUTE,
 	/** A game may take 30 seconds to close, and a little more. */
 	closeGame: 45 * SECOND,
 	/** A place that isn't open may still be loading for this long. */
@@ -163,6 +167,10 @@ type Window = {
 	isUnsaved: boolean;
 	/** The user had it open, and may have changed something in it. */
 	wasShown: boolean;
+	/** When the user was last seen working in its window. */
+	touchedAt?: number;
+	/** Closed on purpose. Its Thread keeps the place, but there's nothing left to show. */
+	isClosed?: boolean;
 	pid?: number;
 	startedAt?: number;
 	studioId?: string;
@@ -181,6 +189,8 @@ type Window = {
 	waiting: Waiting[];
 	crashes: number[];
 	rojo: StudioWindow["rojo"];
+	/** Rojo was connected, and stopped by itself. A file only gets its connection back when it had one. */
+	hadRojo?: boolean;
 	/** Lines its output had before, without their numbers. */
 	known: Set<string>;
 	/** Rojo is being connected again in a Studio that was open already. */
@@ -216,6 +226,12 @@ const isNotThere = (text: string) =>
 	/is not connected|No Roblox Studio instances/i.test(text);
 /** Play is just starting or stopping. The call never reached Studio, so it can be made again. */
 const isBetween = (text: string) => /Target is not reachable/i.test(text);
+
+/** What Studio calls the recovery copies of a place. */
+const recoveryName = (target: Target) =>
+	target.kind === "place"
+		? String(target.placeId)
+		: (target.path.split(/[\\/]/).at(-1) ?? "").replace(/\.rbxlx?$/i, "");
 
 /** Studio runs, but shows its start page. The place was closed, or it's still on its way on a slow PC. */
 const isPlaceGone = (text: string) => /^\W*Place is not open/i.test(text);
@@ -281,9 +297,19 @@ export class OpenStudio {
 		return this.studios.settled(this.window, tell);
 	}
 
-	/** The place has changes that would be lost with this Studio. */
-	markUnsaved(isUnsaved: boolean) {
-		this.studios.markUnsaved(this.window, isUnsaved);
+	/** The place has changes that would be lost with this Studio. Or it was saved, with everything from before `since`. */
+	markUnsaved(isUnsaved: boolean, since?: number) {
+		this.studios.markUnsaved(this.window, isUnsaved, since);
+	}
+
+	/** Connects Rojo if it isn't anymore, such as after it stopped. */
+	connect() {
+		return this.studios.connectAgain(this.window);
+	}
+
+	/** Whether Roblox got the place after all, whatever Studio answered. Waits while it's still on its way. */
+	arrived(since: number) {
+		return this.studios.arrived(this.window, since);
 	}
 }
 
@@ -316,6 +342,8 @@ export class Studios {
 			save: (saved: SavedStudio[]) => void;
 			/** The place is open, so its scripts can come in. Answers with what went wrong, if anything did. */
 			connect?: (studio: OpenStudio, target: Target) => Promise<string | null>;
+			/** Recovery copies of a place were put away, so Studio doesn't ask about them. */
+			recovered?: (target: Target, files: string[]) => void;
 			/** Saves the place, and keeps a copy of a file's older state. */
 			keep?: (studio: OpenStudio, target: Target) => Promise<unknown>;
 		},
@@ -337,8 +365,11 @@ export class Studios {
 			window.isShown = this.system.isVisible(pid);
 			this.setState(window, "ready");
 			// Rojo stopped together with the app.
-			window.connecting = this.#findAgain(window).then((isThere) =>
-				isThere ? this.#connect(window) : undefined,
+			void this.#connecting(
+				window,
+				this.#findAgain(window).then((isThere) =>
+					isThere ? this.#connect(window) : undefined,
+				),
 			);
 		}
 		this.#timer = setInterval(() => this.#tick(), this.#times.tick);
@@ -351,7 +382,7 @@ export class Studios {
 		for (const window of this.#windows.values()) {
 			if (!window.isManaged || !window.pid) continue;
 			this.system.resume(window.pid);
-			if (window.isUnsaved || window.wasShown) {
+			if (window.isUnsaved || window.wasShown || window.isShown) {
 				this.system.letSound(window.pid);
 				this.system.show(window.pid);
 			} else this.#kill(window);
@@ -378,16 +409,18 @@ export class Studios {
 			target.kind === "file" &&
 			target.isCopy === true &&
 			!(window.target.kind === "file" && window.target.isCopy);
-		const isNew =
-			target.rojo !== undefined && (!window.target.rojo || isCopyNow);
-		// Something about it is known by now, such as which Rojo project belongs to it.
-		if (isNew) window.target = target;
+		// Something about it is known by now, or changed, such as which Rojo project belongs to it.
+		if (
+			target.rojo !== undefined &&
+			(window.target.rojo !== target.rojo || isCopyNow)
+		) {
+			window.target = target;
+			window.rojo = { state: "off", problem: null };
+		}
 		window.active += 1;
 		try {
 			await this.#prepare(window);
-			if (isNew && window.rojo?.state !== "connected") {
-				await this.#connect(window);
-			}
+			if (window.rojo?.state === "off") await this.connectAgain(window);
 			return await run(new OpenStudio(this, window));
 		} finally {
 			window.active -= 1;
@@ -774,14 +807,41 @@ export class Studios {
 		this.#close(window, true);
 	}
 
-	markUnsaved(window: Window, isUnsaved: boolean) {
-		// What the user did in it while it was on their screen is saved with it, or there was nothing to save.
-		const wasShown = window.wasShown && (isUnsaved || window.isShown);
+	markUnsaved(window: Window, isUnsaved: boolean, since = Date.now()) {
+		this.#noticeUser(window);
+		// What the user did in it before is saved with it, or there was nothing to save. They may have gone on meanwhile.
+		const wasShown =
+			window.wasShown && (isUnsaved || (window.touchedAt ?? 0) >= since);
 		if (window.isUnsaved === isUnsaved && window.wasShown === wasShown) return;
 		window.wasShown = wasShown;
 		window.isUnsaved = isUnsaved;
 		this.#save();
 		this.on.changed();
+	}
+
+	/** Only someone who works in its window can change something there. */
+	#noticeUser(window: Window) {
+		const { pid, isShown, isManaged } = window;
+		if (!pid || !isShown || !isManaged || !this.system.isForeground(pid))
+			return;
+		window.touchedAt = Date.now();
+		if (window.wasShown) return;
+		window.wasShown = true;
+		this.#save();
+		this.on.changed();
+	}
+
+	async arrived(window: Window, since: number) {
+		const { pid, startedAt } = window;
+		if (!startedAt) return false;
+		const giveUp = Date.now() + this.#times.arrive;
+		for (;;) {
+			const upload = this.system.uploadOf(startedAt, since);
+			if (upload !== "running") return upload === "done";
+			// It doesn't go on without its Studio.
+			if (!pid || !this.system.info(pid) || Date.now() > giveUp) return false;
+			await pause(this.#times.poll);
+		}
 	}
 
 	// Opening, sleeping and closing
@@ -899,6 +959,29 @@ export class Studios {
 		}
 	}
 
+	/** Whoever uses this Studio next waits until it's done. */
+	#connecting(window: Window, work: Promise<unknown>) {
+		const connecting = work
+			.then(
+				() => {},
+				() => {},
+			)
+			.finally(() => {
+				if (window.connecting === connecting) window.connecting = undefined;
+			});
+		window.connecting = connecting;
+		return connecting;
+	}
+
+	/** For an agent that's about to rely on the scripts in Studio. */
+	async connectAgain(window: Window) {
+		await (window.connecting ??
+			this.#connecting(
+				window,
+				this.#connect(window, undefined, window.hadRojo),
+			));
+	}
+
 	/** Closes every Studio the app opened. With `save`, none closes unless everything could be saved. */
 	async closeAll(save: boolean) {
 		const own = () =>
@@ -958,6 +1041,7 @@ export class Studios {
 				studio.threadId ||
 				studio.isUnsaved ||
 				studio.wasShown ||
+				studio.isShown ||
 				studio.state === "waiting" ||
 				studio.state === "starting",
 		);
@@ -1164,8 +1248,30 @@ export class Studios {
 		}
 	}
 
+	/**
+	 * Studio asks about every recovery copy before a place can be used, and in a hidden one nobody could answer. So they go
+	 * where Studio puts them after "Ignore". Nothing is deleted.
+	 */
+	#putRecoveryAway(window: Window) {
+		const name = recoveryName(window.target);
+		const own = [...this.#windows.values()].filter(({ pid }) => pid);
+		// Another Studio may still write to its copy.
+		const others = this.system.processes().filter((pid) => {
+			const other = own.find((one) => one.pid === pid);
+			return (
+				other !== window && (!other || recoveryName(other.target) === name)
+			);
+		});
+		const until = Math.min(
+			...others.map((pid) => this.system.info(pid)?.startedAt ?? 0),
+		);
+		const files = this.system.archiveRecovery(name, 0, until);
+		if (files.length > 0) this.on.recovered?.(window.target, files);
+	}
+
 	async #openPlace(window: Window) {
 		const { target } = window;
+		this.#putRecoveryAway(window);
 		const { text, failed } = await this.call(
 			window,
 			"open_place",
@@ -1359,15 +1465,7 @@ export class Studios {
 		if (window.isManaged && window.pid) {
 			if (this.#isAlive(window)) this.system.kill(window.pid);
 			if ((isWanted || (!isUnsaved && !wasShown)) && startedAt) {
-				this.system.archiveRecovery(
-					target.kind === "place"
-						? String(target.placeId)
-						: (target.path.split(/[\\/]/).at(-1) ?? "").replace(
-								/\.rbxlx?$/i,
-								"",
-							),
-					startedAt,
-				);
+				this.system.archiveRecovery(recoveryName(target), startedAt);
 			}
 		}
 		window.pid = undefined;
@@ -1386,11 +1484,13 @@ export class Studios {
 		window.studioId = undefined;
 		if (window.threadId || window.waiting.length > 0) {
 			Object.assign(window, newLife(), {
+				isManaged: true,
 				isShown: false,
 				isUnsaved: false,
 				wasShown: false,
 			});
 			this.setState(window, "crashed");
+			window.isClosed = true;
 		} else this.#windows.delete(keyOf(window.target));
 		this.#save();
 		this.on.changed();
@@ -1399,6 +1499,7 @@ export class Studios {
 	setState(window: Window, state: StudioState) {
 		if (window.state !== state) window.since = Date.now();
 		window.state = state;
+		window.isClosed = false;
 		if (state === "ready" || state === "playing") window.note = null;
 		this.on.changed();
 	}
@@ -1425,12 +1526,14 @@ export class Studios {
 	#tick() {
 		const now = Date.now();
 		this.#keepOthersLoud();
+		this.#missBorrowed();
 		const { sleepAfter, closeAfter, handOver } = this.#times;
 		for (const window of [...this.#windows.values()]) {
 			if (window.pid && !this.#isAlive(window) && window.state !== "waiting") {
 				this.#crashed(window);
 				continue;
 			}
+			this.#noticeUser(window);
 			// Whatever joined them, the user's own Studio comes first.
 			if (
 				window.pid &&
@@ -1461,7 +1564,7 @@ export class Studios {
 				continue;
 			}
 			if (window.state === "crashed" && !window.threadId) {
-				if (now - window.since > closeAfter) {
+				if (window.isClosed || now - window.since > closeAfter) {
 					this.#windows.delete(keyOf(window.target));
 					this.on.changed();
 				}
@@ -1486,6 +1589,22 @@ export class Studios {
 			) {
 				this.#close(window);
 			}
+		}
+	}
+
+	/** Which process a borrowed Studio is isn't known. But when the user has none open anymore, it's gone too. */
+	#missBorrowed() {
+		const borrowed = [...this.#windows.values()].filter(
+			({ isManaged }) => !isManaged,
+		);
+		if (borrowed.length === 0) return;
+		const own = new Set(
+			[...this.#windows.values()].flatMap(({ pid }) => pid ?? []),
+		);
+		if (this.system.processes().some((pid) => !own.has(pid))) return;
+		for (const window of borrowed) {
+			window.lose(new StudioLost("The user closed this Studio."));
+			this.#forget(window);
 		}
 	}
 
@@ -1514,23 +1633,25 @@ export class Studios {
 		// A borrowed window is already in the list, but which process it is isn't known.
 		const borrowed = own.filter(({ isManaged }) => !isManaged);
 		return [
-			...own.map((window) => ({
-				id: window.id,
-				name: window.target.name,
-				projectId: window.target.projectId,
-				isManaged: window.isManaged,
-				state: window.state,
-				since: window.since,
-				isShown: window.isShown,
-				isUnsaved: window.isUnsaved,
-				wasShown: window.wasShown,
-				isAsking: this.#isAsking(window),
-				threadId: window.threadId === USER ? null : window.threadId,
-				waiting: window.waiting.map(({ threadId }) => threadId),
-				...this.#look(window.pid),
-				note: window.note,
-				rojo: window.isManaged ? window.rojo : null,
-			})),
+			...own
+				.filter(({ isClosed }) => !isClosed)
+				.map((window) => ({
+					id: window.id,
+					name: window.target.name,
+					projectId: window.target.projectId,
+					isManaged: window.isManaged,
+					state: window.state,
+					since: window.since,
+					isShown: window.isShown,
+					isUnsaved: window.isUnsaved,
+					wasShown: window.wasShown,
+					isAsking: this.#isAsking(window),
+					threadId: window.threadId === USER ? null : window.threadId,
+					waiting: window.waiting.map(({ threadId }) => threadId),
+					...this.#look(window.pid),
+					note: window.note,
+					rojo: window.isManaged ? window.rojo : null,
+				})),
 			...others.flatMap((pid) => {
 				const name = this.system
 					.title(pid)
@@ -1600,6 +1721,8 @@ export class Studios {
 			return;
 		}
 		const { pid, isManaged } = window;
+		// It stopped by itself, and the user doesn't want to see that anymore.
+		if (action === "close" && window.state === "crashed") this.#forget(window);
 		if (!pid || !isManaged) return;
 		switch (action) {
 			case "show":
@@ -1617,12 +1740,13 @@ export class Studios {
 				this.#redrawSoon(window);
 				this.#save();
 				// The user sees it at once. Agents can use it as soon as it's connected again.
-				window.connecting = this.#findAgain(window)
-					.then((isThere) => {
+				void this.#connecting(
+					window,
+					this.#findAgain(window).then((isThere) => {
 						if (window.pid === pid && window.isShown) this.system.redraw(pid);
 						return isThere ? this.#connect(window) : undefined;
-					})
-					.catch(() => {});
+					}),
+				);
 				break;
 			case "hide":
 				window.isShown = false;
@@ -1769,24 +1893,33 @@ export class Studios {
 			.map(({ target }) => target.name);
 	}
 
+	/** How Rojo is doing in the Studio of a place. */
+	rojoOf(target: Target) {
+		const window = this.#windows.get(keyOf(target));
+		return window?.rojo
+			? { ...window.rojo, isManaged: window.isManaged }
+			: null;
+	}
+
 	/** Rojo for this project started, moved or stopped. */
 	rojoChanged(project: string, isOn: boolean) {
 		for (const window of this.#windows.values()) {
 			if (window.target.rojo !== project || !window.isManaged) continue;
-			const wasConnected = window.rojo?.state === "connected";
+			window.hadRojo =
+				isOn && (window.hadRojo || window.rojo?.state === "connected");
 			window.rojo = { state: "off", problem: null };
 			if (!isOn || !window.pid) continue;
-			// A file that the user connected gets its connection back too.
-			this.#connectSoon(window, wasConnected);
+			this.#connectSoon(window);
 		}
 		this.on.changed();
 	}
 
-	/** Without holding up what the user does. A Studio that an agent uses is connected already. */
-	#connectSoon(window: Window, isAsked = false) {
+	/** Without holding up what the user does. One that's in use is connected before it's used the next time. */
+	#connectSoon(window: Window) {
 		if (window.active > 0) return;
-		window.connecting = this.#connect(window, undefined, isAsked).catch(
-			() => {},
+		void this.#connecting(
+			window,
+			this.#connect(window, undefined, window.hadRojo),
 		);
 	}
 
@@ -1883,8 +2016,9 @@ export class Studios {
 				return upload;
 			});
 			window.isUnsaved = false;
-			if (wasOpen) window.wasShown = true;
-			else {
+			// Publishing saved whatever was in it.
+			window.wasShown = wasOpen;
+			if (!wasOpen) {
 				window.isShown = false;
 				this.system.hide(pid);
 			}

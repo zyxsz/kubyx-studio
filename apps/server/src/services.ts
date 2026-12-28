@@ -36,6 +36,7 @@ import { robloxLogs } from "./playtests/log";
 import { Roblox } from "./roblox/roblox";
 import { studioSystem } from "./roblox/system";
 import { keepAwake } from "./roblox/windows";
+import { SoundRoom } from "./sounds/room";
 import { Store } from "./store";
 import { KubyxStudio } from "./studio";
 
@@ -51,6 +52,7 @@ export const attachments = new Attachments(join(dataFolder, "attachments"));
 /** Its files are also offered to the app's window, in `index.ts`. */
 export let designs: DesignRoom | undefined;
 export let models: ModelRoom | undefined;
+export let sounds: SoundRoom | undefined;
 
 /** What agents show in a conversation. The window loads it from here. */
 export const pages = new PageRoom({
@@ -113,6 +115,14 @@ export const studio: KubyxStudio = await KubyxStudio.open(
 	pages,
 	new BlenderMcp(),
 	antigravity,
+	async (host) => {
+		sounds = await SoundRoom.open(
+			{ ...host, dataFolder, address: `http://127.0.0.1:${PORT}` },
+			store,
+			codex,
+		);
+		return sounds;
+	},
 );
 
 export const editor = new CodeEditor(store, dataFolder, {

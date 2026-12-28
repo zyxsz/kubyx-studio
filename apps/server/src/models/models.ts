@@ -151,6 +151,19 @@ const model = z.object({
 	chosen: z.string().nullable().default(null),
 	comments: z.array(comment).default([]),
 	review: review.nullable().default(null),
+	/** The Sounds of its animations. */
+	cues: z
+		.array(
+			z.object({
+				id: z.string(),
+				sound: z.string(),
+				clip: z.string(),
+				at: z.number(),
+				volume: z.number().default(1),
+				rate: z.number().default(1),
+			}),
+		)
+		.default([]),
 });
 export type SavedModel = z.infer<typeof model>;
 
@@ -302,6 +315,7 @@ export class Models {
 			chosen: null,
 			comments: [],
 			review: null,
+			cues: [],
 		};
 		await writeWhole(
 			join(this.folder(project, id), "model.json"),

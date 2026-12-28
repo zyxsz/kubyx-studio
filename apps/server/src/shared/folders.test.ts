@@ -73,6 +73,7 @@ async function pc(name: string, path = join(root, name, "game")) {
 		memory,
 		attachments,
 		folder: join(path, FOLDER),
+		folders,
 		sync: () => folders.sync(project.id),
 		titles: () =>
 			issues
@@ -325,4 +326,20 @@ test("the same Project in two folders of one PC doesn't mix", async () => {
 	expect(readFileSync(join(path, FOLDER, "issues", file), "utf8")).toContain(
 		"title: Changed",
 	);
+});
+
+test("a file that was just edited counts at once, and one that can't be read says so", async () => {
+	const ana = await pc("ana");
+	ana.issues.create(ana.project.id, [{ title: "One", spec: "Old" }], null);
+	await ana.sync();
+	const [name = ""] = filesIn(ana, "issues");
+	const file = join(ana.folder, "issues", name);
+	writeFileSync(file, readFileSync(file, "utf8").replace("Old", "By hand"));
+	expect(await ana.folders.catchUp(ana.project.id)).toEqual([]);
+	expect(ana.issues.find(ana.project.id, 1).spec).toBe("By hand");
+	writeFileSync(file, "Without its facts");
+	expect(await ana.folders.catchUp(ana.project.id)).toEqual([
+		{ path: `issues/${name}`, problem: "It has no facts at the top." },
+	]);
+	expect(ana.issues.find(ana.project.id, 1).spec).toBe("By hand");
 });

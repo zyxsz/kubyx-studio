@@ -33,6 +33,10 @@ class FakePc {
 	isSilent = false;
 	isAsking = false;
 	readonly archived: string[] = [];
+	/** Recovery copies that Studio would ask about, and when they were written. */
+	readonly recovery = new Map<string, number>();
+	/** The user works in whatever Studio is shown. */
+	isUserIn = false;
 	readonly isSuspended = new Set<number>();
 	isSignedIn: boolean | null = true;
 	isPlaying = false;
@@ -91,7 +95,16 @@ class FakePc {
 				this.calls.push("publish");
 				return true;
 			},
-			archiveRecovery: (name) => void this.archived.push(name),
+			isForeground: (pid) =>
+				this.isUserIn && (this.running.get(pid)?.isShown ?? false),
+			archiveRecovery: (name, since, until = Number.POSITIVE_INFINITY) => {
+				if (since > 0) this.archived.push(name);
+				else if ((this.recovery.get(name) ?? until) < until) {
+					this.recovery.delete(name);
+					return [`Archived/${name}`];
+				}
+				return [];
+			},
 			isChanging: () => Date.now() < this.closesAt,
 			uploadOf: () => this.upload,
 			isInTheWay: () => this.isInTheWay && !this.canLetGo,
@@ -627,9 +640,13 @@ test("the user can save a Studio, also one that sleeps, and it may close afterwa
 	await own.change(id, "save");
 	expect(kept).toEqual(["Place 1"]);
 	expect(own.list()[0]).toMatchObject({ isUnsaved: false, wasShown: false });
-	// The user may go on in one that's on the screen.
+	// What was saved is saved, but the user may go on in one that's on the screen.
 	await own.change(id, "show");
 	await own.change(id, "save");
+	expect(own.list()[0]).toMatchObject({ isShown: true, wasShown: false });
+	pc.isUserIn = true;
+	await own.change(id, "save");
+	await pause(20);
 	expect(own.list()[0]).toMatchObject({ wasShown: true });
 	// It's still on the screen when the app comes back.
 	const next = new Studios(
@@ -892,4 +909,114 @@ test("a window on the user's screen only closes once they said yes", async () =>
 	expect(studios.closeFor("a", game, true)).rejects.toThrow("Ask them first");
 	await studios.closeFor("a", game, true, true);
 	expect(studios.list()).toHaveLength(0);
+});
+
+test("a Studio that was closed is gone from the list, also while its agent works on", async () => {
+	await ping("a");
+	await studios.change(only().id, "close");
+	expect(studios.list()).toEqual([]);
+	// The agent still knows its place, and opens it again when it needs it.
+	expect(studios.heldBy("a")).toEqual([game]);
+	expect(await ping("a")).toBe("ok");
+	expect(only().state).toBe("ready");
+	// The same when the user closes its window.
+	await studios.showFor("a", game);
+	crash();
+	await pause(20);
+	expect(studios.list()).toEqual([]);
+	studios.release("a");
+	await pause(20);
+	expect(studios.heldBy("a")).toEqual([]);
+});
+
+test("one that crashed says so, until the user closes it", async () => {
+	await ping("a");
+	crash();
+	await pause(20);
+	expect(only()).toMatchObject({ state: "crashed", note: "Studio crashed." });
+	await studios.change(only().id, "close");
+	expect(studios.list()).toEqual([]);
+});
+
+test("the user's own Studio is gone from the list once they close it", async () => {
+	pc.add({ placeId: 1, age: 100_000 });
+	await ping("a");
+	expect(only().isManaged).toBe(false);
+	crash();
+	await pause(20);
+	expect(studios.list()).toEqual([]);
+	expect(await ping("a")).toBe("ok");
+	expect(only().isManaged).toBe(true);
+});
+
+test("Studio never asks about recovery copies, but one that's in use stays", async () => {
+	pc.recovery.set("1", Date.now() - 1000);
+	await ping("a", game);
+	expect(pc.recovery.size).toBe(0);
+	// The user's own Studio may be writing this one.
+	pc.add({ placeId: 9, age: 50_000 });
+	pc.recovery.set("2", Date.now() - 1000);
+	await ping("a", dungeon);
+	expect(pc.recovery.size).toBe(1);
+});
+
+test("a place that was published can be closed", async () => {
+	await ping("a");
+	await studios.showFor("a", game);
+	await studios.hideFor(game);
+	await studios.publish(game, async () => 1, { by: "a" });
+	await studios.closeFor("a", game, false);
+	expect(pc.running.size).toBe(0);
+});
+
+test("a save counts when Roblox got it, whatever Studio answered", async () => {
+	await studios.use("a", game, async (studio) => {
+		pc.upload = "failed";
+		expect(await studio.arrived(0)).toBe(false);
+		pc.upload = "running";
+		setTimeout(() => {
+			pc.upload = "done";
+		}, 20);
+		expect(await studio.arrived(0)).toBe(true);
+	});
+});
+
+test("Rojo is connected again when it stopped while an agent used the Studio", async () => {
+	const connected: string[] = [];
+	const own = new Studios(
+		pc.link,
+		pc.system,
+		{
+			changed: () => {},
+			save: () => {},
+			connect: async (_, { rojo = "" }) => {
+				connected.push(rojo);
+				return null;
+			},
+		},
+		times,
+	);
+	const run = async () => "ran";
+	const synced: Target = { ...game, rojo: "old.project.json" };
+	await own.use("a", synced, async () => {
+		own.rojoChanged("old.project.json", true);
+	});
+	expect(own.rojoOf(synced)?.state).toBe("off");
+	await Promise.all([own.use("a", synced, run), own.use("a", synced, run)]);
+	expect(own.rojoOf(synced)?.state).toBe("connected");
+	expect(connected).toEqual(["old.project.json", "old.project.json"]);
+	// The place gets its scripts from another Rojo project now.
+	const moved: Target = { ...game, rojo: "new.project.json" };
+	await own.use("a", moved, run);
+	expect(own.connectedTo("new.project.json")).toEqual(["Place 1"]);
+	expect(connected.at(-1)).toBe("new.project.json");
+	// Looking works beside it again once it's connected.
+	expect(await own.peek(moved, run)).toEqual({ result: "ran" });
+	own.end();
+});
+
+test("a Studio the user opened says that Rojo isn't the app's there", async () => {
+	pc.add({ placeId: 1, age: 100_000 });
+	await ping("a", { ...game, rojo: "default.project.json" });
+	expect(studios.rojoOf(game)).toMatchObject({ isManaged: false });
 });

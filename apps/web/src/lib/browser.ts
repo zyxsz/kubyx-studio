@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import * as React from "react";
 import { attempt } from "./api";
 import { isDesktop } from "./desktop";
+import { OneOpening, within } from "./one-opening";
 
 // The browser is a webview on top of the window, one for each Thread that uses it. This side only says where it goes. In a
 // normal browser, which is only used for development, a frame stands in for it.
@@ -22,6 +23,8 @@ type View = {
 	page: Page;
 	/** The webview exists. Without it, the page is only remembered. */
 	isOpen: boolean;
+	/** A second webview at the same time would get in the way of the first. */
+	opening: OneOpening;
 	bounds: Bounds | null;
 	/** How large it was the last time someone saw it. */
 	size: { width: number; height: number };
@@ -49,6 +52,7 @@ function viewOf(key: Key) {
 		id: crypto.randomUUID(),
 		page: empty,
 		isOpen: false,
+		opening: new OneOpening(),
 		bounds: null,
 		size: { width: 1000, height: 720 },
 		isShown: false,
@@ -117,14 +121,36 @@ const tellPlace = (view: View) => {
 	});
 };
 
+/** Windows usually takes less than a second for it. */
+const SLOWEST_OPEN = 20_000;
+
+/** The panel and an agent often ask for the same page at the same moment. */
 async function openPage(view: View, url: string) {
 	setPage(view, { url, isLoading: isDesktop });
-	if (!isDesktop) return;
-	await invoke("browser_open", {
-		view: view.id,
-		url,
-		bounds: view.bounds ?? parked(view),
-	});
+	if (isDesktop) await view.opening.open(url, () => makePage(view, url));
+}
+
+async function makePage(view: View, url: string) {
+	const { id } = view;
+	const bounds = view.bounds ?? parked(view);
+	try {
+		await within(
+			SLOWEST_OPEN,
+			invoke("browser_open", { view: id, url, bounds }),
+			() => {
+				// Whatever holds this one up, the next try gets a new one.
+				view.id = crypto.randomUUID();
+				view.isOpen = false;
+				void invoke("browser_close", { view: id }).catch(() => {});
+				return new Error(
+					"The browser beside this Thread didn't open in time. The next try gets a new one, so try once more.",
+				);
+			},
+		);
+	} catch (error) {
+		setPage(view, { isLoading: false });
+		throw error;
+	}
 	view.isOpen = true;
 	view.told = "";
 	// It may have moved, or been covered, while it was opening.

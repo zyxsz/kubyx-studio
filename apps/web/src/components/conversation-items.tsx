@@ -45,6 +45,7 @@ import { formatWhen } from "@/lib/time";
 import { cardOf } from "./design-card";
 import { ReportsStep } from "./report-step";
 import { ShownPage } from "./shown-page";
+import { SoundCard } from "./sound-card";
 import { StepView } from "./step-view";
 
 const notices = {
@@ -466,6 +467,8 @@ export const BlockView = React.memo(function BlockView({
 				/>
 			);
 		}
+		case "sounds":
+			return <SoundCard id={block.id} soundIds={block.soundIds} />;
 		case "outcome": {
 			const added = block.files.reduce((sum, file) => sum + file.added, 0);
 			const removed = block.files.reduce((sum, file) => sum + file.removed, 0);

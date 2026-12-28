@@ -241,3 +241,50 @@ test("follows the newest log as Roblox writes it", async () => {
 		"0.751.0.2 leave",
 	]);
 });
+
+test("the small log of a launch doesn't hide the game's own", async () => {
+	const line = (rest: string) =>
+		`2026-12-28T15:49:20.112Z,8.447944,777c,6 ${rest}\r\n`;
+	const seen: string[] = [];
+	const follow = () =>
+		followLog(
+			folder,
+			(event) =>
+				seen.push(
+					event.type === "join" ? `join ${event.serverId}` : event.type,
+				),
+			20,
+		);
+	// Roblox waits in the tray, and its log is there already.
+	const game = join(folder, "0.751.0.1_20261228T150447Z_Player_AAAA_last.log");
+	const over = join(folder, "0.751.0.1_20261228T140000Z_Player_CCCC_last.log");
+	writeFileSync(
+		over,
+		line("[FLog::Output] ! Joining game 'over' place 1 at x"),
+	);
+	await settle(20);
+	writeFileSync(game, line("[FLog::RobloxStarter] waiting"));
+	let stop = follow();
+	await settle(80);
+	// Play starts a second Roblox, which hands the game to the first one and closes.
+	writeFileSync(
+		join(folder, "0.751.0.1_20261228T154600Z_Player_BBBB_last.log"),
+		line("[FLog::RobloxStarter] RobloxStarter destroyed"),
+	);
+	await settle(80);
+	appendFileSync(
+		game,
+		line("[FLog::Output] ! Joining game 'new' place 1 at x"),
+	);
+	await settle(80);
+	stop();
+	expect(seen).toEqual(["join new"]);
+	// The app starts again while the game goes on.
+	seen.length = 0;
+	stop = follow();
+	await settle(80);
+	appendFileSync(game, line("[FLog::SingleSurfaceApp] leaveUGCGameInternal"));
+	await settle(80);
+	stop();
+	expect(seen).toEqual(["join new", "leave"]);
+});

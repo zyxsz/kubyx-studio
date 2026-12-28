@@ -91,6 +91,46 @@ const shapes = {
 			/>
 		</>
 	),
+	sounds: (
+		<>
+			<rect
+				className="tone edge"
+				fill="currentColor"
+				x="1.75"
+				y="8.75"
+				width="3.75"
+				height="6.5"
+				rx="1.875"
+			/>
+			<rect
+				className="ink low"
+				fill="currentColor"
+				x="7.25"
+				y="5"
+				width="3.75"
+				height="14"
+				rx="1.875"
+			/>
+			<rect
+				className="ink high"
+				fill="currentColor"
+				x="12.75"
+				y="2"
+				width="3.75"
+				height="20"
+				rx="1.875"
+			/>
+			<rect
+				className="tone edge"
+				fill="currentColor"
+				x="18.25"
+				y="8.75"
+				width="3.75"
+				height="6.5"
+				rx="1.875"
+			/>
+		</>
+	),
 	workflows: (
 		<>
 			<rect

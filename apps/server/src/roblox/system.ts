@@ -45,40 +45,46 @@ const SIGN_IN_FRESH = 5000;
 let signIn = { at: 0, value: null as boolean | null };
 
 /**
- * Studio keeps a recovery copy of every place that wasn't closed the usual way, and asks about it the next time. For the
- * app's own Studios without changes there's nothing to recover, so they go where Studio puts them after "Ignore".
+ * Studio keeps a recovery copy of every place that wasn't closed the usual way, and asks about it the next time. This puts
+ * them where Studio does after "Ignore", so it doesn't ask and nothing is lost.
  */
 export function archiveRecovery(
 	name: string,
 	since: number,
+	until = Number.POSITIVE_INFINITY,
 	folder = join(
 		process.env.LOCALAPPDATA ?? "",
 		"Roblox",
 		"RobloxStudio",
 		"AutoSaves",
 	),
-) {
+): string[] {
+	const moved: string[] = [];
 	try {
 		const archive = join(folder, "Archived");
 		const now = new Date().toISOString().replace(/[-:]|\..*$/g, "");
 		for (const file of readdirSync(folder)) {
 			if (!file.startsWith(`${name}_AutoRecovery_`)) continue;
 			const path = join(folder, file);
-			// Anything older comes from the user's own work.
-			if (statSync(path).mtimeMs < since) continue;
 			const end = extname(file);
-			mkdirSync(archive, { recursive: true });
-			renameSync(
-				path,
-				join(
-					archive,
-					`${file.slice(0, -end.length)}_${now.replace("T", "_")}${end}`,
-				),
+			const next = join(
+				archive,
+				`${file.slice(0, -end.length)}_${now.replace("T", "_")}${end}`,
 			);
+			try {
+				const { mtimeMs } = statSync(path);
+				if (mtimeMs < since || mtimeMs >= until) continue;
+				mkdirSync(archive, { recursive: true });
+				renameSync(path, next);
+				moved.push(next);
+			} catch {
+				// A Studio still has it open. The others can go anyway.
+			}
 		}
 	} catch {
-		// Studio asks then, which is fine too.
+		// Studio never kept any here.
 	}
+	return moved;
 }
 
 const LOGS = join(process.env.LOCALAPPDATA ?? "", "Roblox", "logs");
@@ -192,6 +198,7 @@ function letGo(pid: number) {
 export const studioSystem: StudioSystem = {
 	isChanging,
 	isInTheWay,
+	isForeground,
 	letGo,
 	uploadOf,
 	isInstalled: () => findStudio() !== undefined,

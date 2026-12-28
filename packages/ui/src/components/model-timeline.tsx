@@ -53,6 +53,7 @@ function ModelTimeline({
 	onSpeed,
 	isNarrow = false,
 	className,
+	below,
 	children,
 }: {
 	ref: React.Ref<TimelineHandle>;
@@ -71,6 +72,8 @@ function ModelTimeline({
 	/** With little room, the speed is one button. */
 	isNarrow?: boolean;
 	className?: string;
+	/** More about an animation, such as its sounds, as wide as the animation itself. */
+	below?: (clip: string) => React.ReactNode;
 	/** Buttons at the end. */
 	children?: React.ReactNode;
 }) {
@@ -337,12 +340,13 @@ function ModelTimeline({
 										/>
 									))}
 								</div>
+								{below?.(name)}
 							</div>
 						);
 					})}
 					<span
 						ref={head}
-						className="bg-foreground pointer-events-none absolute bottom-0 left-0 h-7 w-0.5 -translate-x-1/2 rounded-full shadow-[0_0_0_1px_rgb(0_0_0/45%)]"
+						className="bg-foreground pointer-events-none absolute top-7 bottom-0 left-0 min-h-7 w-0.5 -translate-x-1/2 rounded-full shadow-[0_0_0_1px_rgb(0_0_0/45%)]"
 					/>
 				</div>
 			</div>

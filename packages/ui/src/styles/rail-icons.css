@@ -73,6 +73,30 @@
 			transform: translate(1.25px, 0.75px);
 		}
 	}
+	[data-slot="rail-icon"][data-play].i-sounds :is(.low, .high, .edge) {
+		transform-box: fill-box;
+		transform-origin: center;
+		animation: rail-sounds 0.7s cubic-bezier(0.3, 0, 0.1, 1) both;
+	}
+	[data-slot="rail-icon"][data-play].i-sounds .high {
+		animation-delay: 0.08s;
+	}
+	[data-slot="rail-icon"][data-play].i-sounds .edge {
+		animation-name: rail-sounds-edge;
+	}
+	@keyframes rail-sounds {
+		30% {
+			transform: scaleY(0.45);
+		}
+		65% {
+			transform: scaleY(1.08);
+		}
+	}
+	@keyframes rail-sounds-edge {
+		35% {
+			transform: scaleY(1.7);
+		}
+	}
 	[data-slot="rail-icon"][data-play].i-workflows .first {
 		transform-box: view-box;
 		transform-origin: 12px 5.5px;

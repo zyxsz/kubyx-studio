@@ -298,5 +298,25 @@
 		"done": "studio_run says that an unused Studio sleeps and work left running in it stands still, and that background keeps it awake.",
 		"version": "0.2.7",
 		"count": 1
+	},
+	"3885970d-5376-4a53-8e62-865fbf499f3c": {
+		"done": "Designs follow string requires (./, ../, @self/, @game/) and have the modules in StarterPlayerScripts, under StarterPlayer. The guide says so.",
+		"version": "0.2.8",
+		"count": 1
+	},
+	"14d87c4c-daaf-4212-b036-82cfaf37fac7": {
+		"done": "Not reproduced. The panel and the agent both opened the page at the same moment, and now they share one. One that takes over 20 seconds is given up, and the next try gets a new browser.",
+		"version": "0.2.8",
+		"count": 1
+	},
+	"125c6f6e-f87e-42cb-b054-16633728c911": {
+		"done": "issue_plan and issue_update take `replace`: passages of the brief and of several issues in one call, all or nothing. The issue tools take in edited files first, and say when one can't be read.",
+		"version": "0.2.8",
+		"count": 1
+	},
+	"0223f8ea-3378-432a-b14d-1421e67e5267": {
+		"done": "Rojo is connected again before the next use when it stopped while an agent used Studio, also when the place got another Rojo project. studio_reopen says the reason, and studio_playtest names scripts that aren't the same as in the files. Not tried in a real Studio yet.",
+		"version": "0.2.8",
+		"count": 1
 	}
 }

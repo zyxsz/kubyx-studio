@@ -60,6 +60,7 @@ import {
 	type OpenStudio,
 	ROJO_OFF,
 	type SavedStudio,
+	StudioLost,
 	type StudioSystem,
 	Studios,
 	type Target,
@@ -87,6 +88,20 @@ const PUBLISHING = 4 * 60_000;
 const BEGINS_WITHIN = 45_000;
 /** How long scripts may take to arrive in Studio before they count as not synced. */
 const SYNCING = 20_000;
+
+/** Adds something the agent should know. Nothing when the answer has no text for it. */
+function withNote<Result>(result: Result, note: string): Result | undefined {
+	const add = (text: string) => `${text}\n\nNote: ${note}`;
+	if (typeof result === "string") return add(result) as Result;
+	if (
+		result &&
+		typeof result === "object" &&
+		"text" in result &&
+		typeof result.text === "string"
+	) {
+		return { ...result, text: add(result.text) };
+	}
+}
 
 /** The Thread that uses Roblox Studio. */
 export type RobloxUser = {
@@ -148,6 +163,7 @@ export class Roblox {
 					? ROJO_OFF
 					: this.#connect(studio, target),
 			keep: (studio, target) => this.#save(studio, target),
+			recovered: (target, files) => this.#recovered.set(target.name, files),
 		});
 	}
 
@@ -394,6 +410,8 @@ export class Roblox {
 	}
 
 	readonly #warnings = new Map<string, string>();
+	/** Recovery copies that were put away when a place opened, until an agent heard about them. */
+	readonly #recovered = new Map<string, string[]>();
 	readonly #runs = new Map<string, PlaytestRun>();
 	readonly #tries = new Tries();
 
@@ -441,11 +459,12 @@ export class Roblox {
 			});
 		};
 		/** Uses a Studio, but never sits and waits for long until it's free or open. */
-		const useSoon = <Result>(
+		const useSoon = async <Result>(
 			target: Target,
 			run: (studio: OpenStudio) => Promise<Result>,
-		) =>
-			takeTurn(run, {
+		) => {
+			if (target.rojo) await this.#rojo.check(target.rojo);
+			return takeTurn(run, {
 				key: `${threadId} ${target.name}`,
 				name: target.name,
 				coming: this.#coming,
@@ -462,6 +481,7 @@ export class Roblox {
 				},
 				later,
 			});
+		};
 		const use = async <Result>(
 			wanted: string | undefined,
 			run: (studio: OpenStudio) => Promise<Result>,
@@ -524,10 +544,12 @@ export class Roblox {
 				const warning =
 					this.#aboutQuestions(threadId, target) ??
 					this.#warnings.get(target.name) ??
+					this.#aboutRecovery(target) ??
 					this.#aboutFile(threadId, target);
-				if (!warning || typeof result !== "string") return result;
+				const noted = warning && withNote(result, warning);
+				if (!noted) return result;
 				this.#warnings.delete(target.name);
-				return `${result}\n\nNote: ${warning}` as typeof result;
+				return noted;
 			},
 			later,
 			nameOf: (wanted) => this.#find(project, threadId, wanted).name,
@@ -557,13 +579,20 @@ export class Roblox {
 				const before = stops();
 				return () => stops() !== before;
 			},
+			aboutOldScripts: (wanted, studio) =>
+				this.#aboutOldScripts(studio, this.#find(project, threadId, wanted)),
 			reopen: async (wanted, isDiscarding) => {
 				const target = this.#find(project, threadId, wanted);
 				const isAllowed = await mayClose("studio_reopen", target);
 				await this.#studios.reopen(threadId, target, isDiscarding, isAllowed);
-				const problem = this.#warnings.get(target.name);
+				// It may have stopped again right away, and then this connects it once more.
+				if (this.#whyNotSynced(target)) {
+					await this.#studios.use(threadId, target, (studio) =>
+						studio.connect(),
+					);
+				}
+				const why = this.#whyNotSynced(target);
 				this.#warnings.delete(target.name);
-				const why = problem ?? this.#whyNotSynced(target);
 				if (!why || !target.rojo) return why;
 				// Its window can look strange while everything arrives, so what counts is what's in the scripts.
 				const { rojo } = target;
@@ -662,17 +691,64 @@ export class Roblox {
 		return `Studio asks something in the hidden window of ${target.name}${title && title !== "Roblox Studio" ? `: “${title}”` : ". Its title says nothing, and it's often the offer to restore an older state"}. It may change the place, so don't answer it yourself. Tell the user, and bring it to them with studio_show when they're ready. Until then, some things in this Studio may not work.`;
 	}
 
+	/** Told once: a Studio that ended without saving may have left something worth having. */
+	#aboutRecovery({ name }: Target) {
+		const files = this.#recovered.get(name);
+		if (!files) return;
+		this.#recovered.delete(name);
+		return `Studio had recovery copies of ${name} from a time it wasn't closed the usual way. The app put them away and opened the place as it was last saved: ${files.join(", ")}. They only matter if something you or the user did is missing now.`;
+	}
+
 	/** Why the scripts in a place aren't the Project's, or null when they are. */
-	#whyNotSynced({ kind, name, rojo, ...target }: Target) {
-		if (rojo && this.#studios.connectedTo(rojo).includes(name)) return null;
+	#whyNotSynced(place: Target) {
+		const { kind, rojo, ...target } = place;
+		const now = this.#studios.rojoOf(place);
+		if (rojo && now?.state === "connected") return null;
 		if (!rojo) {
 			return kind === "file"
 				? "Rojo isn't connected, because there's no default.project.json beside the file: its scripts are the ones saved in it."
 				: null;
 		}
+		if (now && !now.isManaged) {
+			return "The user opened this Studio themselves, so the app doesn't connect Rojo in it, and its scripts may be old. Ask them to connect it in Rojo's own window there, or to close this Studio, and the app then opens its own.";
+		}
+		if (this.#rojoOff.has(rojo)) {
+			return "Rojo isn't connected, because the user stopped it on the Studios page. The scripts in Studio may be old until they start it there again.";
+		}
+		if (now?.problem) return now.problem;
 		return kind === "file" && !("isCopy" in target && target.isCopy)
 			? "Rojo isn't connected, though there's a Rojo project beside the file: its scripts are the ones saved in it, not the Project's newest. The app only syncs into files it copied itself, so it never changes one of the user's. For a copy to work in, use studio_copy. Otherwise build the file again with Rojo."
-			: "Rojo isn't connected, so its scripts may be old. Look at the Studios page, or call this again in a moment.";
+			: `Rojo isn't connected, so its scripts may be old. Rojo itself ${this.#rojo.about(rojo).problem ? `says: ${this.#rojo.about(rojo).problem}` : `is ${this.#rojo.about(rojo).state}`}.`;
+	}
+
+	/** What to tell about scripts in Studio that aren't what the Project's files say, right before they're played. */
+	async #aboutOldScripts(studio: OpenStudio, target: Target) {
+		const { rojo } = target;
+		// Scripts of the user's own files are the ones saved in them.
+		if (!rojo || (target.kind === "file" && !target.isCopy)) return null;
+		try {
+			let found = await differentScripts(studio, rojo);
+			if (found.count === 0) return null;
+			// Something may be on its way still, or its plugin lost Rojo without saying so.
+			if (!studio.isPlaying) await studio.connect();
+			const isComing = !this.#whyNotSynced(target);
+			const giveUp = Date.now() + SYNCING / 4;
+			while (isComing && found.count > 0 && Date.now() < giveUp) {
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+				found = await differentScripts(studio, rojo);
+			}
+			const { count, names } = found;
+			if (count === 0) return null;
+			const why =
+				this.#whyNotSynced(target) ??
+				"Rojo is connected, so they were probably changed in Studio itself. studio_reopen brings the files in again.";
+			// It's said here already.
+			this.#warnings.delete(target.name);
+			return `This played old scripts: ${names.slice(0, 5).join(", ")}${count > 5 ? ` and ${count - 5} more` : ""} ${count === 1 ? "isn't" : "aren't"} the same in Studio as in the Project's files. ${why}`;
+		} catch (error) {
+			if (error instanceof StudioLost) throw error;
+			return `The app couldn't check whether Studio has the newest scripts. ${error instanceof Error ? error.message : error}`;
+		}
 	}
 
 	/** Told once: in a place file, scripts don't change together with the Project's files. */
@@ -681,7 +757,7 @@ export class Roblox {
 		const key = `${threadId} ${name}`;
 		if (kind !== "file" || !rojo || this.#toldAboutFiles.has(key)) return;
 		this.#toldAboutFiles.add(key);
-		if (this.#studios.connectedTo(rojo).includes(name)) return;
+		if (this.#studios.rojoOf(target)?.state === "connected") return;
 		return "This place is a local file, so Rojo isn't connected: its scripts are the ones in the file, not the Project's newest. Only copies made with studio_copy are synced. Otherwise build the file again with Rojo, or ask the user to connect Rojo on the Studios page.";
 	}
 
@@ -722,6 +798,40 @@ export class Roblox {
 		});
 		await this.store.saveValue("uploads", this.#uploads);
 		if (!result?.id) throw new Error(result?.problem ?? "Roblox gave no id.");
+		return result.id;
+	}
+
+	/** Uploads one recording, and gives back its id. Roblox counts how many each month. */
+	async uploadSound(
+		projectId: string,
+		name: string,
+		file: string,
+		group?: number,
+	) {
+		const { value, about } = this.#key ?? {};
+		const userId = about?.userId;
+		if (!value || about?.problem || !about?.scopes.includes("asset:write")) {
+			throw new Error(
+				"Sounds go to Roblox with a key that may write assets (asset:write), and the app has none. The user can add one in Settings > Roblox.",
+			);
+		}
+		if (!group && !userId) throw new Error("The key belongs to nobody.");
+		const [result] = await uploadPictures({
+			files: [file],
+			name,
+			key: value,
+			creator: group ? { groupId: group } : { userId: userId ?? 0 },
+			known: this.#uploads,
+		});
+		await this.store.saveValue("uploads", this.#uploads);
+		if (!result?.id) throw new Error(result?.problem ?? "Roblox gave no id.");
+		await this.#ownUploads(
+			projectId,
+			Object.keys(this.#uploads).filter(
+				(key) => this.#uploads[key] === result.id,
+			),
+		);
+		this.onShared(projectId);
 		return result.id;
 	}
 
@@ -850,12 +960,21 @@ export class Roblox {
 				.slice(0, -BACKUPS);
 			for (const name of older) await rm(join(folder, name), { force: true });
 		}
-		const { text, failed } = await studio.call("save_place", {}, 3 * 60_000);
-		const status = text.match(/"status":\s*"(\w+)"/)?.[1];
-		if (failed || (status && !["Saved", "NotNeeded"].includes(status))) {
-			throw new Error(text);
+		const since = Date.now();
+		let status: string | undefined;
+		try {
+			const { text, failed } = await studio.call("save_place", {}, 3 * 60_000);
+			status = text.match(/"status":\s*"(\w+)"/)?.[1];
+			if (failed || (status && !["Saved", "NotNeeded"].includes(status))) {
+				throw new Error(text);
+			}
+		} catch (error) {
+			// Studio's log knows better than its answer, which can get lost or come too early.
+			if (target?.kind === "file" || !(await studio.arrived(since))) {
+				throw error;
+			}
 		}
-		studio.markUnsaved(false);
+		studio.markUnsaved(false, since);
 		return `${status === "NotNeeded" ? "There was nothing to save." : `Saved ${studio.name}.`}${backup ? ` The state before is in ${backup}.` : ""}`;
 	}
 
@@ -1329,7 +1448,7 @@ export class Roblox {
 		const before = await newest();
 		const wait = (ms: number) =>
 			new Promise((resolve) => setTimeout(resolve, ms));
-		const isOut = async (upload: () => Upload | null) => {
+		const waitForIt = async (upload: () => Upload | null) => {
 			const canAsk =
 				key && (await versionsOf(placeId, key, { count: 1 })) !== undefined;
 			const start = Date.now();
@@ -1367,6 +1486,16 @@ export class Roblox {
 			throw new Error(
 				"Roblox doesn’t show a new version yet. Look at Studio: it may ask something, or still be publishing.",
 			);
+		};
+		const isOut = async (upload: () => Upload | null) => {
+			try {
+				return await waitForIt(upload);
+			} catch (error) {
+				// Only what Roblox has counts.
+				const latest = before && (await newest().catch(() => undefined));
+				if (latest && latest.number !== before.number) return latest;
+				throw error;
+			}
 		};
 		return this.#studios.publish(this.#targetOf(project, place), isOut, {
 			by,

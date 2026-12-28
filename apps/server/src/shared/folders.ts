@@ -45,7 +45,7 @@ You can change the files by hand. The app takes that over within a few seconds. 
 `,
 	// Git on Windows would otherwise change every file.
 	".gitattributes":
-		"*.md text eol=lf\n*.json text eol=lf\n*.luau text eol=lf\npictures/* binary\n*.jpg binary\n*.webp binary\n*.glb binary\n",
+		"*.md text eol=lf\n*.json text eol=lf\n*.luau text eol=lf\npictures/* binary\n*.jpg binary\n*.webp binary\n*.glb binary\n*.wav binary\n*.mp3 binary\n*.ogg binary\n",
 };
 
 const isText = (path: string) => /\.(md|json)$/.test(path);
@@ -89,6 +89,8 @@ type Watched = {
 	seen: string;
 	/** It looked different the last time. Git may still be writing. */
 	isMoving: boolean;
+	/** Files that can't be read, and why. The app's own copy is older than they are. */
+	unreadable: Map<string, string>;
 	timer?: ReturnType<typeof setTimeout>;
 	work: Promise<void>;
 };
@@ -114,6 +116,7 @@ export class ProjectFolders {
 				project,
 				seen: "",
 				isMoving: false,
+				unreadable: new Map(),
 				work: Promise.resolve(),
 			});
 		}
@@ -125,6 +128,22 @@ export class ProjectFolders {
 		const watched = this.#watched.get(projectId);
 		if (!watched || watched.timer) return;
 		watched.timer = setTimeout(() => void this.sync(projectId), SOON);
+	}
+
+	/**
+	 * Takes in what was changed from outside right now, for an agent that just edited a file. Answers with the files that
+	 * can't be read.
+	 */
+	async catchUp(projectId: string) {
+		const watched = this.#watched.get(projectId);
+		if (!watched) return [];
+		await watched.work;
+		const now = await this.#signature(watched.project);
+		if (watched.isMoving || now !== watched.seen) await this.sync(projectId);
+		return [...watched.unreadable].map(([path, problem]) => ({
+			path,
+			problem,
+		}));
 	}
 
 	/** The files stay. Adding the Project again brings everything back. */
@@ -200,11 +219,20 @@ export class ProjectFolders {
 		for (const [path, text] of Object.entries(FIXED)) {
 			if (!disk.has(path)) await write(root, path, Buffer.from(text));
 		}
+		const unreadable = new Map<string, string>();
 		for (const section of this.sections) {
 			if (await section.isReady(project)) {
-				await this.#syncSection(project, root, section, disk, known);
+				const failed = await this.#syncSection(
+					project,
+					root,
+					section,
+					disk,
+					known,
+				);
+				for (const [path, problem] of failed) unreadable.set(path, problem);
 			}
 		}
+		watched.unreadable = unreadable;
 		await this.store.saveValue(key, Object.fromEntries(known));
 		watched.seen = await this.#signature(project);
 		watched.isMoving = false;
@@ -223,7 +251,7 @@ export class ProjectFolders {
 			(path) => section.owns(path) && !onDisk.has(path),
 		);
 		/** Such as with the marks git leaves when two people changed the same lines. Only a person can solve that. */
-		const unreadable = new Set<string>();
+		const unreadable = new Map<string, string>();
 		let isChanged = false;
 		for (const [path, content] of own) {
 			const now = hash(content);
@@ -233,10 +261,9 @@ export class ProjectFolders {
 				known.set(path, now);
 				isChanged = true;
 			} catch (error) {
-				unreadable.add(path);
-				console.warn(
-					`${path} can't be read: ${error instanceof Error ? error.message : error}`,
-				);
+				const problem = error instanceof Error ? error.message : String(error);
+				unreadable.set(path, problem);
+				console.warn(`${path} can't be read: ${problem}`);
 			}
 		}
 		// All of them at once was an accident, or a branch that never had them.
@@ -263,5 +290,6 @@ export class ProjectFolders {
 			await rm(join(root, path), { force: true });
 			known.delete(path);
 		}
+		return unreadable;
 	}
 }

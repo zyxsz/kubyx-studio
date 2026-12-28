@@ -15,6 +15,7 @@ import {
 	models,
 	PORT,
 	pages,
+	sounds,
 	studio,
 } from "./services";
 
@@ -90,6 +91,7 @@ app.get("/uploads/:token", async (c) => {
 // What Designs are made of: the game's own files, fonts and pictures. The address can't be guessed either.
 if (designs) app.route("/design", designs.routes());
 if (models) app.route("/model", models.routes());
+if (sounds) app.route("/sound", sounds.routes());
 
 // Only the programs the app starts for Codex and Gemini know such an address.
 app.route("/jobs", jobRoutes);

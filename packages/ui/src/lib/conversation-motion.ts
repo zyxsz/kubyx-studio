@@ -12,6 +12,8 @@
 //  - The anchor may be replaced while it's in view, such as when code gets its colors. So what's around it is known too,
 //    up to the message it's in. Without any of them, the end of the conversation stays where it is: guessing that everything
 //    changed below would throw the reader thousands of pixels away.
+//  - Nothing inside of a box with its own scrolling is an anchor, only the box. Its lines move without the conversation, and
+//    making up for that would throw the reader as far as they scrolled in the box.
 //  - Animations add up instead of replacing each other, so changes can overlap safely.
 //
 // The scroller must be `flex-direction: column-reverse`: the browser then keeps it at the end by itself, and
@@ -87,6 +89,17 @@ function piecesOf(body: HTMLElement) {
 	return marked.length > 0 ? marked : [...body.children];
 }
 
+/** Whether what's in an element can move while the element stays. */
+function scrollsItself(element: Element) {
+	const { overflowY, maxHeight } = getComputedStyle(element);
+	if (overflowY === "visible" || overflowY === "clip") return false;
+	return (
+		element.scrollHeight > element.clientHeight + 1 ||
+		// It may still get longer than that.
+		(overflowY !== "hidden" && maxHeight !== "none")
+	);
+}
+
 export class ConversationMotion {
 	#height: number;
 	#spare = 0;
@@ -152,7 +165,15 @@ export class ConversationMotion {
 		return element.getBoundingClientRect().top - glided - bottom;
 	}
 
-	#hold(element: Element) {
+	#hold(wanted: Element) {
+		let element = wanted;
+		for (
+			let one: Element | null = wanted;
+			one && one !== this.content;
+			one = one.parentElement
+		) {
+			if (scrollsItself(one)) element = one;
+		}
 		const around = new Set([element]);
 		let top: Element | null = element;
 		while (top?.parentElement && top.parentElement !== this.content) {

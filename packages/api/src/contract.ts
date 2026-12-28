@@ -1056,6 +1056,156 @@ export type ModelGroup = {
 	picture: string | null;
 };
 
+export const soundKinds = ["effect", "ambience", "music"] as const;
+export type SoundKind = (typeof soundKinds)[number];
+/** Codex' own Sound tool, on the user's plan, or ElevenLabs with their key. */
+export const soundMakers = ["codex", "elevenlabs"] as const;
+export type SoundMaker = (typeof soundMakers)[number];
+
+/** What was measured in a recording. */
+export type SoundFacts = {
+	seconds: number;
+	/** When one begins to hear something. */
+	start: number;
+	/** When its strongest hit lands. */
+	hit: number;
+	/** The loudest it gets, from 0 to 1. */
+	peak: number;
+	/** How loud its loudest part feels, in dB. */
+	level: number;
+	/** Its shape in a few bars, from 0 to 100. */
+	bars: number[];
+};
+
+/** One way a Sound could be. */
+export type SoundVariant = SoundFacts & {
+	id: string;
+	title: string;
+	about: string;
+	/** `file`: an agent had it already. */
+	by: SoundMaker | "file";
+	prompt: string;
+	loops: boolean;
+	madeAt: number;
+	/** The name of its file. */
+	file: string;
+	/** Changes with its file. */
+	stamp: string;
+	/** The agent thinks it's the best one. */
+	isPick: boolean;
+	/** Its id on Roblox, once it's in the game. */
+	asset: string | null;
+};
+
+/** Something one hears in the game. */
+export type Sound = {
+	/** The name of its folder, such as "hammer-hit". */
+	id: string;
+	title: string;
+	about: string;
+	kind: SoundKind;
+	updatedAt: number;
+	threadId: string | null;
+	variants: SoundVariant[];
+	/** The variant the user decided on. */
+	chosen: string | null;
+	/** An agent waits for the user to choose. Sounds that were shown together have the same `id`. */
+	ask: { id: string; threadId: string } | null;
+};
+
+/** Where a Sound plays in an animation of a 3D model. */
+export type SoundCue = {
+	id: string;
+	/** The Sound's id. The variant is the chosen one, or else the first. */
+	sound: string;
+	/** The animation, as in Blender. */
+	clip: string;
+	/**
+	 * When its hit lands, in seconds of the animation. Ambience and music begin there instead. So another variant, with its hit
+	 * somewhere else, still fits.
+	 */
+	at: number;
+	/** From 0 to 2. */
+	volume: number;
+	/** How fast it plays, which also changes its pitch. */
+	rate: number;
+};
+
+/** How long a recording plays until the moment that has to fit, in seconds. */
+export const soundLead = (
+	{ rate }: Pick<SoundCue, "rate">,
+	{ hit, start }: Pick<SoundVariant, "hit" | "start">,
+	kind: SoundKind,
+) => (kind === "effect" ? hit : start) / rate;
+
+/** When a recording has to begin, in seconds of an animation that plays at this speed. Below zero, its beginning is left out. */
+export const soundBegins = (at: number, lead: number, speed = 1) =>
+	at - lead * speed;
+
+/** How loud everything is meant to be, in dB. A phone is quiet, and the music is under it. */
+const EVEN = { effect: -18, ambience: -30, music: -26 };
+
+/** Recordings come out very differently loud. This makes them alike, in the app and in the game. */
+export const soundGain = (
+	{ level, peak }: Pick<SoundVariant, "level" | "peak">,
+	kind: SoundKind,
+) =>
+	peak < 0.01
+		? 1
+		: Math.min(
+				3,
+				0.98 / peak,
+				Math.max(0.05, 10 ** ((EVEN[kind] - level) / 20)),
+			);
+
+/** The variant that counts: the one the user chose, or else the agent's favorite. */
+export const soundHeard = <One extends { id: string; isPick: boolean }>({
+	variants,
+	chosen,
+}: {
+	variants: One[];
+	chosen: string | null;
+}): One | undefined =>
+	variants.find(({ id }) => id === chosen) ??
+	variants.find(({ isPick }) => isPick) ??
+	variants[0];
+
+/** An agent makes or listens to sounds in the background. */
+export type SoundJob = {
+	id: string;
+	projectId: string;
+	threadId: string;
+	title: string;
+	doing: string;
+	startedAt: number;
+};
+
+export type Sounds = {
+	sounds: Sound[];
+	jobs: SoundJob[];
+	/** Where the server offers their files. Ends with a slash. */
+	files: string;
+};
+
+/** The user's account on ElevenLabs, without the key itself. */
+export type ElevenLabsKey = {
+	email: string | null;
+	name: string | null;
+	/** Such as "creator". */
+	plan: string | null;
+	/** Credits. `null` when the key may not read them. */
+	used: number | null;
+	limit: number | null;
+	/** When the credits start over. */
+	renewsAt: number | null;
+	/** The plan was cancelled, and the credits are gone after this. */
+	endsAt: number | null;
+	/** Why it doesn't work. */
+	problem: string | null;
+	/** It works, but may not read the account. */
+	isLimited: boolean;
+};
+
 export type ModelSummary = {
 	/** The name of its folder, such as "corgi". */
 	id: string;
@@ -1080,6 +1230,8 @@ export type ModelSummary = {
 	/** The variant the user decided on. */
 	chosen: string | null;
 	review: ModelReview | null;
+	/** The Sounds of its animations. */
+	cues: SoundCue[];
 	openComments: number;
 	/** Scripts and other files somebody put into its folder. They’re deleted with it. */
 	ownFiles: string[];
@@ -1328,6 +1480,15 @@ export type StepAction =
 			cost?: number;
 			text?: string;
 	  }
+	/** Something with the Project’s Sounds. `answer` is what the user said about some. */
+	| {
+			type: "sound";
+			tool: SoundTool | "answer";
+			about: string;
+			/** The Sounds that were made or shown. */
+			soundIds?: string[];
+			text?: string;
+	  }
 	/** Told the makers of the app what could be better about it. */
 	| { type: "feedback"; title: string; text: string }
 	/** A page of HTML that the agent made. Once it's shown, it stands in the conversation itself. */
@@ -1417,6 +1578,18 @@ export type Workflows = { workflows: Workflow[]; runs: WorkflowRun[] };
 
 export const issueTools = ["list", "read", "plan", "create", "update"] as const;
 export type IssueTool = (typeof issueTools)[number];
+
+export const soundTools = [
+	"create",
+	"generate",
+	"music",
+	"review",
+	"sync",
+	"show",
+	"list",
+	"publish",
+] as const;
+export type SoundTool = (typeof soundTools)[number];
 
 export const memoryTools = [
 	"search",
@@ -1849,6 +2022,11 @@ export type Settings = {
 	images: boolean;
 	/** What makes them in every Thread. Empty means that each Thread asks once. */
 	imageModel: string;
+	/** Agents may make sounds and music. */
+	sounds: boolean;
+	/** What makes effects and ambience, and what makes music. */
+	soundMaker: SoundMaker;
+	musicMaker: SoundMaker;
 	/** Kubyx puts some emojis into what it says to the user. */
 	emojis: boolean;
 	/** The PC doesn't fall asleep while an agent works, or waits a few hours for a limit. */
@@ -1947,6 +2125,9 @@ export const defaultSettings: Settings = {
 	autoFeedback: true,
 	images: true,
 	imageModel: "",
+	sounds: true,
+	soundMaker: "codex",
+	musicMaker: "codex",
 	emojis: false,
 	keepAwake: true,
 	requestPort: 4517,
@@ -2150,6 +2331,7 @@ export type Overview = {
 	openRouter: OpenRouterKey | null;
 	/** The user's key from Google AI Studio, without the key itself. */
 	googleKey: GoogleKey | null;
+	elevenLabs: ElevenLabsKey | null;
 	/** The newest first. The one without an end is being played right now. */
 	playtests: PlaytestSummary[];
 	/** Goes up whenever a plan or an issue changes. */
@@ -2158,6 +2340,8 @@ export type Overview = {
 	designRevision: number;
 	/** Goes up whenever a 3D model changed. */
 	modelRevision: number;
+	/** Goes up whenever a Sound changed. */
+	soundRevision: number;
 	/** Goes up whenever a workflow or a run of one changed. */
 	workflowRevision: number;
 };
@@ -2524,6 +2708,28 @@ export const inputs = {
 	importKit: z.object({ id, from: id }),
 	saveRules: z.object({ id, rules: z.string().trim().max(50_000) }),
 	model: z.object({ id, model: modelId }),
+	sound: z.object({ id, sound: modelId }),
+	chooseSound: z.object({ id, sound: modelId, variant: modelId.nullable() }),
+	answerSounds: z.object({
+		id,
+		/** Of the question, not of a Sound. */
+		ask: z.string().max(100),
+		text: z.string().trim().max(5000),
+	}),
+	changeCue: z.object({
+		id,
+		model: modelId,
+		cue: z.string().max(100),
+		/** `null` takes it away. */
+		change: z
+			.object({
+				at: z.number().min(-60).max(3600),
+				volume: z.number().min(0).max(2),
+				rate: z.number().min(0.25).max(4),
+			})
+			.partial()
+			.nullable(),
+	}),
 	chooseModel: z.object({ id, model: modelId, variant: modelId.nullable() }),
 	commentModel: z.object({
 		id,
@@ -2664,6 +2870,9 @@ export const inputs = {
 				.regex(/^(https?:\/\/[^\s?#]+)?$/)
 				.transform((url) => url.replace(/\/+$/, "")),
 			imageModel: z.string().trim().max(200),
+			sounds: z.boolean(),
+			soundMaker: z.enum(soundMakers),
+			musicMaker: z.enum(soundMakers),
 			blender: z.string().trim().max(1000),
 			font,
 			codeFont: font,

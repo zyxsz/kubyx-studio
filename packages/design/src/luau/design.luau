@@ -41,8 +41,6 @@ function R.tree(json: string)
 		if parent == R.game then
 			local ok, s = pcall(R.service, node.className)
 			inst = if ok then s else nil
-		elseif node.className == "StarterPlayerScripts" or node.className == "StarterCharacterScripts" then
-			return
 		end
 		local class = node.className
 		if not inst then
@@ -70,15 +68,49 @@ local loaded, loading = {}, {}
 local order = {} -- modules in the order they were asked for
 R.mocks = {} -- by the module's path in the tree
 local requireFn
+-- The module that a path such as "./Card" means, seen from the script that asks for it
+local function follow(script: any, path: string): any
+	local function fail(why: string) error(`require("{path}"): {why}`, 4) end
+	local parts = string.split(path, "/")
+	local first = table.remove(parts, 1)
+	local at = script
+	if first == "@game" then
+		at = R.game
+	elseif first ~= "@self" and first ~= "." and first ~= ".." then
+		fail('a path has to begin with "./", "../", "@self/" or "@game/".')
+	elseif script == R.game then
+		fail('a file of the Design isn\'t in the game\'s tree. Use "@game/ReplicatedStorage/...", or lab.file and lab.piece for the Design\'s own files.')
+	elseif first ~= "@self" then
+		at = script.Parent
+		if first == ".." then at = at and at.Parent end
+	end
+	for _, part in parts do
+		if not at then fail("it leads out of the game.") end
+		if part == ".." then
+			at = at.Parent
+		elseif part ~= "." then
+			local ok, service = false, nil
+			if at == R.game then ok, service = pcall(R.service, part) end
+			local child = if ok then service else at:FindFirstChild(part)
+			if not child then fail(`{R.pathOf(stateOf(at))} has no {part}.`) end
+			at = child
+		end
+	end
+	return at
+end
+local function requireFrom(script: any): (any) -> any
+	return function(what) return requireFn(if type(what) == "string" then follow(script, what) else what) end
+end
 local function run(source: string, name: string, script: any): any
-	local fn = host.load("local script=...;" .. source, name)
+	local own = requireFrom(script)
+	local fn = host.load("local script,require=...;" .. source, name)
 	if type(fn) == "string" then
-		-- (a file with 200 locals has no room for one more: it finds `script` among its globals)
+		-- (a file with 200 locals has no room for more: it finds them among its globals)
 		fn = host.load(source, name)
 		if type(fn) == "string" then error(fn, 0) end
-		setfenv(fn, setmetatable({ script = script }, { __index = env }) :: any)
+		setfenv(fn, setmetatable({ script = script, require = own }, { __index = env }) :: any)
 	end
-	return fn(script)
+	return fn(script, own)
 end
 -- A service's client without its server: the functions its file declares, each one shown in the lab when it's called
 local function standIn(st: any, source: string): any
@@ -101,11 +133,11 @@ local function standIn(st: any, source: string): any
 	return out
 end
 function requireFn(what: any): any
-	if R.typeof(what) ~= "Instance" then error("Attempted to call require with invalid argument(s).", 2) end
+	if R.typeof(what) ~= "Instance" then error("Attempted to call require with invalid argument(s).", 3) end
 	local st = stateOf(what)
 	local have = loaded[st]
 	if have then return have[1] end
-	while loading[st] do if loading[st] == coroutine.running() then error(`Requested module was required recursively: {R.pathOf(st)}`, 2) end R.task.wait() end if loaded[st] then return loaded[st][1] end
+	while loading[st] do if loading[st] == coroutine.running() then error(`Requested module was required recursively: {R.pathOf(st)}`, 3) end R.task.wait() end if loaded[st] then return loaded[st][1] end
 	local path = R.pathOf(st)
 	loading[st] = coroutine.running()
 	table.insert(order, st)
@@ -151,7 +183,7 @@ function R.unfinished(): string
 	end
 	return R.encode(out)
 end
-env.require, env.type, env.typeof = requireFn, R.type, R.typeof
+env.require, env.type, env.typeof = requireFrom(R.game), R.type, R.typeof
 R.real = {}
 
 -- ===== a design =====

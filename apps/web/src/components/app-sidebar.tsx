@@ -269,6 +269,7 @@ export type PageName =
 	| "designs"
 	| "design-kit"
 	| "3d"
+	| "sounds"
 	| "places"
 	| "playtests"
 	| "studios"

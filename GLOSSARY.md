@@ -129,7 +129,7 @@ One of several screens a Design shows, one at a time, such as the buttons of a k
 _Avoid_: Situation (which is something that happens on a page), tab
 
 **Variant**:
-One way a Design or a 3D Model could look. All variants of a Design show the same state, and the user chooses one.
+One way a Design or a 3D Model could look, or a Sound could be. All variants of a Design show the same state, and the user chooses one.
 _Avoid_: Version, option
 
 **Situation**:
@@ -139,6 +139,14 @@ _Avoid_: Preset, scenario
 **Part**:
 A piece of a Design that can be looked at alone, such as the mission card of the HUD.
 _Avoid_: Section, component
+
+**Sound**:
+One thing one hears in the game: an effect, an ambience or music. It has Variants, and the user chooses one.
+_Avoid_: Audio, SFX, clip
+
+**Cue**:
+Where a Sound plays in an animation of a 3D model: the moment its hit lands, how loud and how fast.
+_Avoid_: Marker, event, trigger
 
 **Design Kit**:
 What every interface of a Project has in common: its rules, colors, fonts and pieces, and pictures of the Designs the user decided on.

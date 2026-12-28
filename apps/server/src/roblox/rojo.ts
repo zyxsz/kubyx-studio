@@ -171,6 +171,12 @@ export class RojoServers {
 		);
 	}
 
+	/** Whether one that the user runs is still there. The app's own ones say so themselves when they stop. */
+	async check(project: string) {
+		const known = this.#servers.get(project);
+		if (known?.state === "running" && !known.isOurs) await this.look([project]);
+	}
+
 	/** The port where this Rojo project is served. Starts Rojo if nobody did. */
 	async serve(project: string): Promise<number> {
 		const known = this.#servers.get(project);

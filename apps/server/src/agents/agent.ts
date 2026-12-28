@@ -132,6 +132,12 @@ You can make pictures with image_generate: icons, thumbnails, textures, decals, 
 - Load the skill “images” with kubyx_skill before the first one. The user chooses in the app what makes them, and Google's API and models on OpenRouter cost their money for each picture, so make few and good ones.
 - When you have a picture tool of your own as well, use image_generate instead: the user chose what makes their pictures, and sees what they cost.`;
 
+const SOUNDS = `
+
+You can make sound effects and music with the sound_ tools, and have them heard by GPT-6.3 Astra, because you can't hear yourself. The user has them on a Sounds page and hears them on the animations of their 3D models.
+- Load the skill “sounds” with kubyx_skill before the first one.
+- They choose between variants with sound_show. Never say how something sounds unless sound_review or sound_create told you.`;
+
 /** Whoever talks about 3D models knows it from the first message on. */
 const wayText = (way: ModelWay | null) => `
 
@@ -245,6 +251,7 @@ export const instructionsFor = (
 		? MODELS
 		: "") +
 	(tools.some(({ name }) => name === "image_generate") ? IMAGES : "") +
+	(tools.some(({ name }) => name === "sound_generate") ? SOUNDS : "") +
 	(modelWay !== undefined ? wayText(modelWay) : "") +
 	(tools.some(({ name }) => name === "app_feedback") ? FEEDBACK_ON_APP : "") +
 	(memory ? memoryText(memory) : "");
@@ -427,6 +434,31 @@ export type Discovery = {
 	usage: UsageNews | null;
 };
 
+export type SoundFile = { data: Uint8Array; type: string };
+
+export type SoundTalk = {
+	folder: string;
+	instructions: string;
+	parts: (
+		| { type: "text"; text: string }
+		| { type: "picture"; mediaType: string; data: string }
+		| { type: "sound"; path: string }
+	)[];
+	/** What it can use, besides what the Provider has for sounds. */
+	tools: {
+		name: string;
+		description: string;
+		input: z.ZodRawShape;
+		run(
+			input: Record<string, unknown>,
+		): Promise<{ text: string; sounds?: SoundFile[] }>;
+	}[];
+	/** It made one, as a WAV. `wanted` is what it asked for. */
+	onSound?(data: Uint8Array, wanted: string): Promise<void>;
+	onDoing?(doing: string): void;
+	signal: AbortSignal;
+};
+
 export type AgentProvider = {
 	/** Has a tool of its own to ask the user, and goes on meanwhile. */
 	asksLater?: boolean;
@@ -455,6 +487,8 @@ export type AgentProvider = {
 		references: string[];
 		signal: AbortSignal;
 	}): Promise<{ mediaType: string; data: string; prompt?: string }>;
+	/** Lets a model listen to sounds, and make some. Answers with what it said at the end. */
+	talkAboutSounds?(wanted: SoundTalk): Promise<string>;
 	/** What it kept about a conversation, or null when it's gone. */
 	history?(folder: string, sessionId: string): Promise<History | null>;
 	/** What the agent of a conversation can use, besides the app's own tools. */

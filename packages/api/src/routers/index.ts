@@ -66,6 +66,36 @@ export const appRouter = router({
 			ctx.studio.resetGoogleSpend(),
 		),
 	}),
+	sound: router({
+		all: publicProcedure
+			.input(inputs.id)
+			.query(({ ctx, input }) => ctx.studio.sounds(input.id)),
+		key: publicProcedure
+			.input(inputs.imageKey)
+			.mutation(({ ctx, input }) => ctx.studio.setElevenLabsKey(input.key)),
+		/** Asks ElevenLabs again what's left. */
+		refresh: publicProcedure.mutation(({ ctx }) =>
+			ctx.studio.refreshElevenLabs(),
+		),
+		choose: publicProcedure
+			.input(inputs.chooseSound)
+			.mutation(({ ctx, input }) =>
+				ctx.studio.chooseSound(input.id, input.sound, input.variant),
+			),
+		answer: publicProcedure
+			.input(inputs.answerSounds)
+			.mutation(({ ctx, input }) =>
+				ctx.studio.answerSounds(input.id, input.ask, input.text),
+			),
+		delete: publicProcedure
+			.input(inputs.sound)
+			.mutation(({ ctx, input }) =>
+				ctx.studio.deleteSound(input.id, input.sound),
+			),
+		changeCue: publicProcedure
+			.input(inputs.changeCue)
+			.mutation(({ ctx, input }) => ctx.studio.changeCue(input)),
+	}),
 	thread: router({
 		watch: publicProcedure
 			.input(inputs.id)

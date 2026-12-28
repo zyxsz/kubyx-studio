@@ -49,6 +49,7 @@ import {
 	ScheduleIcon,
 	SearchIcon,
 	SkillIcon,
+	SoundIcon,
 	StudioIcon,
 	TerminalIcon,
 	ToolIcon,
@@ -586,6 +587,30 @@ function modelLook({ tool, about }: ModelStep): Look {
 	}
 }
 
+function soundLook({
+	tool,
+	about,
+}: Extract<StepAction, { type: "sound" }>): Look {
+	const icon = SoundIcon;
+	const target = about || "the sounds";
+	const looks: Record<typeof tool, Look["verb"]> = {
+		create: ["Handing to Astra", "Handed to Astra", "hand to Astra"],
+		generate: ["Making the sound", "Made the sound", "make the sound"],
+		music: ["Making the music", "Made the music", "make the music"],
+		review: ["Listening to", "Listened to", "listen to"],
+		sync: ["Placing sounds on", "Placed sounds on", "place sounds on"],
+		show: ["Showing you", "Showed you", "show you"],
+		list: ["Looking at", "Looked at", "look at"],
+		publish: [
+			"Putting into the game",
+			"Put into the game",
+			"put into the game",
+		],
+		answer: ["You listened to", "You listened to", "listen to"],
+	};
+	return { icon, verb: looks[tool], target };
+}
+
 function issueLook({
 	tool,
 	about,
@@ -671,6 +696,8 @@ export function lookOf(action: StepAction): Look {
 			return designLook(action);
 		case "model":
 			return modelLook(action);
+		case "sound":
+			return soundLook(action);
 		case "page":
 			return {
 				icon: PageIcon,
@@ -1118,6 +1145,9 @@ function bodyOf({ action, error }: StepItem): React.ReactNode {
 	if (action.type === "design" && !error) {
 		const { images, text } = action;
 		return (images?.length || text) && <DesignBody action={action} />;
+	}
+	if (action.type === "sound" && !error) {
+		return action.text && <Output>{action.text}</Output>;
 	}
 	if (action.type === "page" && !error) {
 		return action.images?.length ? <Pictures images={action.images} /> : null;

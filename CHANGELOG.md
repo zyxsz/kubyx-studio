@@ -2,6 +2,23 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.8
+
+- **Sounds and music for your game.** Agents make effects, ambience and music, in several variants. You hear them right in the conversation and choose the best one, or say what should be different. All of them are on the new Sounds page.
+- **Hear them on your animations.** On the 3D page, each sound lies at its frame below the animation. Try the variants while it plays, drag a sound to another frame, or make it louder.
+- **GPT-6.3 Astra does the listening.** An agent can hand it a whole job: it looks at the animation, makes the sounds, listens to them, repairs what isn't right, and puts every hit on its frame.
+- **Codex or ElevenLabs makes them.** Codex is part of your ChatGPT plan. With a key from ElevenLabs, you get SFX v3 and music with singing, and the settings show the account, the credits that are left and when they renew.
+- **Into the game**: the sounds you chose are uploaded, and your models play them on their frames.
+- **No more “3D model” windows in Alt+Tab.** Taking pictures of 3D models, Designs and pages left empty entries there. Those from before go away when Windows restarts.
+- **Scripts in Studio stay up to date**: when Rojo stops while an agent works, the app connects it again before the agent goes on. If that isn't possible, the agent hears why, and a playtest says which scripts are old.
+- **Studio asks less.** Old recovery copies are put away instead of blocking a hidden Studio, and nothing of them is deleted. A place that was only looked at no longer counts as changed, and a save counts once Roblox has it.
+- **A Studio you closed is gone from the list**, and one that crashed can be closed there.
+- **Your playtests are noticed again** when Roblox was still waiting beside the clock.
+- **Scrolling inside a box in a conversation** no longer moves the conversation.
+- **Designs run more of your game's own interface**: modules kept with the client scripts, and those that load others with `require("./Name")`.
+- **Agents change one passage** of a plan and its issues without writing everything again. When you or an agent edit the files of issues by hand, that counts right away.
+- The browser beside a Thread no longer opens a page twice at the same moment, and gets a fresh start when it doesn't open.
+
 ## 0.2.7
 
 - **Scheduled tasks**: agents work by themselves at a time of day, again and again, once, or when another program sends a request. Each run gets a new Thread, or they all go on in one. Set them up in the settings, or just ask an agent, such as “come back when the limit for pictures resets”. The app has to be open for it, and the PC awake.

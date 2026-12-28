@@ -42,6 +42,7 @@ export type DuoShape = {
 		| "issues"
 		| "designs"
 		| "models"
+		| "sounds"
 		| "workflows"
 		| "places"
 		| "playtests"
@@ -687,6 +688,16 @@ export const PauseIcon: DuoShape = {
 		tone(box(4, 3, 6.5, 18, 2.5)),
 		ink(box(13.5, 3, 6.5, 18, 2.5), moves("breathe")),
 	],
+};
+/** Two bars of a recording, and the loud ones between them. */
+export const SoundIcon: DuoShape = {
+	duo: [
+		tone(box(2, 9, 3.5, 6, 1.75)),
+		tone(box(18.5, 9, 3.5, 6, 1.75)),
+		ink(box(7.5, 5, 3.5, 14, 1.75), moves("breathe")),
+		ink(box(13, 2.5, 3.5, 19, 1.75), moves("breathe", undefined, 120)),
+	],
+	page: "sounds",
 };
 export const PhoneIcon: DuoShape = {
 	duo: [

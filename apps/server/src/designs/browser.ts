@@ -150,6 +150,9 @@ export class HiddenBrowser {
 				"--mute-audio",
 				"--hide-scrollbars",
 				"--force-color-profile=srgb",
+				// Edge tells Windows about each tab, so Alt+Tab can show it, also without a window. Windows then keeps the entry
+				// for good, however the browser is closed.
+				"--disable-features=msWindowTabManagerPublic",
 				// Nobody looks at it, and it still has to run at full speed.
 				"--disable-background-timer-throttling",
 				"--disable-renderer-backgrounding",
@@ -327,7 +330,7 @@ export class HiddenBrowser {
 		});
 	}
 
-	/** Lets it close by itself. Ended from outside, it can leave empty windows behind in Alt+Tab. */
+	/** Lets it close by itself, so it can clean up its profile. */
 	async close() {
 		clearTimeout(this.#idle);
 		const starting = this.#running;

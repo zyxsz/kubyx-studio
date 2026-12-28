@@ -15,9 +15,11 @@ import {
 	pageTools,
 	pictureTools,
 	type ScheduleTool,
+	type SoundTool,
 	type StepAction,
 	type StudioTool,
 	scheduleTools,
+	soundTools,
 	studioTools,
 	type ThreadTool,
 	threadTools,
@@ -28,6 +30,7 @@ import { FEEDBACK } from "../feedback/tools";
 import { kubyxSkills } from "../kubyx/kubyx";
 import { SHOWN_PAGE } from "../pages/tools";
 import { readPlayed } from "../roblox/played";
+import { SHOWN_SOUNDS } from "../sounds/shown";
 import { ASK, readAnswers, toQuestions } from "./ask-tool";
 
 /** The name agents see in front of the app's own tools. */
@@ -59,6 +62,20 @@ export function toAppAction(
 	const model = name.replace(/^(model|blender)_/, "") as ModelTool;
 	if (/^(model|blender)_/.test(name) && modelTools.includes(model)) {
 		return toModelAction(model, input);
+	}
+	const sound = name.replace(/^sound_/, "") as SoundTool;
+	if (name.startsWith("sound_") && soundTools.includes(sound)) {
+		return {
+			type: "sound",
+			tool: sound,
+			about: text(input.title) || text(input.animation),
+			...((text(input.description) ||
+				text(input.brief) ||
+				text(input.question)) && {
+				text:
+					text(input.description) || text(input.brief) || text(input.question),
+			}),
+		};
 	}
 	const page = name.replace(/^page_/, "") as PageTool;
 	if (name.startsWith("page_") && pageTools.includes(page)) {
@@ -464,6 +481,23 @@ function withLook(
 	};
 }
 
+/** What came out, and which Sounds the user can hear there. */
+function withSounds(
+	action: Extract<StepAction, { type: "sound" }>,
+	output: string,
+): StepAction {
+	const soundIds = output.match(SHOWN_SOUNDS)?.[1]?.split(", ");
+	// What a sound was made from says more than what the agent heard about it.
+	const said = output.replace(SHOWN_SOUNDS, "").trim();
+	return {
+		...action,
+		...(soundIds && { soundIds }),
+		...(!["generate", "music", "create", "show"].includes(action.tool) && {
+			text: said.slice(0, MAX_OUTPUT) || undefined,
+		}),
+	};
+}
+
 /** Which page it was, or what it looked like while it was tried out. */
 function withPage(
 	action: Extract<StepAction, { type: "page" }>,
@@ -560,6 +594,7 @@ export function withAppResult(action: StepAction, output: string): StepAction {
 	if (action.type === "model") return withModel(action, output);
 	if (action.type === "picture") return withPicture(action, output);
 	if (action.type === "page") return withPage(action, output);
+	if (action.type === "sound") return withSounds(action, output);
 	if (action.type === "browser") return withSite(action, output);
 	if (action.type === "issue") return withIssues(action, output);
 	if (action.type === "workflow") return withWorkflow(action, output);

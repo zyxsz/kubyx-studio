@@ -1,6 +1,7 @@
 import type {
 	MemoryState,
 	Models,
+	Sounds,
 	StudiosState,
 	Work,
 	Workflows,
@@ -22,6 +23,8 @@ export const MemoryContext = React.createContext<MemoryState | null>(null);
 export const WorkContext = React.createContext<Work | null>(null);
 
 export const ModelsContext = React.createContext<Models | null>(null);
+
+export const SoundsContext = React.createContext<Sounds | null>(null);
 
 export const WorkflowsContext = React.createContext<Workflows | null>(null);
 

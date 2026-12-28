@@ -72,6 +72,7 @@ import { PlacesPage } from "./places-page";
 import { PlaytestPage, PlaytestsPage } from "./playtests-page";
 import { SettingsDialog, type SettingsPage } from "./settings-dialog";
 import { SideView } from "./side-view";
+import { SoundsPage } from "./sounds-page";
 import { StudiosPage } from "./studios-page";
 import { ThreadAside } from "./thread-aside";
 import { ThreadBar } from "./thread-bar";
@@ -532,6 +533,8 @@ export function Shell({
 							<ModelPage key={modelId} id={modelId} />
 						) : page === "3d" && project ? (
 							<ModelsPage key={project.id} groupId={groupId} />
+						) : page === "sounds" && project ? (
+							<SoundsPage key={project.id} />
 						) : page === "workflows" && project && workflowId ? (
 							<WorkflowPage key={workflowId} id={workflowId} />
 						) : page === "workflows" && project ? (

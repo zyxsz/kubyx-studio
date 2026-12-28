@@ -31,6 +31,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { Avatar, HEIGHT } from "./avatar";
 import { StageLights } from "./light";
+import { type Moment, momentsIn } from "./moments";
 import { paceOf } from "./pace";
 import { advance, type Clip, type Position, type Range } from "./playback";
 import {
@@ -699,6 +700,54 @@ export class ModelStage {
 		this.#show(before);
 		this.#root.updateMatrixWorld(true);
 		return paceOf(tracks, source.duration / many, this.size[1]);
+	}
+
+	/** Moments of a clip that one would hear: something lands, stops, or swings fastest. */
+	momentsOf(clip: string): Moment[] {
+		const source = this.#sources.get(clip);
+		if (!source || !this.#root || source.duration <= 0) return [];
+		// A part turns around its own zero, which stays where it is. Its far end is what hits something.
+		const moving: { one: Object3D; name: string; end: Vector3 }[] = [];
+		this.#root.traverse((one) => {
+			const { geometry, isMesh } = one as Mesh;
+			const name = one.name || one.parent?.name || "";
+			if ((one as Bone).isBone) moving.push({ one, name, end: new Vector3() });
+			if (!isMesh) return;
+			geometry.computeBoundingBox();
+			const box = geometry.boundingBox;
+			if (!box) return;
+			const far = (low: number, high: number) =>
+				Math.abs(low) > Math.abs(high) ? low : high;
+			const middle = box.getCenter(new Vector3());
+			moving.push({ one, name, end: middle });
+			const { min, max } = box;
+			moving.push({
+				one,
+				name,
+				end: new Vector3(
+					far(min.x, max.x),
+					far(min.y, max.y),
+					far(min.z, max.z),
+				),
+			});
+		});
+		const before = this.#position;
+		const many = Math.min(900, Math.max(8, Math.round(source.duration * 60)));
+		const seconds = source.duration / many;
+		const paths = moving.map(({ name }) => ({ name, points: [] as Point[] }));
+		const at = new Vector3();
+		for (let index = 0; index <= many; index++) {
+			this.#show({ clip, time: index * seconds, shown: 0 });
+			this.#root.updateMatrixWorld(true);
+			for (const [number, { one, end }] of moving.entries()) {
+				paths[number]?.points.push(
+					toPoint(at.copy(end).applyMatrix4(one.matrixWorld)),
+				);
+			}
+		}
+		this.#show(before);
+		this.#root.updateMatrixWorld(true);
+		return momentsIn(paths, seconds, Math.max(...this.size));
 	}
 
 	setSpeed(speed: number) {

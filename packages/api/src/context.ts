@@ -56,6 +56,8 @@ import type {
 	SignInEvent,
 	Skill,
 	SortModels,
+	SoundCue,
+	Sounds,
 	StartThread,
 	StudioAction,
 	StudiosState,
@@ -182,6 +184,26 @@ export type Studio = {
 		input: { projectId: string; provider: Provider; name: string },
 		signal: AbortSignal,
 	): AsyncIterable<SignInEvent>;
+	/** The Project’s Sounds, and what's being made. */
+	sounds(projectId: string): Promise<Sounds>;
+	/** An empty key removes it. */
+	setElevenLabsKey(key: string): Promise<void>;
+	refreshElevenLabs(): Promise<void>;
+	/** The agent that asked hears about it once all Sounds it showed together are decided. */
+	chooseSound(
+		projectId: string,
+		sound: string,
+		variant: string | null,
+	): Promise<void>;
+	/** None of them fits, or something else the agent should know. */
+	answerSounds(projectId: string, ask: string, text: string): Promise<void>;
+	deleteSound(projectId: string, sound: string): Promise<void>;
+	changeCue(input: {
+		id: string;
+		model: string;
+		cue: string;
+		change: Partial<Pick<SoundCue, "at" | "volume" | "rate">> | null;
+	}): Promise<void>;
 	/** What can make pictures, with prices. */
 	imageModels(): Promise<ImageModels>;
 	/** What pictures cost so far. */

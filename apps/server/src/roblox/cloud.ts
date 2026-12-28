@@ -109,6 +109,13 @@ const modelTypes: Record<string, string> = {
 	".glb": "model/gltf-binary",
 	".fbx": "model/fbx",
 };
+const audioTypes: Record<string, string> = {
+	".mp3": "audio/mpeg",
+	".wav": "audio/wav",
+	".ogg": "audio/ogg",
+	".flac": "audio/flac",
+};
+const isAudioFile = (path: string) => extname(path).toLowerCase() in audioTypes;
 export const isModelFile = (path: string) =>
 	extname(path).toLowerCase() in modelTypes;
 export const canUpload = (path: string) =>
@@ -179,7 +186,9 @@ export async function uploadPictures({
 			const before = known[print];
 			if (before) return { file, id: before };
 			const isModel = isModelFile(file);
-			const type = { ...types, ...modelTypes }[extname(file).toLowerCase()];
+			const type = { ...types, ...modelTypes, ...audioTypes }[
+				extname(file).toLowerCase()
+			];
 			if (!type) {
 				throw new Error(
 					"Only PNG, JPG, BMP and TGA pictures, and FBX and GLB models work.",
@@ -189,7 +198,7 @@ export async function uploadPictures({
 			form.set(
 				"request",
 				JSON.stringify({
-					assetType: isModel ? "Model" : "Image",
+					assetType: isModel ? "Model" : isAudioFile(file) ? "Audio" : "Image",
 					displayName:
 						(name ?? basename(file, extname(file))).slice(0, 50) || "Image",
 					description: "",

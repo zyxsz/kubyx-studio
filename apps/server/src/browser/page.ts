@@ -56,16 +56,25 @@ export class ThreadPage {
 	}
 
 	async run(code: string) {
-		const { result, exceptionDetails } = await this.#send<Evaluated>(
-			"Runtime.evaluate",
-			{
+		const evaluate = (more = {}) =>
+			this.#send<Evaluated>("Runtime.evaluate", {
 				expression: code,
 				awaitPromise: true,
 				returnByValue: true,
 				userGesture: true,
 				timeout: 15_000,
-			},
-		);
+				...more,
+			});
+		let answer = await evaluate();
+		// Nothing ran yet. This allows it, but wouldn't wait for a promise that the code gives back.
+		if (
+			/^SyntaxError: await is only valid/.test(
+				answer.exceptionDetails?.exception?.description ?? "",
+			)
+		) {
+			answer = await evaluate({ replMode: true });
+		}
+		const { result, exceptionDetails } = answer;
 		if (exceptionDetails) {
 			throw new Error(
 				exceptionDetails.exception?.description ?? exceptionDetails.text,

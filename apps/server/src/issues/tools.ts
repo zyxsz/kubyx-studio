@@ -20,6 +20,8 @@ export type IssueHost = {
 	/** Comments of a playtest by their numbers. */
 	sources(playtestId: string, comments: number[]): IssueSource[];
 	pictures(sources: IssueSource[]): Promise<ToolResult["pictures"]>;
+	/** Takes in files of issues that were just edited, and says which ones can't be read. */
+	catchUp?(): Promise<{ path: string; problem: string }[]>;
 };
 
 const kinds = { feature: "feature", work: "work plan" };
@@ -103,6 +105,40 @@ const status = z.enum(issueStatuses);
 const priority = z.enum(issuePriorities);
 const number = z.number().int().positive();
 
+const MOST_SPEC = 30_000;
+const MOST_BRIEF = 20_000;
+
+const passage = {
+	old: z
+		.string()
+		.min(1)
+		.describe("Exactly as it's there now, and long enough to be there once."),
+	new: z.string(),
+};
+
+/** Changes one passage. Whatever isn't clear is a mistake, because nobody would notice a wrong one. */
+function replaceIn(
+	where: string,
+	text: string,
+	{ old, new: next }: { old: string; new: string },
+	most: number,
+) {
+	const count = text.split(old).length - 1;
+	const about = `“${old.length > 80 ? `${old.slice(0, 80)}…` : old}”`;
+	if (count !== 1) {
+		throw new Error(
+			`Nothing was changed. ${where} ${count === 0 ? `doesn't have this passage: ${about}. Read it again for its exact words.` : `has ${about} ${count} times. Give more of the text around it.`}`,
+		);
+	}
+	const changed = text.replace(old, () => next);
+	if (changed.length > most) {
+		throw new Error(
+			`Nothing was changed. ${where} would get longer than ${most} characters.`,
+		);
+	}
+	return changed;
+}
+
 const STATUSES =
 	"`needs-triage`: nobody looked at it closely yet. `needs-info`: the user has to decide or explain something first. `ready-for-agent`: the spec has all an agent needs. `ready-for-human`: only the user can do or judge it. `in-progress`, `done`, and `wontfix`.";
 
@@ -111,7 +147,7 @@ export function issueTools(host: IssueHost): AgentTool[] {
 	const { issues, projectId, threadId } = host;
 	const idsOf = (numbers: number[] | undefined) =>
 		numbers?.map((one) => issues.find(projectId, one).id);
-	return [
+	const tools = [
 		defineTool({
 			name: "issue_list",
 			description:
@@ -157,27 +193,79 @@ export function issueTools(host: IssueHost): AgentTool[] {
 			input: {
 				title: z.string().trim().min(1).max(120),
 				kind: z.enum(["feature", "work"]).optional(),
-				brief: z.string().max(20_000).optional().describe("As Markdown."),
+				brief: z
+					.string()
+					.max(MOST_BRIEF)
+					.optional()
+					.describe("As Markdown. Replaces the whole brief."),
+				replace: z
+					.array(
+						z.object({
+							...passage,
+							issue: number
+								.optional()
+								.describe(
+									"The number of an issue whose spec has the passage. Without it, it's in the brief.",
+								),
+						}),
+					)
+					.min(1)
+					.max(100)
+					.optional()
+					.describe(
+						"Changes only these passages of an existing plan's brief, and of the specs of its issues, all in one call. Best when one decision touches several of them. If one doesn't fit, nothing changes.",
+					),
 				change: z
 					.string()
 					.max(200)
 					.optional()
 					.describe("The title of an existing plan to change."),
 			},
-			run: async ({ title, kind, brief, change }) => {
+			run: async ({ title, kind, brief, change, replace }) => {
 				const before = change
 					? issues.findPlan(projectId, change)
 					: issues
 							.plansOf(projectId)
 							.find((plan) => plan.title.toLowerCase() === title.toLowerCase());
+				if (replace && !before) {
+					throw new Error(
+						`There's no plan “${title}” yet, so it has no passages to replace.`,
+					);
+				}
+				let text = brief ?? before?.brief ?? "";
+				const specs = new Map<Issue, string>();
+				for (const { issue: which, ...one } of replace ?? []) {
+					if (which === undefined) {
+						text = replaceIn("The brief", text, one, MOST_BRIEF);
+						continue;
+					}
+					const issue = issues.find(projectId, which);
+					specs.set(
+						issue,
+						replaceIn(
+							`#${which}`,
+							specs.get(issue) ?? issue.spec,
+							one,
+							MOST_SPEC,
+						),
+					);
+				}
 				const plan = issues.savePlan({
 					id: before?.id,
 					projectId,
 					title,
 					kind,
-					brief,
+					brief: text,
 				});
-				return `${before ? "Changed" : "Made"} the plan “${plan.title}”.`;
+				for (const [{ id }, spec] of specs) {
+					issues.update(id, { spec }, threadId);
+				}
+				const all = [
+					`the plan “${plan.title}”`,
+					...[...specs.keys()].map((issue) => `#${issue.number}`),
+				];
+				const last = all.pop();
+				return `${before ? "Changed" : "Made"} ${all.length > 0 ? `${all.join(", ")} and ` : ""}${last}.`;
 			},
 		}),
 		defineTool({
@@ -199,7 +287,7 @@ export function issueTools(host: IssueHost): AgentTool[] {
 								.min(1)
 								.max(140)
 								.describe("What will be true or different, in a few words."),
-							spec: z.string().max(30_000).describe("As Markdown."),
+							spec: z.string().max(MOST_SPEC).describe("As Markdown."),
 							status: status.optional(),
 							priority: priority.optional(),
 							blocked_by: z
@@ -261,9 +349,17 @@ export function issueTools(host: IssueHost): AgentTool[] {
 				title: z.string().trim().min(1).max(140).optional(),
 				spec: z
 					.string()
-					.max(30_000)
+					.max(MOST_SPEC)
 					.optional()
 					.describe("Replaces the whole spec."),
+				replace: z
+					.array(z.object(passage))
+					.min(1)
+					.max(50)
+					.optional()
+					.describe(
+						"Changes only these passages of the spec. For passages in several issues or in the plan's brief, use `replace` of issue_plan.",
+					),
 				priority: priority.optional(),
 				plan: z
 					.string()
@@ -278,8 +374,21 @@ export function issueTools(host: IssueHost): AgentTool[] {
 					.optional()
 					.describe("Moves it right before this issue of the same plan."),
 			},
-			run: async ({ number: which, plan, blocked_by, before, ...change }) => {
-				const { id } = issues.find(projectId, which);
+			run: async ({
+				number: which,
+				plan,
+				blocked_by,
+				before,
+				replace,
+				...change
+			}) => {
+				const { id, spec } = issues.find(projectId, which);
+				if (replace) {
+					change.spec = replace.reduce(
+						(text, one) => replaceIn(`#${which}`, text, one, MOST_SPEC),
+						change.spec ?? spec,
+					);
+				}
 				const issue = issues.update(
 					id,
 					{
@@ -307,4 +416,19 @@ export function issueTools(host: IssueHost): AgentTool[] {
 			},
 		}),
 	];
+	// Whoever edited one of their files expects it to count, and a change on top of an older state would be lost.
+	return tools.map((tool) => ({
+		...tool,
+		run: async (input: Parameters<AgentTool["run"]>[0]) => {
+			const failed = (await host.catchUp?.()) ?? [];
+			const result = await tool.run(input);
+			if (failed.length === 0) return result;
+			const note = `\n\nNote: these files were changed and can't be read, so the app goes on with what it had before. Repair them, or change issues with the issue_ tools:\n${failed
+				.map(({ path, problem }) => `- ${path}: ${problem.slice(0, 300)}`)
+				.join("\n")}`;
+			return typeof result === "string"
+				? result + note
+				: { ...result, text: result.text + note };
+		},
+	}));
 }

@@ -107,8 +107,9 @@ function StudioActions({
 }) {
 	const { id, state, isManaged, isShown, isUnsaved, wasShown } = studio;
 	const isOpen = state === "ready" || state === "playing" || state === "asleep";
+	const isStopped = state === "crashed";
 	const run = (action: Losing["action"]) =>
-		isUnsaved || wasShown || studio.threadId
+		!isStopped && (isUnsaved || wasShown || studio.threadId)
 			? onLose(studio, action)
 			: void changeStudio(id, action);
 	return (
@@ -171,7 +172,10 @@ function StudioActions({
 							<Icon icon={RetryIcon} className="text-muted-foreground" />
 							Restart
 						</DropdownMenuItem>
-						<DropdownMenuItem disabled={!isOpen} onClick={() => run("close")}>
+						<DropdownMenuItem
+							disabled={!isOpen && !isStopped}
+							onClick={() => run("close")}
+						>
 							<Icon icon={CloseIcon} className="text-muted-foreground" />
 							Close
 						</DropdownMenuItem>
