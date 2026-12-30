@@ -9,7 +9,7 @@ Agents don't see its 27 tools, whose descriptions are 99 KB. They get three from
 ## Rules
 
 - Claude's own notes are only read, never changed. An agent (Opus, high effort) turns them into suggestions in a Thread of its own, and nothing is saved before the user agrees. Later, only new and changed notes come up again.
-- Once the memory is set up, or a Project's folder has memories, Claude's own memory is off inside the app, so nothing is remembered twice. Outside the app nothing changes.
+- Once the memory is set up, or a Project's folder has memories, Claude's and Codex' own memories are off inside the app, so nothing is remembered twice. Codex also learns from old conversations later, so the ones from the app are marked as not for that. Outside the app nothing changes.
 - A Project that already has memories in its folder gets the engine without a question, before its first agent starts. On 2026-12-26 a newly installed app had none, and Claude quietly went back to its own notes.
 - Memories belong to the Project's folder. Removing the Project from the app keeps them.
 - An agent that changes a memory for the user in the editor has no Thread, may only read, and gives back a text. The user saves it.

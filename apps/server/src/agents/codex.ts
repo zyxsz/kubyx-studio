@@ -920,7 +920,7 @@ class CodexSession implements AgentSession, CodexListener {
 	}
 
 	async #start() {
-		const { folder, sessionId, tools, isBare } = this.options;
+		const { folder, sessionId, tools, isBare, hasMemory } = this.options;
 		const { model, fast, accessMode } = this.#settings;
 		const server = await this.codex.server();
 		const known = this.#threadId ?? sessionId;
@@ -961,6 +961,11 @@ class CodexSession implements AgentSession, CodexListener {
 						];
 					}),
 				),
+				...(hasMemory && {
+					"features.memories": false,
+					// Outside the app, Codex would still learn from this conversation later.
+					"memories.generate_memories": false,
+				}),
 			},
 		};
 		const { thread } = await server.request<{ thread: { id: string } }>(
@@ -983,6 +988,15 @@ class CodexSession implements AgentSession, CodexListener {
 						}
 					: { ...settings, dynamicTools: toTools(tools) },
 		);
+		if (known && hasMemory) {
+			// The config only decides that for new conversations. A Codex that doesn't know this has no memory either.
+			await server
+				.request("thread/memoryMode/set", {
+					threadId: thread.id,
+					mode: "disabled",
+				})
+				.catch(() => {});
+		}
 		this.#threadId = thread.id;
 		server.follow(thread.id, this);
 		this.tell({ type: "session", id: thread.id });
