@@ -2,6 +2,22 @@
 export class Channel<Value> {
 	readonly #listeners = new Set<(value: Value) => void>();
 
+	/**
+	 * A window that's hidden can stop reading for hours. `join` puts a new value among the ones that still wait, so they
+	 * don't pile up.
+	 */
+	constructor(
+		private readonly join: (waiting: Value[], value: Value) => void = (
+			waiting,
+			value,
+		) => void waiting.push(value),
+	) {}
+
+	/** Somebody reads what's sent. */
+	get isHeard() {
+		return this.#listeners.size > 0;
+	}
+
 	send(value: Value) {
 		for (const listener of this.#listeners) listener(value);
 	}
@@ -11,7 +27,7 @@ export class Channel<Value> {
 		const waiting: Value[] = [];
 		let wake = () => {};
 		const listener = (value: Value) => {
-			waiting.push(value);
+			this.join(waiting, value);
 			wake();
 		};
 		const stop = () => wake();
@@ -33,6 +49,12 @@ export class Channel<Value> {
 		}
 	}
 }
+
+/** For whole states: one that comes later makes the ones before it worthless. */
+export const onlyLatest = <Value>(waiting: Value[], value: Value) => {
+	waiting.length = 0;
+	waiting.push(value);
+};
 
 /** Runs something at most once per interval, always ending with the latest state. */
 export function throttle(run: () => void, everyMs: number) {

@@ -405,6 +405,19 @@ MT = {
 		st.props[key] = v
 		if R.onProp then R.onProp(st, key, v) end
 		changed(st, key)
+		-- (a part's place is one thing with two names)
+		if st.info.isa.BasePart and v ~= nil then
+			if key == "CFrame" and st.props.Position ~= v.Position then
+				st.props.Position = v.Position
+				changed(st, "Position")
+			elseif key == "Position" then
+				local before = st.props.CFrame or T.CFrame.identity
+				if before.Position ~= v then
+					st.props.CFrame = T.CFrame.new(v) * before.Rotation
+					changed(st, "CFrame")
+				end
+			end
+		end
 	end,
 }
 function R.get(st: any, key: string): any

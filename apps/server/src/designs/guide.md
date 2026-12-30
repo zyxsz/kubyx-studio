@@ -128,7 +128,7 @@ Players' saves go into a piece, such as `lab.piece("Save").usual()`, made by the
 
 ## Not there
 
-3D in a ViewportFrame shows as a striped box, so use a picture of the model for the Design. Path2D, particles, video, page and table layouts, StyleSheets, and typing into a TextBox don't work. Physics, characters and the map don't exist.
+3D in a ViewportFrame shows as a striped box, so use a picture of the model for the Design. Path2D, particles, video, page and table layouts, StyleSheets, and typing into a TextBox don't work. Physics, characters and the map don't exist. A Part only keeps what's set on it: Position and CFrame follow each other, and nothing moves by itself. A mirrored picture (a negative ImageRectSize) works, except in a 9-slice.
 
 ## Pictures
 

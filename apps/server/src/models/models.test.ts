@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelReview, Project } from "@kubyx-studio/api/contract";
 import type { ToolResult } from "../agents/agent";
-import { rateOf, readGlb } from "./glb";
+import { areSame, movesOf, rateOf, readGlb } from "./glb";
 import { toSlug } from "./models";
 import { ModelRoom, spoken, toPaces } from "./room";
-import { describeCamera, describeComment, modelTools } from "./tools";
+import { describeCamera, describeComment, modelTools, toStage } from "./tools";
 import { saveWay, wayOf } from "./way";
 
 const folder = await mkdtemp(join(tmpdir(), "kubyx-models-"));
@@ -246,6 +246,73 @@ test("from the first step to the user's answer", async () => {
 		focus: { animation: "Pet_Walk", from: 3, to: 9 },
 	});
 	expect(reviews[0]?.focus).toEqual({ clip: "Pet_Walk", from: 3, to: 9 });
+});
+
+test("a movement is the same wherever it lies on the timeline, and whatever stands still beside it", () => {
+	const turn = (from: number, far = 0.3) => ({
+		name: "Leg",
+		path: "rotation",
+		times: [0, 0.25, 0.5].map((time) => Math.fround(from + time)),
+		values: [0, 0, 0, 1, far, 0, 0, 0.95, 0, 0, 0, 1].map(Math.fround),
+		isStep: false,
+		rest: [0, 0, 0, 1],
+	});
+	const still = {
+		name: "Ring",
+		path: "scale",
+		times: [7.3, 7.8],
+		values: [1, 1, 1, 1, 1, 1],
+		isStep: false,
+		rest: [1, 1, 1],
+	};
+	const before = movesOf(0.5, [turn(0)]);
+	expect(areSame(before, movesOf(7.8, [turn(7.3), still]))).toBe(true);
+	// The same turn, with every number the other way round.
+	const other = turn(0);
+	other.values = other.values.map((value) => -value);
+	expect(areSame(before, movesOf(0.5, [other]))).toBe(true);
+	expect(areSame(before, movesOf(0.5, [turn(0, 0.32)]))).toBe(false);
+	expect(areSame(before, movesOf(0.5, []))).toBe(false);
+	expect(
+		areSame(
+			before,
+			movesOf(0.5, [
+				turn(0),
+				{ ...still, times: [0, 0.5], values: [1, 1, 1, 2, 1, 1] },
+			]),
+		),
+	).toBe(false);
+});
+
+test("a packed shape has its real size", async () => {
+	const path = join(folder, "packed.glb");
+	const json = Buffer.from(
+		JSON.stringify({
+			nodes: [{ mesh: 0, scale: [3000, 100, 2000], translation: [5, 0, 0] }],
+			meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+			accessors: [
+				{
+					count: 3,
+					componentType: 5123,
+					normalized: true,
+					type: "VEC3",
+					min: [0, 0, 0],
+					max: [65_535, 65_535, 32_767.5],
+				},
+			],
+		}).padEnd(400),
+	);
+	const head = Buffer.alloc(20);
+	head.write("glTF", 0, "latin1");
+	head.writeUInt32LE(2, 4);
+	head.writeUInt32LE(json.length, 12);
+	await writeFile(path, Buffer.concat([head, json, Buffer.alloc(8)]));
+	expect((await readGlb(path)).size).toEqual([3000, 1000, 100]);
+});
+
+test("a camera counts like the comments do", () => {
+	expect(toStage([1, 2, 3], "blender")).toEqual([1, 3, -2]);
+	expect(toStage([1, 2, 3], "code")).toEqual([-1, 2, -3]);
 });
 
 test("an approval holds until the movement changes", async () => {

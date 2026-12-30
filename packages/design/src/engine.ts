@@ -98,15 +98,18 @@ export async function openDesign({
 	on: Listeners;
 }): Promise<Engine> {
 	setPictures(base);
-	await loadFonts(data.fonts, base);
-	const painter = new Painter(stage);
+	// Both take a moment, and neither needs the other.
 	const worker = createWorker();
+	const fonts = loadFonts(data.fonts, base);
+	const painter = new Painter(stage);
 	const inputs: (Input | { k: "loaded"; t: number })[] = [];
 	const waiting = new Map<number, (value: unknown) => void>();
 	const clock: Engine["clock"] = { speed: 1, fps: 60, cost: 0 };
 	let calls = 0;
 	let isClosed = false;
 	let isBusy = false;
+	/** Its first frames still load what the interface needs. */
+	let hasDrawn = false;
 	let watchdog: ReturnType<typeof setTimeout> | undefined;
 	const tell = (message: ToWorker) => worker.postMessage(message);
 
@@ -178,7 +181,10 @@ export async function openDesign({
 					clearTimeout(watchdog);
 					isBusy = false;
 					clock.cost += (message.cost - clock.cost) * 0.05;
-					if (message.out) painter.apply(JSON.parse(message.out));
+					if (message.out) {
+						hasDrawn = true;
+						painter.apply(JSON.parse(message.out));
+					}
 					painter.settle();
 			}
 		};
@@ -189,6 +195,7 @@ export async function openDesign({
 		};
 		watch(SLOWEST_START, done);
 	});
+	await fonts;
 
 	let last = performance.now();
 	const frame = (now: number) => {
@@ -199,7 +206,7 @@ export async function openDesign({
 		const real = Math.min(0.1, Math.max(0, now - last) / 1000);
 		last = now;
 		if (real > 0) clock.fps += (1 / real - clock.fps) * 0.05;
-		watch(SLOWEST_FRAME);
+		watch(hasDrawn ? SLOWEST_FRAME : SLOWEST_START);
 		tell({
 			type: "frame",
 			seconds: clock.step ?? Math.min(real, 1 / 20) * clock.speed,

@@ -13,6 +13,7 @@ import { markPlayed } from "./played";
 import {
 	checkWaits,
 	describeStep,
+	LOADING,
 	pictureInput,
 	playtest,
 	stepInput,
@@ -78,7 +79,11 @@ export type StudioHost = {
 		files: string[],
 		group: number | undefined,
 		studio: (run: (studio: OpenStudio) => Promise<string>) => Promise<string>,
+		/** A file of the Project that gets the ids, so they aren't all in the answer. */
+		into?: string,
 	): Promise<string>;
+	/** Who uses the places of the Project right now, and which of them take scripts from its files. */
+	whoUses(): string;
 	allTools(): Promise<StudioToolInfo[]>;
 };
 
@@ -190,20 +195,28 @@ ${describePlaces(host.places())}`,
 					.describe("Only this class, such as ProximityPrompt."),
 				depth: z.number().int().min(1).max(8).optional(),
 				limit: z.number().int().min(1).max(500).optional(),
+				who: z
+					.boolean()
+					.optional()
+					.describe(
+						"Only says who uses which place right now, whose turn is next, and which open places take scripts from the Project's files. Opens and touches nothing. Look here before you edit scripts while others work: a changed file is in every such place at once, also in the middle of somebody's playtest.",
+					),
 			},
-			run: async ({ place: wanted, ...input }) =>
-				host.use(
-					wanted,
-					async (studio) => {
-						const answer = await studio.call("execute_luau", {
-							datamodel_type: studio.isPlaying ? "Client" : "Edit",
-							code: lookLuau(input),
-						});
-						if (answer.failed) throw new Error(text(answer.text));
-						return text(answer.text, 20_000);
-					},
-					"looks",
-				),
+			run: async ({ place: wanted, who, ...input }) =>
+				who
+					? host.whoUses()
+					: host.use(
+							wanted,
+							async (studio) => {
+								const answer = await studio.call("execute_luau", {
+									datamodel_type: studio.isPlaying ? "Client" : "Edit",
+									code: lookLuau(input),
+								});
+								if (answer.failed) throw new Error(text(answer.text));
+								return text(answer.text, 20_000);
+							},
+							"looks",
+						),
 		}),
 		defineTool({
 			name: toolName("run"),
@@ -334,7 +347,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					.boolean()
 					.optional()
 					.describe(
-						"Begin right after Play, to test the title screen or loading.",
+						"Begin right after Play, to test the title screen or loading, or for tests that don't need the player in the game. Only the steps of the way in are left out: a test save it chooses is still used.",
 					),
 			},
 			run: async ({
@@ -378,7 +391,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				host.show(run);
 				const over = () => host.show(null);
 				const played = host.use(wanted, async (studio) => {
-					const wayIn = skip_entry ? null : await host.wayIn(studio.name);
+					const wayIn = await host.wayIn(studio.name);
 					const wasPlaying = studio.isPlaying;
 					const old =
 						wasPlaying && !restart
@@ -390,6 +403,7 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 							keepPlaying: keep_playing,
 							restart,
 							wayIn,
+							skipsWay: skip_entry,
 							onEntered: (usual) => {
 								if (wayIn)
 									void host.saveWayIn(studio.name, { ...wayIn, usual });
@@ -529,13 +543,13 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 				"Takes a picture of the game: of one thing, from any point, or as the camera stands. While the game plays, it shows what the player sees. Look at your work with it before you say that something looks right.",
 			input: { place, ...pictureInput },
 			run: async ({ place: wanted, ...input }) =>
-				host.use(
-					wanted,
-					async (studio): Promise<ToolResult> => ({
-						text: `Here it is, in ${studio.name}${studio.isPlaying ? ", while playing" : ""}.`,
-						pictures: [await takePicture(studio, input)],
-					}),
-				),
+				host.use(wanted, async (studio): Promise<ToolResult> => {
+					const { isLoading, ...picture } = await takePicture(studio, input);
+					return {
+						text: `Here it is, in ${studio.name}${studio.isPlaying ? ", while playing" : ""}.${isLoading ? ` ${LOADING}` : ""}`,
+						pictures: [picture],
+					};
+				}),
 		}),
 		defineTool({
 			name: toolName("save"),
@@ -631,7 +645,17 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					.array(z.string())
 					.min(1)
 					.max(500)
-					.describe("PNG, JPG, BMP, TGA, FBX or GLB files."),
+					.describe(
+						"PNG, JPG, BMP, TGA, FBX or GLB files. A folder means every such file right in it, and a pattern such as assets/icons/**/*.png works too, so you never write out a long list.",
+					),
+				ids_file: z
+					.string()
+					.max(300)
+					.regex(/\.json$/i, "It has to end with .json.")
+					.optional()
+					.describe(
+						"A new or existing JSON file in the Project that gets each file with its id. The answer is then only a summary. For more than a few files.",
+					),
 				group: z
 					.number()
 					.int()
@@ -639,9 +663,8 @@ Example steps: {"do":"walk","to":"Workspace.Shop.Door"}, {"do":"press","key":"E"
 					.describe("The Roblox group that should own them, if not the user."),
 				place,
 			},
-			run: async ({ files, group, place: wanted }) => {
-				return host.upload(files, group, (run) => host.use(wanted, run));
-			},
+			run: async ({ files, group, place: wanted, ids_file }) =>
+				host.upload(files, group, (run) => host.use(wanted, run), ids_file),
 		}),
 		defineTool({
 			name: toolName("more"),

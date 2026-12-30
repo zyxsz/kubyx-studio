@@ -174,6 +174,63 @@ local away = math.max(size.Magnitude * 0.95, 6)
 local from = frame.Position + Vector3.new(0.62, 0.48, 0.62).Unit * away
 return string.format("camera %f %f %f %f %f %f", from.X, from.Y, from.Z, frame.X, frame.Y, frame.Z)`;
 
+type Spot = readonly number[];
+const vector = (spot: Spot) =>
+	`Vector3.new(${[0, 1, 2].map((index) => Number(spot[index] ?? 0)).join(", ")})`;
+
+/**
+ * Waits until the meshes and pictures of a thing, or of what's around a point, are there. Studio loads them after they were
+ * put into the place. Gives up after six seconds and says so.
+ */
+export const loadedLuau = (path: string | undefined, at?: Spot) => `${FIND}
+local ContentProvider = game:GetService("ContentProvider")
+local list = {}
+${path ? `local item = find(${quote(path)}) if item then list = { item } end` : ""}
+if #list == 0 then
+	local around = OverlapParams.new()
+	around.MaxParts = 600
+	local at = ${at ? vector(at) : "workspace.CurrentCamera.CFrame * Vector3.new(0, 0, -60)"}
+	pcall(function() list = workspace:GetPartBoundsInRadius(at, 150, around) end)
+end
+local isDone = false
+task.spawn(function()
+	pcall(function() ContentProvider:PreloadAsync(list) end)
+	isDone = true
+end)
+local from, quiet = os.clock(), 0
+repeat
+	task.wait(0.1)
+	quiet = if ContentProvider.RequestQueueSize == 0 then quiet + 1 else 0
+	local passed = os.clock() - from
+	-- (a game may load things far away all the time, which says nothing about this picture)
+until isDone and (quiet >= 2 or passed > 2.5) or passed > 6
+return if isDone then "all there" else "still loading"`;
+
+const HOLD = "KubyxHold";
+/** Keeps the game's own camera at a place, so the game draws for it. Without a camera, it gives it back to the player. */
+export const holdLuau = (
+	camera: { from: Spot; at: Spot } | null,
+	seconds: number,
+) =>
+	camera
+		? `local camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local was, id, ends = camera.CameraType, tostring(os.clock()), os.clock() + ${seconds + 20}
+local at = CFrame.lookAt(${vector(camera.from)}, ${vector(camera.at)})
+camera:SetAttribute("${HOLD}", id)
+RunService:BindToRenderStep("${HOLD}", Enum.RenderPriority.Last.Value, function()
+	if camera:GetAttribute("${HOLD}") ~= id or os.clock() > ends then
+		RunService:UnbindFromRenderStep("${HOLD}")
+		camera.CameraType = was
+		return
+	end
+	camera.CameraType = Enum.CameraType.Scriptable
+	camera.CFrame = at
+end)
+task.wait(${seconds})
+return "held"`
+		: `workspace.CurrentCamera:SetAttribute("${HOLD}", nil) task.wait(0.1) return "let go"`;
+
 /** Whether something is true right now, for steps that wait. Errors count as not yet. */
 export const checkLuau = (condition: string) => `
 local ok, value = pcall(function() ${/\breturn\b/.test(condition) ? condition : `return ${condition}`} end)

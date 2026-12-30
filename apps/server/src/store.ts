@@ -86,7 +86,9 @@ export class Store {
 	}
 
 	/** In order. Positions can have gaps where something was removed. */
-	items(threadId: string): Promise<{ data: Item; position: number }[]> {
+	async items(threadId: string): Promise<{ data: Item; position: number }[]> {
+		// What was said a moment ago may still be on its way there.
+		await this.#last;
 		return this.db
 			.select({ data: items.data, position: items.position })
 			.from(items)

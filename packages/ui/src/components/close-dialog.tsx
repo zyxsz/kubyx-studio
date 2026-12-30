@@ -1,5 +1,6 @@
 import { Button } from "@kubyx-studio/ui/components/button";
 import { Dialog, DialogFooter } from "@kubyx-studio/ui/components/dialog";
+import * as React from "react";
 
 type OpenStudio = {
 	id: string;
@@ -16,6 +17,25 @@ const about = ({ hasChanges, isUsed }: OpenStudio) =>
 		: isUsed
 			? "Used by an agent"
 			: "Nothing to save";
+
+/** Roblox takes about 50 seconds for a large place. */
+const SLOW = 90_000;
+
+/** Otherwise nobody could tell a slow save from one that hangs. */
+function Saving() {
+	const [isSlow, setIsSlow] = React.useState(false);
+	React.useEffect(() => {
+		const timer = setTimeout(() => setIsSlow(true), SLOW);
+		return () => clearTimeout(timer);
+	}, []);
+	return (
+		<p role="status" className="text-muted-foreground text-xs">
+			{isSlow
+				? "Roblox still hasn’t confirmed the save. You can wait, or close without saving."
+				: "Saving to Roblox. A large place takes about a minute."}
+		</p>
+	);
+}
 
 /** Asks what to do with open Studios before the app closes. */
 function CloseDialog({
@@ -40,7 +60,7 @@ function CloseDialog({
 	return (
 		<Dialog
 			open={open}
-			// While it saves, there's no way back.
+			// While it saves, there's no way back, only out.
 			onOpenChange={(isOpen) => !isOpen && !closing && onCancel()}
 			title={unsaved > 0 ? "Save before closing?" : "Close while agents work?"}
 			description={`Closing the app also closes the Studios it opened.${
@@ -64,6 +84,7 @@ function CloseDialog({
 					</li>
 				))}
 			</ul>
+			{closing === "save" && <Saving />}
 			<DialogFooter>
 				<Button variant="ghost" disabled={closing !== null} onClick={onCancel}>
 					Cancel
@@ -71,7 +92,7 @@ function CloseDialog({
 				<Button
 					variant="destructive"
 					loading={closing === "discard"}
-					disabled={closing !== null}
+					disabled={closing === "discard"}
 					onClick={() => onClose("discard")}
 				>
 					{unsaved > 0 ? "Close without saving" : "Close"}

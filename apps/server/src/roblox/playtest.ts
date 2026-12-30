@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { frameLuau, quote, withPrints } from "./luau";
+import { frameLuau, holdLuau, loadedLuau, quote, withPrints } from "./luau";
 import { cut, newOutput, tidyOutput } from "./output";
 import {
 	aimLuau,
@@ -27,6 +27,14 @@ export const pictureInput = {
 		.describe("Frame this thing, such as Workspace.Shop."),
 	from: point.optional().describe("Or put the camera at x, y, z…"),
 	look_at: point.optional().describe("…looking at x, y, z."),
+	hold: z
+		.number()
+		.min(0.5)
+		.max(10)
+		.optional()
+		.describe(
+			"With from and look_at, or of, while the game plays: keep the game's own camera there for so many seconds before the picture, so what the game draws by distance, such as near and far looks, is right for it. The player's camera comes back afterwards.",
+		),
 };
 
 /** Waits that only guess. In the end they cost more than everything else in a playtest. */
@@ -78,7 +86,7 @@ export const stepInput = z.object({
 		.string()
 		.optional()
 		.describe(
-			'run: Luau. What it returns is kept. When it finds something wrong, end it with error("what"), or return a text that begins with FAILED: then the playtest counts as failed.',
+			'run: Luau. What it returns is kept. A camera it sets doesn\'t last, because the game takes it back: for a picture from somewhere else, use from, look_at and hold of the picture step. When it finds something wrong, end it with error("what"), or return a text that begins with FAILED: then the playtest counts as failed.',
 		),
 	file: z
 		.string()
@@ -137,8 +145,8 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Takes a picture. Studio draws it even while its window is hidden. */
 export async function takePicture(
 	studio: OpenStudio,
-	{ of, from, look_at }: z.infer<z.ZodObject<typeof pictureInput>>,
-): Promise<StudioPicture> {
+	{ of, from, look_at, hold }: z.infer<z.ZodObject<typeof pictureInput>>,
+): Promise<StudioPicture & { isLoading?: boolean }> {
 	const view = studio.isPlaying ? "Client" : "Edit";
 	let camera = from && look_at ? { from, at: look_at } : undefined;
 	if (of) {
@@ -162,6 +170,23 @@ export async function takePicture(
 			look_at_position: camera.at,
 		}),
 	};
+	const luau = async (code: string, timeoutMs: number) =>
+		(
+			await studio
+				.call("execute_luau", { datamodel_type: view, code }, timeoutMs)
+				.catch((error) => {
+					if (error instanceof StudioLost) throw error;
+					return { text: "" };
+				})
+		).text;
+	const isHeld = Boolean(hold && camera && studio.isPlaying);
+	if (isHeld && camera) {
+		await luau(holdLuau(camera, hold ?? 0), (hold ?? 0) * 1000 + 15_000);
+	}
+	// What was just put there arrives a moment later. A picture without it would look like a mistake.
+	const isLoading = /still loading/.test(
+		await luau(loadedLuau(of, camera?.at), 15_000),
+	);
 	// A picture takes half a second. One that takes much longer never comes, but the next one does.
 	for (let attempt = 1; ; attempt++) {
 		try {
@@ -171,13 +196,19 @@ export async function takePicture(
 				15_000,
 			);
 			const [picture] = pictures;
-			if (picture) return picture;
+			if (picture) return isLoading ? { ...picture, isLoading } : picture;
 			throw new Error(failed ? text : "Studio took no picture.");
 		} catch (error) {
 			if (error instanceof StudioLost || attempt === 2) throw error;
+		} finally {
+			if (isHeld) await luau(holdLuau(null, 0), 15_000);
 		}
 	}
 }
+
+/** Said beside a picture that may miss something. */
+export const LOADING =
+	"Some meshes or textures were still loading after six seconds, so what's missing or grey in it may be fine. Take it again before you judge that.";
 
 const side = (on: string | undefined) =>
 	/server/i.test(on ?? "") ? "Server" : "Client";
@@ -441,9 +472,11 @@ async function runStep(
 			if (saysFailed(said)) throw new Error(`the script says: ${said}`);
 			return `returned ${said}`;
 		}
-		case "picture":
-			pictures.push(await takePicture(studio, step));
-			return `took picture ${pictures.length}`;
+		case "picture": {
+			const { isLoading, ...picture } = await takePicture(studio, step);
+			pictures.push(picture);
+			return `took picture ${pictures.length}${isLoading ? `. ${LOADING}` : ""}`;
+		}
 	}
 }
 
@@ -628,6 +661,7 @@ export async function playtest(
 		keepPlaying,
 		restart = false,
 		wayIn = null,
+		skipsWay = false,
 		isStopped,
 		onEntered = () => {},
 		onDoing = () => {},
@@ -639,6 +673,8 @@ export async function playtest(
 		restart?: boolean;
 		/** How this place is entered. */
 		wayIn?: WayIn | null;
+		/** Leaves out its steps. What it does before and after Play, such as choosing a test save, stays. */
+		skipsWay?: boolean;
 		isStopped: () => boolean;
 		/** With how many seconds it took from Play until the player was in. */
 		onEntered?: (seconds: number) => void;
@@ -693,7 +729,7 @@ export async function playtest(
 		lines.push(what);
 		if (hasPicture) return;
 		await takePicture(studio, {})
-			.then((picture) => {
+			.then(({ isLoading: _, ...picture }) => {
 				pictures.push(picture);
 				lines.push(`Picture ${pictures.length} shows that moment.`);
 			})
@@ -704,7 +740,7 @@ export async function playtest(
 			if (wayIn?.before) await edit(wayIn.before);
 			await studio.play(true, onDoing);
 			lap("to start");
-			if (!wayIn) {
+			if (!wayIn || skipsWay) {
 				onDoing("Waiting for the player");
 				// The character comes a moment after Play starts.
 				await studio
@@ -725,7 +761,7 @@ end`,
 					});
 			}
 		}
-		if (wayIn) {
+		if (wayIn && !skipsWay) {
 			onDoing("Getting into the game");
 			const problem = await enter(studio, wayIn, isFresh, pictures, isStopped);
 			const passed = lap("to get in");

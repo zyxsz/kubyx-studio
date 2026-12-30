@@ -343,5 +343,120 @@
 		"done": "Not reproduced: with Codex' relay and the real fastsh, wrapper and child ended every time. stop_background only says it stopped once the job is gone from the list, and fails after 10 seconds. The line that brings the stop to Codex' and Gemini's relay connects again when it was cut. Scripts of blender_run end with everything they started.",
 		"version": "0.2.9",
 		"count": 1
+	},
+	"9c4fa7c4-dde9-449f-95dc-93638a003eb5": {
+		"done": "A picture waits up to six seconds until the meshes and textures around it have loaded, and says so when something is still missing.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"da4c83eb-0056-4249-a04d-a87ff23c73e0": {
+		"done": "Paths in quotes in a script are found too, such as a list of pictures. The description says that a path put together from pieces isn't.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"b3b2a45a-e85d-4080-8e4d-8a812dfd7dcb": {
+		"done": "Drawn mirrored, as Roblox does. Not in a 9-slice, and the guide says so.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"f3114fac-e0ed-4aac-a26c-5f3dae437759": {
+		"done": "`files` takes folders and patterns, and `ids_file` gets the ids as JSON, with only a summary as the answer.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"2de7cdd6-7fdb-4e4a-9141-002487e1e772": {
+		"done": "skip_entry only leaves out the steps. `before` and `after` always run.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"0e7f8e37-0f71-4614-aba5-87496edbc66b": {
+		"done": "Position and CFrame of a part follow each other, and CFrame has ToObjectSpace and the conversions of points and vectors.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"66067610-92f5-4a1d-af85-42eb70ea4322": {
+		"done": "studio_copy goes on by itself when it takes longer than 45 seconds, says what it's doing, and the agent gets a message when it's ready or why it isn't. It opens the place itself, however long that takes, and half a copy is removed. It only reads, so it doesn't wait for another Thread that works in the place, unless that one is playing.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"628b908b-677c-4402-8c89-c0319e5f7007": {
+		"done": "studio_copy goes on by itself when it takes longer than 45 seconds, says what it's doing, and the agent gets a message when it's ready or why it isn't. It opens the place itself, however long that takes, and half a copy is removed. It only reads, so it doesn't wait for another Thread that works in the place, unless that one is playing. A place that's closed goes to whoever waits for it at once, and they hear that it's free before it's opened again. A Studio that finds no room no longer holds up the ones behind it.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"7689217e-63c9-4630-ab0d-e4f01c0746cf": {
+		"done": "A place that's closed goes to whoever waits for it at once, and they hear that it's free before it's opened again. A Studio that finds no room no longer holds up the ones behind it. studio_look with `who` shows whose turn is next.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"40e827f0-2f85-4557-92c9-ffc657480d65": {
+		"done": "studio_look with `who` says who uses which place, whose turn is next and which open places take scripts from the files, without touching anything. There's no warning yet when a file is edited while another Thread plays.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"5f828996-de63-48b1-8c24-79d6990673ae": {
+		"done": "The description of a run step says that a camera it sets doesn't last. A picture has `hold`, which keeps the game's own camera there for some seconds before it's taken.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"ca6d9d5b-e22a-4b72-8815-5e7a41caa9d6": {
+		"done": "Conversations nobody reads or works in leave the memory after five minutes. Until now, every one that was ever opened stayed, and the database of that PC has 886 MB of them. A hidden window no longer lets states pile up. No Studio is added when less than 6 GB of memory are left, and one nobody needs closes first.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"69b50231-c1be-4f65-a7d1-ed9728ea6e06": {
+		"done": "The floor always lies behind what's just above it.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"bd0c7dcd-a38c-4e02-af10-0ed3d58a5d52": {
+		"done": "studio_copy reads a place beside the Thread that works in it, so it needs no turn. A copy of an older saved version isn't possible yet.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"978a006d-f6b3-4dd0-975a-9b8895cea080": {
+		"done": "The view of a comment is the stored camera exactly. It was pushed away by a share of the map's size, and the near side was cut off by another.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"87c3f1fd-cfc4-4703-8d33-963235880fca": {
+		"done": "The movement itself is compared, from its own start. An approval stays when nothing in it is different.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"0a86a9d9-39ad-4bd5-a7bd-721cc600d3df": {
+		"done": "The view of a comment is the stored camera exactly, with its field of view and shape, and near enough to see the ground.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"acae7bb8-42ad-4967-b271-6d94c1d42dad": {
+		"done": "A shot takes a `camera` with position, target, field of view and aspect, up to eight in one call.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"e8a653bb-2456-412c-9f87-50f948a31894": {
+		"done": "Fog grows evenly as in Roblox, in the Project's own color, and clears when one looks at a map from outside.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"f19fa98f-5304-4f3d-a768-fe5b6c2691fc": {
+		"done": "Packed positions are unpacked before the size is worked out.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"621dab7a-4dfa-48a2-9036-f1b5ff743e44": {
+		"done": "A shot takes a `camera` with position, target and field of view, counted like the comments.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"5bdb3e38-266b-489e-924f-c46686822473": {
+		"done": "What a clip makes flat keeps a trace of thickness, so light can fall on it.",
+		"version": "0.2.10",
+		"count": 1
+	},
+	"4d2d9bf1-ea3c-457f-adb5-2070a12a32db": {
+		"done": "Fixed in 0.2.9 already: the page looks again when a Sound is missing.",
+		"version": "0.2.9",
+		"count": 1
 	}
 }

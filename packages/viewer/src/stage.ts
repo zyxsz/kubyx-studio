@@ -125,6 +125,23 @@ export function forget(root: Object3D) {
 	});
 }
 
+/** A large model lies so close above the floor that the graphics card can't tell which is in front. The floor never is. */
+const BELOW = {
+	polygonOffset: true,
+	polygonOffsetFactor: 1,
+	polygonOffsetUnits: 16,
+};
+
+/** A shape without any thickness has no side that light could fall on, and one such pixel makes the whole picture black. */
+const THIN = 1e-4;
+function thicken({ scale }: Object3D) {
+	const most = Math.max(...scale.toArray().map(Math.abs));
+	if (most === 0) return;
+	for (const axis of ["x", "y", "z"] as const) {
+		if (Math.abs(scale[axis]) < most * THIN) scale[axis] = most * THIN;
+	}
+}
+
 /** Blender's grid with its red and green axis, or the baseplate of a game. Both fade into the distance. */
 function floor() {
 	const uniforms = {
@@ -137,6 +154,7 @@ function floor() {
 	const material = new ShaderMaterial({
 		transparent: true,
 		depthWrite: false,
+		...BELOW,
 		uniforms,
 		vertexShader:
 			"varying vec3 at; void main() { at = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.); }",
@@ -173,7 +191,7 @@ export class ModelStage {
 	readonly #floor = floor();
 	readonly #shade = new Mesh(
 		new PlaneGeometry(1, 1),
-		new ShadowMaterial({ opacity: 0.42 }),
+		new ShadowMaterial({ opacity: 0.42, ...BELOW }),
 	);
 	readonly #cut = new Plane(new Vector3(0, -1, 0), 1e6);
 	readonly #size = new Vector2(1, 1);
@@ -181,6 +199,8 @@ export class ModelStage {
 	#root: Group | undefined;
 	#bounds = new Box3(new Vector3(-1, 0, -1), new Vector3(1, 2, 1));
 	#effects: Object3D[] = [];
+	/** What a clip can make flat. */
+	#scaled: Object3D[] = [];
 	#looks = new Map<Mesh, Material | Material[]>();
 	#look: StageLook = "real";
 	#mixer: AnimationMixer | undefined;
@@ -359,6 +379,18 @@ export class ModelStage {
 		if (!bounds.isEmpty()) this.#bounds = bounds;
 		this.#sources = new Map(animations.map((clip) => [clip.name, clip]));
 		if (animations.length > 0) this.#mixer = new AnimationMixer(scene);
+		const scaled = new Set(
+			animations.flatMap(({ tracks }) =>
+				tracks.flatMap(({ name }) =>
+					name.endsWith(".scale") ? name.slice(0, -".scale".length) : [],
+				),
+			),
+		);
+		this.#scaled = [];
+		scene.traverse((one) => {
+			thicken(one);
+			if (scaled.has(one.name) || scaled.has(one.uuid)) this.#scaled.push(one);
+		});
 		this.setClips(clips);
 		this.#light();
 		this.setLook(this.#look);
@@ -375,6 +407,7 @@ export class ModelStage {
 		this.#mixer = undefined;
 		this.#action = undefined;
 		this.#effects = [];
+		this.#scaled = [];
 		if (this.#root) {
 			// Its own materials are the ones to throw away.
 			for (const [mesh, material] of this.#looks) mesh.material = material;
@@ -498,6 +531,33 @@ export class ModelStage {
 		};
 	}
 
+	/**
+	 * How near and far it sees, for a camera that somebody put there. One for the whole model would be pushed away from what
+	 * it looks at in a large map, and cut off the ground before its feet.
+	 */
+	#fitTo(spot?: CameraSpot) {
+		const reach = Math.max(1, this.#bounds.getSize(new Vector3()).length() / 2);
+		const away = spot
+			? new Vector3(...spot.position).distanceTo(new Vector3(...spot.target))
+			: Number.POSITIVE_INFINITY;
+		this.#camera.near = Math.max(0.02, Math.min(reach / 400, away / 100));
+		this.#camera.far = Math.max(200, reach * 24);
+		this.#camera.updateProjectionMatrix();
+		this.#controls.minDistance = Math.min(reach * 0.03, away);
+		this.#controls.maxDistance = Math.max(
+			reach * 9,
+			Number.isFinite(away) ? away : 0,
+		);
+		if (this.#kind !== "map") return;
+		// Shadows are only sharp close to where one looks.
+		const isInside = spot && away < reach * 0.2;
+		if (isInside) this.#lights.shineOn(new Vector3(...spot.target), 90, true);
+		else {
+			const middle = this.#bounds.getCenter(new Vector3());
+			this.#lights.shineOn(middle, reach * 1.15, true);
+		}
+	}
+
 	#place({ position, target }: CameraSpot) {
 		this.#glide = undefined;
 		this.#camera.position.set(...position);
@@ -509,6 +569,7 @@ export class ModelStage {
 	/** Glides the camera to a place, or puts it there at once. */
 	goTo(spot: CameraSpot | StageView, isAtOnce = false) {
 		const to = typeof spot === "string" ? this.#spotOf(spot) : spot;
+		this.#fitTo(typeof spot === "string" ? undefined : spot);
 		if (isAtOnce || this.options.isStill) return this.#place(to);
 		this.#glide = {
 			from: this.camera,
@@ -633,6 +694,7 @@ export class ModelStage {
 			this.#action.paused = false;
 			this.#action.time = Math.min(position.time, source.duration);
 			this.#mixer.update(0);
+			for (const one of this.#scaled) thicken(one);
 		}
 		this.#position = position;
 		this.redraw();
@@ -1122,6 +1184,11 @@ export class ModelStage {
 				this.#shade.visible = this.#camera.position.y > groundOf(this.#bounds);
 			}
 		}
+		this.#lights.standAway(
+			this.#kind === "map"
+				? this.#bounds.distanceToPoint(this.#camera.position)
+				: 0,
+		);
 		this.#lights.render();
 	}
 

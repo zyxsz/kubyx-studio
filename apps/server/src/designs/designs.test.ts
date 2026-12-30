@@ -9,7 +9,7 @@ import { Designs } from "./designs";
 import guide from "./guide.md" with { type: "text" };
 import { measurePictures, type Sizes } from "./measure";
 import { DesignRoom } from "./room";
-import { familiesIn, picturesIn, Sources } from "./sources";
+import { familiesIn, markOf, picturesIn, Sources } from "./sources";
 import { designTools } from "./tools";
 import { DesignUse } from "./use";
 
@@ -415,4 +415,53 @@ test("the guide and the skills name the same files and tools", () => {
 		}
 	}
 	expect(guide).toContain("kit-pieces");
+});
+
+test("the game's map is only made again when Rojo would make another one", async () => {
+	const at = (path: string) => join(game.path, path);
+	const put = async (path: string, text: string) => {
+		await mkdir(dirname(at(path)), { recursive: true });
+		await writeFile(at(path), text);
+	};
+	const project = at("default.project.json");
+	await put(
+		"default.project.json",
+		'{ "tree": { "A": { "$path": "src" }, "B": { "$path": { "optional": "more" } } } }',
+	);
+	await put("src/Shop.luau", "return 1");
+	await put("src/init.meta.json", "{}");
+	const first = await markOf(project);
+	// What a script says doesn't change where it is.
+	await put("src/Shop.luau", "return 'something longer'");
+	await put("elsewhere/Other.luau", "return 1");
+	expect(await markOf(project)).toBe(first);
+
+	const marks = [first];
+	for (const change of [
+		() => put("src/deep/Card.luau", "return 1"),
+		() => rm(at("src/Shop.luau")),
+		() => put("src/init.meta.json", '{ "ignoreUnknownInstances": true }'),
+		() => put("more/Late.luau", "return 1"),
+	]) {
+		await change();
+		marks.push(await markOf(project));
+	}
+	expect(new Set(marks).size).toBe(marks.length);
+});
+
+test("the scripts a Design used come at once the next time, also after a restart", async () => {
+	const own = ".kubyx-studio/designs/pet-shop/Shelf.luau";
+	await write("designs/pet-shop/Shelf.luau", "return 1");
+	const cache = join(folder, "cache");
+	const before = new Sources(designs, cache, () => null);
+	expect((await before.start(game, "pet-shop", null)).sources).toEqual({});
+	await before.file(game, "pet-shop", own);
+	await Bun.sleep(1200);
+
+	const restarted = new Designs(() => {});
+	const after = new Sources(restarted, cache, () => null);
+	expect((await after.start(game, "pet-shop", null)).sources).toEqual({
+		[own]: "return 1",
+	});
+	restarted.close();
 });

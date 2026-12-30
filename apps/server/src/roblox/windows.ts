@@ -376,6 +376,14 @@ export function freeMemory() {
 	return Number(status.readBigUInt64LE(16)) / 2 ** 30;
 }
 
+/** How much more memory programs can ask for, in GB. It ends before the free memory does when Windows can't make its file on the disk larger. */
+export function memoryLeft() {
+	const status = Buffer.alloc(64);
+	status.writeUInt32LE(64, 0);
+	api().kernel.GlobalMemoryStatusEx(ptr(status));
+	return Number(status.readBigUInt64LE(32)) / 2 ** 30;
+}
+
 const NO_UI = 0x1;
 
 function crypt(name: "CryptProtectData" | "CryptUnprotectData", data: Buffer) {

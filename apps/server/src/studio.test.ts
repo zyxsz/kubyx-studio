@@ -1802,3 +1802,31 @@ test("one Thread's agent writes to another, and hears when it's done", async () 
 	expect(agent.heard.at(-1)).toContain("is done");
 	expect(agent.heard.at(-1)).toContain("Understood.");
 });
+
+test("a conversation that nobody needs leaves the memory, and comes back whole", async () => {
+	const { id, agent } = await start();
+	agent.talk("Done.");
+	const later = Date.now() + 60 * 60_000;
+	// It works, so it stays.
+	await studio.restUnused(later);
+	agent.talk("And the door too.");
+	agent.end({ type: "done" });
+	const before = await items(id);
+	// Agents that aren't working close when a setting for them changes.
+	await studio.changeSettings({ emojis: true });
+	await settle();
+	expect(agent.isClosed).toBe(true);
+
+	await studio.restUnused(later);
+	await say(id, "Now a window", "send");
+	expect(agents.at(-1)).not.toBe(agent);
+	const after = await items(id);
+	expect(after.slice(0, before.length)).toEqual(before);
+	expect(after.length).toBeGreaterThan(before.length);
+	// And it's the same in the database.
+	agents.at(-1)?.end({ type: "done" });
+	const last = await items(id);
+	await studio.close();
+	studio = await open();
+	expect(await items(id)).toEqual(last);
+});

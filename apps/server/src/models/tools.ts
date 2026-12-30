@@ -39,6 +39,8 @@ const model = z
 	.max(61)
 	.describe("Its id, which model_start and model_list say.");
 const line = (most: number) => z.string().trim().min(1).max(most);
+/** x, y, z. */
+const spot = z.tuple([z.number(), z.number(), z.number()]);
 
 const source = {
 	file: line(1000).describe(
@@ -133,6 +135,12 @@ function describePoint(
 /** Blender's own axes. */
 const toBlender = ([x, y, z]: [number, number, number]) =>
 	[x, -z, y].map((one) => one.toFixed(2)).join(", ");
+
+/** A point as the comments and the model's maker count it, in the app's own axes. */
+export const toStage = (
+	[x, y, z]: [number, number, number],
+	way: ModelWay | null,
+): [number, number, number] => (way === "code" ? [-x, y, -z] : [x, z, -y]);
 
 /** "from the front left, a little above". */
 export function describeCamera({ position, target }: ModelComment["camera"]) {
@@ -741,6 +749,29 @@ export function modelTools(
 								.describe(
 									"The id of a comment: the same camera, animation and frame as when the user wrote it, to compare before and after. Instead of `view`.",
 								),
+							camera: z
+								.object({
+									position: spot.describe("Where its eye is."),
+									target: spot.describe("The point it looks at."),
+									fov: z
+										.number()
+										.min(5)
+										.max(120)
+										.optional()
+										.describe(
+											"From top to bottom, in degrees. 70 if left out, as a player sees in Roblox.",
+										),
+									aspect: z
+										.number()
+										.min(0.5)
+										.max(4)
+										.optional()
+										.describe("Width by height."),
+								})
+								.optional()
+								.describe(
+									"A camera of your own, such as at the eyes of a player on a map (about 4.5 studs above the ground). Counted as in the comments: Blender's axes with Z up, or for a script its own axes with Y up. Instead of `view`.",
+								),
 							animation: line(200).optional(),
 							frames: z
 								.array(z.number())
@@ -801,6 +832,7 @@ export function modelTools(
 						animation: named,
 						frames: asked = [],
 						view: side,
+						camera,
 						...rest
 					}): Omit<LookShot, "url"> => {
 						const comment =
@@ -812,7 +844,15 @@ export function modelTools(
 								`It has no comment “${commentId}”. Look at model_comments.`,
 							);
 						}
-						const view = comment?.camera ?? side;
+						const way = wayOfFile(found.source);
+						const own = camera && {
+							position: toStage(camera.position, way),
+							target: toStage(camera.target, way),
+							fov: camera.fov ?? 70,
+							aspect: camera.aspect,
+						};
+						const view = comment?.camera ?? own ?? side;
+						const aspect = (comment?.camera ?? own)?.aspect;
 						// The animation may have been renamed since then.
 						const then = findClip(found.clips, comment?.clip ?? undefined);
 						const animation = named ?? then?.name;
@@ -840,10 +880,8 @@ export function modelTools(
 								),
 							}),
 							width: 960,
-							height: comment?.camera.aspect
-								? Math.round(
-										960 / Math.min(4, Math.max(0.6, comment.camera.aspect)),
-									)
+							height: aspect
+								? Math.round(960 / Math.min(4, Math.max(0.6, aspect)))
 								: 660,
 						};
 					},
@@ -853,7 +891,7 @@ export function modelTools(
 					text: `“${known.title}”, variant \`${found.id}\`:\n${wanted
 						.map(
 							({ view = "corner", clip, frames }, index) =>
-								`Picture ${index + 1}: ${typeof view === "string" ? view : "the view of the comment"}${clip ? `, ${clip}, ${frames && frames.length > 1 ? "frames" : "frame"} ${frames?.map(({ name }) => name).join(", ")}` : ""}`,
+								`Picture ${index + 1}: ${typeof view === "string" ? view : shots[index]?.comment ? "the view of the comment" : "your camera"}${clip ? `, ${clip}, ${frames && frames.length > 1 ? "frames" : "frame"} ${frames?.map(({ name }) => name).join(", ")}` : ""}`,
 						)
 						.join("\n")}`,
 					pictures,

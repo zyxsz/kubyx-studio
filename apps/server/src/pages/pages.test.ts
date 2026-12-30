@@ -59,3 +59,18 @@ test("the app's styles come before the page's own", () => {
 	expect(whole).toContain("$& hi");
 	expect(toDocument("<p>only a part</p>")).toEndWith("<p>only a part</p>");
 });
+
+test("a script's list of pictures comes along too, and other words stay", async () => {
+	const windows = join(folder, "pet.png").replaceAll("\\", "\\\\");
+	const html = `<script>
+const pets = ["pet.png", '${windows}', "nothing.png", "not a pet.png at all"];
+const near = "my-pet.png";
+</script>`;
+	const { html: whole, missing } = await prepare({ html }, folder);
+	const picture = "data:image/png;base64,AQID";
+	expect(whole).toContain(
+		`["${picture}", '${picture}', "nothing.png", "not a pet.png at all"]`,
+	);
+	expect(whole).toContain('const near = "my-pet.png"');
+	expect(missing).toEqual([]);
+});

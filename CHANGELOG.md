@@ -2,6 +2,20 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.10
+
+- **Closing the app no longer locks you in while it saves.** It says that Roblox is saving and when that takes unusually long, and “Close without saving” works the whole time.
+- **Designs move smoothly.** Menus, windows and tooltips open with many more pictures per second, and look the same as before once they stand still.
+- **Designs open much faster**, most of all from the second time on. A large game took ten seconds or more before.
+- **The app needs far less memory after hours of work.** Conversations that nobody reads and no agent works in are put away, and come back when you open them. When this PC is nearly out of memory, no further Studio is opened.
+- **Agents don't get stuck waiting for Studio.** A place that's closed goes to the next agent right away. A copy of a place is made in the background, also while another agent works in it.
+- **Comments on maps show the same view again**, also after the map changed. Agents can look at a map from a player's eyes, wherever they want.
+- **Large maps aren't white anymore** in the light of the game, and fog looks like in Roblox. The floor's grid no longer shines through wide models, and flat effects don't turn the picture black.
+- **Approved animations stay approved** when only something else in the file changed.
+- **Pictures from Studio wait** until new models and textures have loaded.
+- **Playtests always use your test save**, also when an agent skips the title screen.
+- **Uploads take whole folders**, and Designs show mirrored pictures.
+
 ## 0.2.9
 
 - **New sounds show up right away.** Cards in a conversation said “These sounds were deleted” although the sounds were there, and the 3D page didn't show them on the animation. Nothing was lost: they're all there again.

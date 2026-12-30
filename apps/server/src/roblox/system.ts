@@ -19,6 +19,7 @@ import {
 	isAnswering,
 	isForeground,
 	isTangled,
+	memoryLeft,
 	pressAlt,
 	processesNamed,
 	processInfo,
@@ -272,4 +273,5 @@ export const studioSystem: StudioSystem = {
 		const main = mainWindow(pid);
 		return main === undefined || isAnswering(main);
 	},
+	memoryLeft,
 };

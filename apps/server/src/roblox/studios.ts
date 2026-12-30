@@ -83,6 +83,8 @@ export type StudioSystem = {
 	redraw(pid: number): void;
 	/** Whether it reacts to Windows at all, which takes a moment after it slept. */
 	isAnswering(pid: number): boolean;
+	/** How much more memory programs can ask Windows for, in GB. */
+	memoryLeft?(): number;
 };
 
 /** What the app remembers about its Studios, to find them again after it was closed. */
@@ -129,6 +131,9 @@ const defaultTimes = {
 	poll: 500,
 	tick: SECOND,
 };
+
+/** A Studio with a large place takes up to ten. Below this, Windows may end any program. In GB. */
+const ENOUGH_MEMORY = 6;
 
 const CRASHES = 3;
 const CRASH_TIME = 10 * MINUTE;
@@ -401,9 +406,12 @@ export class Studios {
 		threadId: string,
 		target: Target,
 		run: (studio: OpenStudio) => Promise<Result>,
+		/** Asked once it's its turn. Without a need for it anymore, Studio isn't opened or woken for nothing. */
+		isWanted: () => boolean = () => true,
 	): Promise<Result> {
 		const window = this.#windows.get(keyOf(target)) ?? this.#newWindow(target);
 		await this.#hold(window, threadId);
+		if (!isWanted()) return undefined as never;
 		// A file the app copied itself is only known as one afterwards.
 		const isCopyNow =
 			target.kind === "file" &&
@@ -1184,13 +1192,20 @@ export class Studios {
 	async #launch(window: Window) {
 		if (!this.system.isInstalled()) throw new Error(problems.notInstalled);
 		this.setState(window, "waiting");
-		const turn = this.#turn.then(() => this.#start(window));
+		// Before its turn, or one that finds no room for a quarter of an hour would hold up all others behind it.
+		const giveUp =
+			Date.now() +
+			(window.isStartPage
+				? this.#times.waitForStartPage
+				: this.#times.waitForRoom);
+		await this.#roomFor(window, giveUp);
+		const turn = this.#turn.then(() => this.#start(window, giveUp));
 		this.#turn = turn.catch(() => {});
 		await turn;
 	}
 
-	async #start(window: Window) {
-		await this.#roomFor(window);
+	async #start(window: Window, noLaterThan: number) {
+		await this.#roomFor(window, noLaterThan);
 		const { betweenStarts, start, startUnsure, poll } = this.#times;
 		for (;;) {
 			// The user's own Studios count too.
@@ -1289,12 +1304,10 @@ export class Studios {
 	}
 
 	/** Waits until one more Studio may be awake. One that nobody uses goes to sleep for it. Memory is up to Windows. */
-	async #roomFor(window: Window) {
-		const giveUp =
-			Date.now() +
-			(window.isStartPage
-				? this.#times.waitForStartPage
-				: this.#times.waitForRoom);
+	async #roomFor(
+		window: Window,
+		giveUp = Date.now() + this.#times.waitForRoom,
+	) {
 		for (;;) {
 			const problem = this.#noRoom(window);
 			if (!problem) {
@@ -1327,6 +1340,20 @@ export class Studios {
 			active === 0 &&
 			!isShown &&
 			(!threadId || Date.now() - lastUsed > this.#times.sleepAfter / 2);
+		// One that sleeps already has its memory.
+		const left = window.pid ? null : (this.system.memoryLeft?.() ?? null);
+		if (left !== null && left < ENOUGH_MEMORY && others.length > 0) {
+			const spare = others.find(
+				(other) =>
+					isIdle(other) &&
+					!other.threadId &&
+					!other.isUnsaved &&
+					!other.wasShown &&
+					!other.waiting.length,
+			);
+			if (spare) this.#close(spare);
+			return `This PC has only ${Math.max(0, left).toFixed(1)} GB of memory left, and one more Studio could make programs crash`;
+		}
 		const awake =
 			this.system.processes().length -
 			[...this.#windows.values()].filter(({ state }) => state === "asleep")
@@ -1491,6 +1518,8 @@ export class Studios {
 			});
 			this.setState(window, "crashed");
 			window.isClosed = true;
+			// Whoever waits for it doesn't have to wait until somebody notices that it's free.
+			if (!window.threadId && !this.#isClosing) this.#passOn(window);
 		} else this.#windows.delete(keyOf(window.target));
 		this.#save();
 		this.on.changed();
@@ -1561,6 +1590,14 @@ export class Studios {
 			const unusedFor = now - window.lastUsed;
 			if (window.waiting.length > 0 && unusedFor > handOver) {
 				this.#passOn(window);
+				continue;
+			}
+			if (window.state === "waiting" && !window.threadId && !window.opening) {
+				// Its turn came when nobody needed it anymore.
+				if (window.waiting.length === 0) {
+					this.#windows.delete(keyOf(window.target));
+					this.on.changed();
+				}
 				continue;
 			}
 			if (window.state === "crashed" && !window.threadId) {

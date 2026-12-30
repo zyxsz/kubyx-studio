@@ -20,7 +20,7 @@ import { HiddenBrowser, type Tab } from "../designs/browser";
 import { replaceFile } from "../shared/replace";
 import { exportModel, runBlender, type Source } from "./blender";
 import { readGameLight } from "./game-light";
-import { readGlb } from "./glb";
+import { areSame, readGlb } from "./glb";
 import { ModelGroups } from "./groups";
 import { Models, type SavedClip, type SavedVariant, toSlug } from "./models";
 import { ThumbQueue } from "./thumbs";
@@ -343,10 +343,16 @@ export class ModelRoom {
 							"Nothing of it came out. Look at which collection or objects hold it.",
 						);
 					}
+					const old = before.variants.find(({ id }) => id === variant.id);
+					const same = await sameClips(
+						old?.clips ?? [],
+						facts.clips,
+						out,
+						fresh,
+					);
 					// Copied first: it may lie on another drive.
 					await writeFile(next, await readFile(fresh));
 					await replaceFile(next, out);
-					const old = before.variants.find(({ id }) => id === variant.id);
 					const problems = [...result.problems];
 					if (facts.bytes > 95_000_000) {
 						problems.push(
@@ -360,7 +366,8 @@ export class ModelRoom {
 							title: variant.title,
 							about: variant.about ?? old?.about ?? "",
 							clips: facts.clips.map((clip): SavedClip => {
-								const { name, seconds, stamp } = clip;
+								const { name, seconds } = clip;
+								const stamp = same.get(name) ?? clip.stamp;
 								const said = clips?.find((clip) => clip.name === name);
 								const known = old?.clips.find((clip) => clip.name === name);
 								const speed =
@@ -777,6 +784,33 @@ export class ModelRoom {
 		});
 		return app;
 	}
+}
+
+/**
+ * The stamps of animations that move exactly as before, though the file around them is different, such as after others were
+ * added to its timeline. They keep their stamp, and with it what the user said about them.
+ */
+async function sameClips(
+	before: Pick<SavedClip, "name" | "stamp">[],
+	now: { name: string; stamp: string }[],
+	oldFile: string,
+	newFile: string,
+) {
+	const unsure = before.filter(({ name, stamp }) =>
+		now.some((clip) => clip.name === name && clip.stamp !== stamp),
+	);
+	const same = new Map<string, string>();
+	if (unsure.length === 0 || !existsSync(oldFile)) return same;
+	const [old, next] = await Promise.all(
+		[oldFile, newFile].map((file) => readGlb(file, true).catch(() => null)),
+	);
+	for (const { name, stamp } of unsure) {
+		const [was, is] = [old, next].map(
+			(facts) => facts?.clips.find((clip) => clip.name === name)?.moves,
+		);
+		if (was && is && areSame(was, is)) same.set(name, stamp);
+	}
+	return same;
 }
 
 /** "Chicken_TurnLeft" as "Turn left". */

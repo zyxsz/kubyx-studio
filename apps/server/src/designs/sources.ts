@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import type { Project } from "@kubyx-studio/api/contract";
 import apiTable from "@kubyx-studio/design/luau/api.luau" with { type: "text" };
@@ -50,6 +51,67 @@ type Game = {
 	files: Set<string>;
 	families: Set<string>;
 	pictures: Set<string>;
+};
+
+/** The game as it was last read, so the next start of the app doesn't have to wait for Rojo. */
+type KeptGame = {
+	/** Says whether Rojo would still make the same tree, see `markOf`. */
+	mark: string;
+	tree: string;
+	files: string[];
+	/** What each script names, for as long as nobody changes it. */
+	scripts: Record<
+		string,
+		{ at: string; families?: string[]; pictures?: string[] }
+	>;
+};
+
+const isScript = (path: string) => /\.luau?$/.test(path);
+
+/**
+ * Rojo reads every script to make its tree, which takes seconds in a large game. The tree only depends on which scripts there
+ * are, and on what every other file says.
+ */
+export async function markOf(rojoFile: string): Promise<string> {
+	const found = new Map<string, string>();
+	const add = async (path: string): Promise<void> => {
+		if (found.has(path)) return;
+		found.set(path, "");
+		if (isScript(path)) return;
+		const about = await stat(path).catch(() => null);
+		if (!about) return void found.set(path, "missing");
+		if (about.isDirectory()) {
+			const inside = await readdir(path, { withFileTypes: true });
+			await Promise.all(inside.map(({ name }) => add(join(path, name))));
+			return;
+		}
+		found.set(path, `${about.size}:${about.mtimeMs}`);
+		if (!path.endsWith(".project.json")) return;
+		const text = await readFile(path, "utf8");
+		// Whatever the file says is read by Rojo itself. Only the places it points at count here.
+		const places = [
+			...text.matchAll(
+				/"\$path"\s*:\s*(?:\{\s*"optional"\s*:\s*)?("(?:[^"\\]|\\.)*")/g,
+			),
+		].map(([, place = '""']) => JSON.parse(place) as string);
+		await Promise.all(
+			places.map((place) => add(resolve(dirname(path), place))),
+		);
+	};
+	await add(resolve(rojoFile));
+	const sum = createHash("sha1");
+	for (const path of [...found.keys()].sort()) {
+		sum.update(`${path}|${found.get(path)}\n`);
+	}
+	return sum.digest("hex");
+}
+
+const readJson = async <Value>(path: string): Promise<Value | null> => {
+	try {
+		return JSON.parse(await readFile(path, "utf8")) as Value;
+	} catch {
+		return null;
+	}
 };
 
 /** What Studio brings with it, in the folder of the version that has fonts. */
@@ -122,6 +184,12 @@ const onRoblox = ([w, h]: [number, number]) => {
 	return `${Math.round(w * scale)}x${Math.round(h * scale)}`;
 };
 
+/** A file of the Design itself, or a piece of the kit. */
+const isOwnFile = (id: string, path: string) =>
+	path.endsWith(".luau") &&
+	!path.includes("..") &&
+	(path.startsWith(`${DESIGNS}/${id}/`) || path.startsWith(`${KIT}/pieces/`));
+
 const typeOf = (path: string) =>
 	({ jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" })[
 		path.split(".").at(-1)?.toLowerCase() ?? ""
@@ -143,6 +211,7 @@ export class Sources {
 
 	forget(projectId: string) {
 		this.#games.delete(projectId);
+		this.#uses.delete(projectId);
 	}
 
 	#game(project: Project): Promise<Game> {
@@ -158,22 +227,75 @@ export class Sources {
 		const name = existsSync(join(project.path, "default.project.json"))
 			? "default.project.json"
 			: this.rojoOf(project);
-		const files = new Set<string>();
 		if (!name)
 			return {
 				tree: JSON.stringify(EMPTY),
-				files,
+				files: new Set(),
 				families: new Set(),
 				pictures: new Set(),
 			};
 		const file = join(project.path, name);
-		const folder = dirname(file);
-		const rojo = findRojo(folder);
+		const rojo = findRojo(dirname(file));
 		if (!rojo) {
 			throw new Error(
 				"Rojo isn’t installed, and it says where the game’s scripts are. Rokit can install it.",
 			);
 		}
+		const keptAt = join(this.cache, "games", `${project.id}.json`);
+		const [mark, kept] = await Promise.all([
+			markOf(file).then((own) => `${rojo}|${file}|${own}`),
+			readJson<KeptGame>(keptAt),
+		]);
+		const isSame = kept?.mark === mark;
+		const { tree, files } = isSame
+			? { tree: kept.tree, files: new Set(kept.files) }
+			: await this.#map(project, rojo, file);
+		const families = new Set<string>();
+		const pictures = new Set<string>();
+		const scripts: KeptGame["scripts"] = {};
+		let isNew = !isSame;
+		await Promise.all(
+			[...files]
+				.filter((path) => isScript(path) && !path.includes("_Index"))
+				.map(async (path) => {
+					const full = join(project.path, path);
+					const about = await stat(full).catch(() => null);
+					if (!about) return;
+					const at = `${about.size}:${about.mtimeMs}`;
+					let one = kept?.scripts[path];
+					if (one?.at !== at) {
+						isNew = true;
+						const source = await readFile(full, "utf8").catch(() => "");
+						const named = [...new Set(familiesIn(source))];
+						const shown = /(^|\/)server\//i.test(path)
+							? []
+							: [...new Set(picturesIn(source))];
+						// Written out and read again, because words found in a text would keep all of it in memory.
+						one = JSON.parse(
+							JSON.stringify({
+								at,
+								...(named.length > 0 && { families: named }),
+								...(shown.length > 0 && { pictures: shown }),
+							}),
+						) as KeptGame["scripts"][string];
+					}
+					scripts[path] = one;
+					for (const family of one.families ?? []) families.add(family);
+					for (const id of one.pictures ?? []) pictures.add(id);
+				}),
+		);
+		if (isNew) {
+			const next: KeptGame = { mark, tree, files: [...files], scripts };
+			await writeWhole(keptAt, JSON.stringify(next)).catch((error) =>
+				console.warn(`The map of ${project.name} wasn’t kept: ${error}`),
+			);
+		}
+		return { tree, files, families, pictures };
+	}
+
+	/** Asks Rojo which script is where. */
+	async #map(project: Project, rojo: string, file: string) {
+		const folder = dirname(file);
 		const map = await new Promise<string>((done, reject) => {
 			execFile(
 				rojo,
@@ -189,6 +311,7 @@ export class Sources {
 						: done(out),
 			);
 		});
+		const files = new Set<string>();
 		const root = JSON.parse(map) as Mapped;
 		/** Paths from the Project's own folder, whichever folder the Rojo project is in. */
 		const walk = (node: Mapped) => {
@@ -201,22 +324,63 @@ export class Sources {
 			node.children?.forEach(walk);
 		};
 		walk(root);
-		const families = new Set<string>();
-		const pictures = new Set<string>();
-		await Promise.all(
-			[...files]
-				.filter((path) => /\.luau?$/.test(path) && !path.includes("_Index"))
-				.map(async (path) => {
-					const source = await readFile(join(project.path, path), "utf8").catch(
-						() => "",
-					);
-					for (const family of familiesIn(source)) families.add(family);
-					if (!/(^|\/)server\//i.test(path)) {
-						for (const id of picturesIn(source)) pictures.add(id);
-					}
-				}),
-		);
-		return { tree: JSON.stringify(root), files, families, pictures };
+		return { tree: JSON.stringify(root), files };
+	}
+
+	/** Reads the game before somebody opens a Design of it. */
+	warm(project: Project) {
+		void this.#game(project).catch(() => {});
+	}
+
+	// Which scripts a Design uses only shows while it runs. They're kept, so the next time they come all at once: asking for
+	// them one by one takes far longer than everything else about opening it.
+
+	readonly #uses = new Map<string, Promise<Record<string, string[]>>>();
+	readonly #keeping = new Map<string, ReturnType<typeof setTimeout>>();
+
+	#usesAt({ id }: Project) {
+		return join(this.cache, "games", `${id}.uses.json`);
+	}
+
+	#usesOf(project: Project) {
+		let uses = this.#uses.get(project.id);
+		if (!uses) {
+			uses = readJson<Record<string, string[]>>(this.#usesAt(project)).then(
+				(found) => found ?? {},
+			);
+			this.#uses.set(project.id, uses);
+		}
+		return uses;
+	}
+
+	async #usedBy(project: Project, id: string, { files }: Game) {
+		const used = this.designs.usedBy(project, id);
+		for (const path of (await this.#usesOf(project))[id] ?? []) {
+			if (files.has(path) || isOwnFile(id, path)) used.add(path);
+		}
+		return used;
+	}
+
+	/** A Design asks for many in a row, and they're written once. */
+	#keepUse(project: Project, id: string, path: string) {
+		const used = this.designs.usedBy(project, id);
+		if (used.has(path)) return;
+		used.add(path);
+		clearTimeout(this.#keeping.get(project.id));
+		// The Project can be gone by the time it's written.
+		const all = this.designs.allUsed(project);
+		const timer = setTimeout(async () => {
+			this.#keeping.delete(project.id);
+			const uses = await this.#usesOf(project);
+			for (const [design, files] of all) {
+				if (files.size > 0) uses[design] = [...files];
+			}
+			await writeWhole(this.#usesAt(project), JSON.stringify(uses)).catch(
+				(error) => console.warn(`What ${id} uses wasn’t kept: ${error}`),
+			);
+		}, 1000);
+		timer.unref?.();
+		this.#keeping.set(project.id, timer);
 	}
 
 	/** Everything to open a Design with. */
@@ -240,7 +404,7 @@ export class Sources {
 			variantPath ? read(variantPath) : undefined,
 			read(`${KIT}/stand-ins.luau`).catch(() => undefined),
 		]);
-		const used = this.designs.usedBy(project, id);
+		const used = await this.#usedBy(project, id, game);
 		const sources: Record<string, string> = {};
 		await Promise.all(
 			[...used].map(async (path) => {
@@ -290,19 +454,14 @@ export class Sources {
 
 	/** One of the game's files, or of the Design and the kit. Nothing else can be read this way. */
 	async file(project: Project, id: string, path: string) {
-		const isOwn =
-			path.endsWith(".luau") &&
-			!path.includes("..") &&
-			(path.startsWith(`${DESIGNS}/${id}/`) ||
-				path.startsWith(`${KIT}/pieces/`));
-		if (!isOwn) {
+		if (!isOwnFile(id, path)) {
 			const { files } = await this.#game(project);
 			if (!files.has(path)) return null;
 		}
 		const text = await readFile(join(project.path, path), "utf8").catch(
 			() => null,
 		);
-		if (text !== null) this.designs.usedBy(project, id).add(path);
+		if (text !== null) this.#keepUse(project, id, path);
 		return text;
 	}
 

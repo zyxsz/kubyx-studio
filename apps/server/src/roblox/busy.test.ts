@@ -13,6 +13,7 @@ function setUp(by: { title: string } | undefined) {
 	const heard: string[] = [];
 	const coming = new Set<string>();
 	const ran: string[] = [];
+	const wanted: boolean[] = [];
 	const call = (what: string) =>
 		takeTurn(
 			async () => {
@@ -24,20 +25,21 @@ function setUp(by: { title: string } | undefined) {
 				key: "a game",
 				name: "Game",
 				coming,
-				use: async (run) => {
+				use: async (run, isWanted) => {
 					await turn;
+					wanted.push(isWanted());
 					return run(undefined);
 				},
 				about: () => ({ by, note: null }),
 				later: (run) => void run().then((text) => heard.push(text)),
 			},
 		);
-	return { call, free, lose, heard, ran, coming };
+	return { call, free, lose, heard, ran, coming, wanted };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 test("an agent doesn't sit and wait for a Studio that another one uses", async () => {
-	const { call, free, heard, ran, coming } = setUp({ title: "Shop" });
+	const { call, free, heard, ran, coming, wanted } = setUp({ title: "Shop" });
 	const from = Date.now();
 	const [first, second] = await Promise.allSettled([call("one"), call("two")]);
 	expect(Date.now() - from).toBeLessThan(500);
@@ -54,6 +56,8 @@ test("an agent doesn't sit and wait for a Studio that another one uses", async (
 	// One message for all of them, and nothing old runs behind the agent's back.
 	expect(heard).toEqual([expect.stringContaining("is free now")]);
 	expect(ran).toEqual([]);
+	// So a Studio that was closed isn't opened before anybody hears that it's free.
+	expect(wanted).toEqual([false, false]);
 	expect(coming.size).toBe(0);
 	expect(await call("four")).toBe("four");
 });

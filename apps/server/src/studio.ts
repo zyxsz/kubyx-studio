@@ -101,7 +101,7 @@ import { type BesideHost, besideTool } from "./browser/beside";
 import { BrowserLink } from "./browser/link";
 import { ThreadPage } from "./browser/page";
 import { browserTools } from "./browser/tools";
-import { Channel, throttle } from "./channel";
+import { Channel, onlyLatest, throttle } from "./channel";
 import {
 	clock,
 	type DelegateHost,
@@ -192,6 +192,8 @@ const MEMORY_PATIENCE = MINUTE;
 const DAY = 24 * 60 * MINUTE;
 /** An agent that's done stays ready this long, so the next message starts right away. */
 const KEEP_READY = 10 * MINUTE;
+/** A conversation that nobody reads and no agent works in leaves the memory after this long. It's all in the database. */
+const KEEP_LOADED = 5 * MINUTE;
 /** Limits don't always reset on the second. */
 const AFTER_RESET = 20_000;
 /** A Provider wakes its agent up when a subagent finishes. After this long without that, the turn is over. */
@@ -231,6 +233,8 @@ type Live = {
 	allowed: Set<string>;
 	/** What the user may want to say next. */
 	suggestion: string | null;
+	/** When something was last said in it, or read. */
+	usedAt: number;
 };
 
 type Result = "done" | "failed" | "stopped";
@@ -290,11 +294,27 @@ export function toTitle(text: string) {
 	return `${line.slice(0, 60).replace(/\s+\S*$/, "")}…`;
 }
 
+/** A message that grows is sent again with each word. Whoever didn't read the last one yet only needs the new one. */
+export function joinEvents(waiting: ThreadEvent[], event: ThreadEvent) {
+	if (event.type === "item" && !event.isLast) {
+		for (let at = waiting.length - 1; at >= 0; at--) {
+			const before = waiting[at];
+			// Whether it's still there, or where, was decided after everything before this.
+			if (before?.type !== "item" || before.isLast) break;
+			if (before.item.id !== event.item.id) continue;
+			waiting[at] = event;
+			return;
+		}
+	}
+	waiting.push(event);
+}
+
 const newLive = (saved: { data: Item; position: number }[]): Live => ({
 	items: saved.map(({ data }) => data),
 	positions: new Map(saved.map(({ data, position }) => [data.id, position])),
 	approval: null,
-	channel: new Channel<ThreadEvent>(),
+	channel: new Channel<ThreadEvent>(joinEvents),
+	usedAt: Date.now(),
 	turnStartedAt: Date.now(),
 	away: 0,
 	reports: [],
@@ -481,6 +501,8 @@ const check = (command: string, folder: string) =>
 export class KubyxStudio implements Studio {
 	readonly #threads = new Map<string, SavedThread>();
 	readonly #live = new Map<string, Promise<Live>>();
+	/** Conversations that left the memory, with the little that isn't in the database. */
+	readonly #resting = new Map<string, Live>();
 	/** How many things each agent did since it last said where it is. */
 	readonly #sinceTrail = new Map<string, number>();
 	/** Subagents of agents that are running, by their parent and the Provider's own id. */
@@ -489,7 +511,7 @@ export class KubyxStudio implements Studio {
 	/** Threads that settle as soon as their agent is done. */
 	readonly #settling = new Set<string>();
 	readonly #skills = new Map<string, { at: number; found: Promise<Skill[]> }>();
-	readonly #overview = new Channel<Overview>();
+	readonly #overview = new Channel<Overview>(onlyLatest);
 	/** What agents write, for an editor that follows them. */
 	readonly edits = new Channel<AgentEdit>();
 	readonly #changed = throttle(() => this.#overview.send(this.#state()), 40);
@@ -703,6 +725,7 @@ export class KubyxStudio implements Studio {
 		}, 10 * MINUTE).unref();
 		for (const provider of providers) void studio.#discover(provider, home);
 		setInterval(() => void studio.#askCodexNews(), 15 * MINUTE).unref();
+		setInterval(() => void studio.restUnused(), MINUTE).unref();
 		return studio;
 	}
 
@@ -3321,6 +3344,7 @@ export class KubyxStudio implements Studio {
 		for (const one of all) {
 			this.#schedules.forgetThread(one);
 			this.#live.delete(one);
+			this.#resting.delete(one);
 			this.#timers.delete(one);
 			this.#settling.delete(one);
 			this.#threads.delete(one);
@@ -4743,6 +4767,7 @@ export class KubyxStudio implements Studio {
 		const known = this.#subagents.get(`${parent.id}:${key}`);
 		if (event.type === "started") {
 			if (known) {
+				void this.#open(known.id).catch(() => {});
 				this.#setStatus(known.id, "working");
 				return;
 			}
@@ -4845,14 +4870,66 @@ export class KubyxStudio implements Studio {
 		this.#get(id);
 		let live = this.#live.get(id);
 		if (!live) {
-			live = this.store.items(id).then(newLive);
+			live = this.store.items(id).then((saved) => {
+				const next = newLive(saved);
+				// Whoever still holds the one from before has to see the same.
+				const rested = this.#resting.get(id);
+				this.#resting.delete(id);
+				if (!rested) return next;
+				rested.items = next.items;
+				rested.positions = next.positions;
+				rested.usedAt = Date.now();
+				return rested;
+			});
 			this.#live.set(id, live);
+			live.catch(() => this.#live.delete(id));
 		}
+		void live.then(
+			(live) => {
+				live.usedAt = Date.now();
+			},
+			() => {},
+		);
 		return live;
+	}
+
+	/** Long conversations hold pictures of code, output and changes. All of them together once took 18 GB. */
+	async restUnused(now = Date.now()) {
+		for (const [id, opening] of [...this.#live]) {
+			const live = await opening.catch(() => undefined);
+			const thread = this.#threads.get(id);
+			if (
+				!live ||
+				!thread ||
+				live.session ||
+				live.approval ||
+				live.asking.length > 0 ||
+				live.channel.isHeard ||
+				isBusy(thread) ||
+				isPaused(thread) ||
+				now - live.usedAt < KEEP_LOADED ||
+				this.#live.get(id) !== opening
+			) {
+				continue;
+			}
+			this.#live.delete(id);
+			live.items = [];
+			live.positions = new Map();
+			this.#resting.set(id, live);
+		}
+	}
+
+	/** Something still wants to write into a conversation that left the memory. It comes back first. */
+	#wakes(id: string, live: Live, then: (live: Live) => void) {
+		live.usedAt = Date.now();
+		if (this.#resting.get(id) !== live) return false;
+		void this.#open(id).then(then, () => {});
+		return true;
 	}
 
 	/** Takes items out of a conversation for good. */
 	#remove(live: Live, ids: string[]) {
+		live.usedAt = Date.now();
 		const gone = new Set(ids);
 		live.items = live.items.filter((item) => !gone.has(item.id));
 		for (const id of ids) live.positions.delete(id);
@@ -4862,6 +4939,9 @@ export class KubyxStudio implements Studio {
 
 	/** A message moves to where the agent got to it. */
 	#markRead(id: string, live: Live, itemId: string) {
+		if (this.#wakes(id, live, (live) => this.#markRead(id, live, itemId))) {
+			return;
+		}
 		const found = live.items.find((other) => other.id === itemId);
 		if (found?.kind !== "user" || !found.isUnread) return;
 		const { isUnread: _, ...item } = found;
@@ -4873,6 +4953,9 @@ export class KubyxStudio implements Studio {
 	}
 
 	#put(id: string, live: Live, item: Item, final = true) {
+		if (this.#wakes(id, live, (live) => this.#put(id, live, item, final))) {
+			return;
+		}
 		const known = live.items.findIndex((other) => other.id === item.id);
 		const position = live.positions.get(item.id) ?? endOf(live);
 		live.positions.set(item.id, position);

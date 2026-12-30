@@ -32,7 +32,7 @@ Go on without Studio:
 - Do the next part of your work that doesn't need this place. When there's nothing left, end your turn: the message wakes you up.`;
 
 const describeFree = (name: string) =>
-	`“${name}” is free now, and yours for the next two minutes. Do what you needed it for, in as few calls as you can. If you found it out another way meanwhile, go on without it.`;
+	`“${name}” is free now, and yours for the next two minutes. If it was closed meanwhile, your next call opens it again. Do what you needed it for, in as few calls as you can. If you found it out another way meanwhile, go on without it.`;
 
 /**
  * Runs something in a Studio once it's this agent's turn. When that takes too long, it throws, keeps the turn, and says
@@ -57,7 +57,11 @@ export async function takeTurn<Studio, Result>(
 		/** Turns that somebody already hears about. */
 		coming: Set<string>;
 		/** Waits as long as it takes. */
-		use: (run: (studio: Studio) => Promise<Result>) => Promise<Result>;
+		use: (
+			run: (studio: Studio) => Promise<Result>,
+			/** Whether it's still for something once the turn comes. */
+			isWanted: () => boolean,
+		) => Promise<Result>;
 		/** Who has it now, if that's another Thread. */
 		about: () => { by: { title: string } | undefined; note: string | null };
 		/** Tells the agent what comes back, whenever that is. */
@@ -71,11 +75,16 @@ export async function takeTurn<Studio, Result>(
 	if (coming.has(key)) throw busy();
 	// An object, because what's in a variable would count as known.
 	const turn = { is: "ahead" as "ahead" | "now" | "given up" };
-	const using = use(async (studio) => {
-		if (turn.is === "given up") return undefined as never;
-		turn.is = "now";
-		return run(studio);
-	});
+	/** Somebody else had it. Then the news is that it's free, and not that it's open too, which can take much longer. */
+	let wasTaken = false;
+	const using = use(
+		async (studio) => {
+			if (turn.is === "given up") return undefined as never;
+			turn.is = "now";
+			return run(studio);
+		},
+		() => turn.is !== "given up" || !wasTaken,
+	);
 	const over = using.then(
 		() => true,
 		() => true,
@@ -95,6 +104,7 @@ export async function takeTurn<Studio, Result>(
 		if (Date.now() - from >= most) break;
 	}
 	turn.is = "given up";
+	wasTaken = about().by !== undefined;
 	const problem = busy();
 	// Several calls at once only need one message.
 	if (!coming.has(key)) {

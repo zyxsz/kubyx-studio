@@ -242,6 +242,10 @@ export class Designs {
 		return files;
 	}
 
+	allUsed(project: Project) {
+		return this.#watch(project).used;
+	}
+
 	#folder({ path }: Project, id: string) {
 		if (!SLUG.test(id)) throw new Error(`“${id}” isn’t the name of a Design.`);
 		return join(path, DESIGNS, id);

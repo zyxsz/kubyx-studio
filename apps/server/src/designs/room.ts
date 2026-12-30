@@ -86,6 +86,8 @@ export class DesignRoom {
 			this.designs.list(project),
 			this.designs.kit(project),
 		]);
+		// Whoever sees the list may open one next.
+		if (designs.length > 0) this.sources.warm(project);
 		return {
 			designs: designs.map((design) => ({
 				...design,

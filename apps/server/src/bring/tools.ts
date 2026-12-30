@@ -1,4 +1,4 @@
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { z } from "zod";
 import { type AgentTool, defineTool } from "../agents/agent";
@@ -13,6 +13,7 @@ import {
 	pullScripts,
 	readWhole,
 	toFileName,
+	type Whole,
 } from "./pull";
 import { layouts, setUp } from "./setup";
 
@@ -27,11 +28,22 @@ export type BringHost = {
 		place: string | undefined,
 		run: (studio: PulledStudio) => Promise<Result>,
 	): Promise<Result>;
+	/** The same, however long it takes until it's free and open. */
+	patient: BringHost["use"];
+	/** Only reads, also beside another Thread that works in this place. */
+	read: BringHost["use"];
+	/** Goes on after the tool answered. The agent gets the text as a message. */
+	later(run: () => Promise<string>): void;
+	/** Whether the user stopped the agent since then. */
+	watchStop(): () => boolean;
 	/** Adds a place file to the Project's places, and connects the Rojo project beside it. Says how that went. */
 	addCopy(file: string, name: string): Promise<string | null>;
 	/** Saves what's in a place file's Studio. */
 	saveCopy(file: string): Promise<void>;
 };
+
+/** So long an agent waits for a copy itself. A large place that has to be opened first takes several minutes. */
+const COPY_NOW = 45_000;
 
 const slash = (path: string) => path.replaceAll("\\", "/");
 
@@ -157,22 +169,54 @@ With \`models\`: saves menus, models or folders as .rbxm files, which Rojo can b
 				await host.mayChange("studio_copy", file);
 				// Before the copy is the place this Thread worked in last.
 				const original = host.nameOf(wanted);
-				const whole = await host.use(wanted, async (studio) => {
-					notPlaying(studio);
-					return readWhole(studio);
-				});
-				await mkdir(dirname(full), { recursive: true });
-				await writeFile(full, EMPTY_PLACE);
-				await host.use(full, (studio) => fillWhole(studio, whole));
-				await host.saveCopy(full);
 				const name = file.split(/[\\/]/).at(-1)?.slice(0, -5) ?? file;
-				const rojo = await host
-					.addCopy(full, name)
-					.catch(
+				const isStopped = host.watchStop();
+				let doing = `opening and reading “${original}”`;
+				const next = (what: string) => {
+					if (isStopped()) throw new Error("The user stopped it.");
+					doing = what;
+				};
+				const make = async () => {
+					const whole = await host.read(wanted, async (studio) => {
+						notPlaying(studio);
+						return readWhole(studio);
+					});
+					next("opening a second Studio for the copy and filling it");
+					await mkdir(dirname(full), { recursive: true });
+					await writeFile(full, EMPTY_PLACE, { flag: "wx" });
+					try {
+						await host.patient(full, (studio) => fillWhole(studio, whole));
+						next("saving the copy");
+						await host.saveCopy(full);
+					} catch (error) {
+						// Half a copy would only be in the way of the next try.
+						await rm(full, { force: true }).catch(() => {});
+						throw error;
+					}
+					doing = "connecting Rojo";
+					const rojo = await host
+						.addCopy(full, name)
+						.catch(
+							(error) =>
+								`Rojo isn't connected yet: ${error instanceof Error ? error.message : error}`,
+						);
+					return describe(whole, rojo);
+				};
+				const describe = (whole: Whole, rojo: string | null) =>
+					`“${name}” has everything “${original}” has: ${whole.homes.length.toLocaleString("en")} things directly in its services, ${Math.round(whole.data.length / 1024).toLocaleString("en")} KB. It's in ${slash(relative(host.folder, full))}. Say \`place\`: "${name}" in the studio_ tools from now on, so the real game stays as it is.${rojo ? `\n\n${rojo}` : ""}`;
+				const making = make();
+				const early = await Promise.race([
+					making,
+					new Promise<null>((resolve) => setTimeout(resolve, COPY_NOW, null)),
+				]);
+				if (early !== null) return early;
+				host.later(() =>
+					making.catch(
 						(error) =>
-							`Rojo isn't connected yet: ${error instanceof Error ? error.message : error}`,
-					);
-				return `“${name}” has everything “${original}” has: ${whole.homes.length.toLocaleString("en")} things directly in its services, ${Math.round(whole.data.length / 1024).toLocaleString("en")} KB. It's in ${slash(relative(host.folder, full))}. Say \`place\`: "${name}" in the studio_ tools from now on, so the real game stays as it is.${rojo ? `\n\n${rojo}` : ""}`;
+							`${file} wasn't made. It stopped while ${doing}: ${error instanceof Error ? error.message : error}`,
+					),
+				);
+				return `The copy of “${original}” isn't ready yet, and goes on without you. Right now: ${doing}. You get a message when ${file} is ready, or why it isn't. Don't call it again before that, and don't use the file. Do something else meanwhile, or end your turn.`;
 			},
 		}),
 		defineTool({

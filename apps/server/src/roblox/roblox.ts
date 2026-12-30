@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+	copyFile,
+	mkdir,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import {
 	basename,
 	dirname,
@@ -25,7 +33,7 @@ import type {
 	Versions,
 } from "@kubyx-studio/api/contract";
 import { bringTools } from "../bring/tools";
-import { Channel, throttle } from "../channel";
+import { Channel, onlyLatest, throttle } from "../channel";
 import { isInside } from "../files";
 import type { SharedPlace } from "../shared/sections";
 import type { Store } from "../store";
@@ -103,6 +111,76 @@ function withNote<Result>(result: Result, note: string): Result | undefined {
 	}
 }
 
+const MOST_FILES = 500;
+
+/** What an agent named: files, folders and patterns, from the Project's folder. */
+export async function filesOf(folder: string, wanted: string[]) {
+	const found = new Set<string>();
+	for (const one of wanted) {
+		const path = resolve(folder, one);
+		const about = await stat(path).catch(() => null);
+		if (about?.isDirectory()) {
+			for (const name of (await readdir(path)).sort()) {
+				if (canUpload(name)) found.add(join(one, name).replaceAll("\\", "/"));
+			}
+		} else if (!about && /[*?{[]/.test(one)) {
+			const pattern = one.replaceAll("\\", "/");
+			if (isAbsolute(one)) {
+				throw new Error(`Write ${one} from the Project's folder.`);
+			}
+			const all = await Array.fromAsync(
+				new Bun.Glob(pattern).scan({ cwd: folder, onlyFiles: true }),
+			);
+			for (const file of all.sort()) {
+				if (canUpload(file)) found.add(file.replaceAll("\\", "/"));
+			}
+		} else found.add(one);
+	}
+	if (found.size === 0) {
+		throw new Error(
+			`There are no pictures or meshes in ${wanted.join(", ")}. PNG, JPG, BMP, TGA, FBX and GLB files count.`,
+		);
+	}
+	if (found.size > MOST_FILES) {
+		throw new Error(
+			`These are ${found.size} files, and one call takes ${MOST_FILES}. Name a part of them.`,
+		);
+	}
+	return [...found];
+}
+
+/** Writes the ids of an upload into a file, beside the ones that are in it already. Says only what matters. */
+export async function keepIds(path: string, name: string, said: string) {
+	const before = await readFile(path, "utf8").catch(() => null);
+	let known: Record<string, unknown> = {};
+	if (before !== null) {
+		try {
+			const read: unknown = JSON.parse(before);
+			if (!read || typeof read !== "object" || Array.isArray(read)) throw read;
+			known = read as Record<string, unknown>;
+		} catch {
+			return `${name} isn't a JSON object, so nothing was written into it.\n\n${said}`;
+		}
+	}
+	const lines = said.split("\n");
+	const ids = lines.flatMap((line) => {
+		const [, file, id] = line.match(/^(.*): (rbxassetid:\/\/\d+)$/) ?? [];
+		return file && id ? [[file, id] as const] : [];
+	});
+	const failed = lines.filter((line) => /: FAILED, /.test(line));
+	await mkdir(dirname(path), { recursive: true });
+	await writeFile(
+		path,
+		`${JSON.stringify({ ...known, ...Object.fromEntries(ids) }, null, "\t")}\n`,
+	);
+	return [
+		`${ids.length} of ${ids.length + failed.length} are on Roblox, and ${name} has the id of each.`,
+		failed.length > 0 && `These didn't work:\n${failed.join("\n")}`,
+	]
+		.filter(Boolean)
+		.join("\n\n");
+}
+
 /** The Thread that uses Roblox Studio. */
 export type RobloxUser = {
 	threadId: string;
@@ -129,7 +207,7 @@ export class Roblox {
 	#folders = new Map<string, string>();
 	/** Threads that know that Rojo leaves files alone. */
 	readonly #toldAboutFiles = new Set<string>();
-	readonly #state = new Channel<StudiosState>();
+	readonly #state = new Channel<StudiosState>(onlyLatest);
 	readonly #send = throttle(() => this.#state.send(this.state()), 150);
 	readonly #jobs = new Map<string, number>();
 	readonly #stops = new Map<string, number>();
@@ -468,7 +546,8 @@ export class Roblox {
 				key: `${threadId} ${target.name}`,
 				name: target.name,
 				coming: this.#coming,
-				use: (once) => this.#studios.use(threadId, target, once),
+				use: (once, isWanted) =>
+					this.#studios.use(threadId, target, once, isWanted),
 				about: () => {
 					const { threadId: by, note } = this.#studios.about(target);
 					return {
@@ -486,6 +565,15 @@ export class Roblox {
 			wanted: string | undefined,
 			run: (studio: OpenStudio) => Promise<Result>,
 		) => useSoon(this.#find(project, threadId, wanted), run);
+		/** Waits as long as it takes, for something that goes on after the tool answered. */
+		const patient = async <Result>(
+			wanted: string | undefined,
+			run: (studio: OpenStudio) => Promise<Result>,
+		) => {
+			const target = this.#find(project, threadId, wanted);
+			if (target.rojo) await this.#rojo.check(target.rojo);
+			return this.#studios.use(threadId, target, run);
+		};
 		/** A window on the user's screen is only closed after they said yes. */
 		const mayClose = async (tool: string, target: Target) => {
 			if (!this.#studios.about(target).isShown) return false;
@@ -502,8 +590,26 @@ export class Roblox {
 			},
 			nameOf: (wanted) => this.#find(project, threadId, wanted).name,
 			use,
+			patient,
+			read: async (wanted, run) => {
+				const target = this.#find(project, threadId, wanted);
+				const { threadId: by } = this.#studios.about(target);
+				// Reading holds nobody up, so it doesn't need a turn. In the middle of a playtest it would.
+				if (by !== null && by !== threadId) {
+					const seen = await this.#studios.peek(target, async (studio) =>
+						studio.isPlaying ? null : { result: await run(studio) },
+					);
+					if (seen?.result) return seen.result.result;
+				}
+				return patient(wanted, run);
+			},
+			later,
+			watchStop: () => {
+				const before = stops();
+				return () => stops() !== before;
+			},
 			saveCopy: (file) =>
-				use(file, async (studio) => {
+				patient(file, async (studio) => {
 					studio.markUnsaved(true);
 					await this.#save(studio, this.#find(project, threadId, file));
 				}),
@@ -512,7 +618,7 @@ export class Roblox {
 				// Only now it counts as a copy, so its Rojo project may write into it.
 				const target = this.#find(project, threadId, name);
 				if (!target.rojo) return this.#whyNotSynced(target);
-				await use(name, async () => {});
+				await patient(name, async () => {});
 				const problem = this.#warnings.get(target.name);
 				this.#warnings.delete(target.name);
 				const { port } = this.#rojo.about(target.rojo);
@@ -645,11 +751,55 @@ export class Roblox {
 				return `${target.name} is being saved to Roblox, which takes about 40 seconds. Go on without waiting: you only hear from it if it fails. Whatever you do next in this place starts once it's done.`;
 			},
 			publish: (wanted) => this.#publishFor(project, threadId, wanted, ask),
-			upload: (files, group, studio) =>
-				this.#upload(project, files, group, studio),
+			upload: async (files, group, studio, into) => {
+				const all = await filesOf(project.path, files);
+				if (!into) return this.#upload(project, all, group, studio);
+				const path = resolve(project.path, into);
+				if (!isInside(project.path, path)) {
+					throw new Error("`ids_file` has to be in the Project.");
+				}
+				const said = await this.#upload(project, all, group, studio);
+				return keepIds(path, into, said);
+			},
+			whoUses: () => this.#whoUses(project, threadId, titleOf),
 			allTools: () => this.#studios.tools(),
 		});
 		return [...tools, ...bring];
+	}
+
+	/** For an agent that wants to know before it asks for a place. Looks at nothing in Studio itself. */
+	#whoUses(project: Project, threadId: string, titleOf: RobloxUser["titleOf"]) {
+		const name = (id: string) =>
+			id === threadId ? "you" : `the Thread “${titleOf(id) ?? "another one"}”`;
+		const open = this.#studios
+			.list()
+			.filter(({ projectId }) => projectId === project.id);
+		const lines = open.map((studio) => {
+			const { state, waiting, rojo, isManaged } = studio;
+			const by = studio.threadId;
+			return `- ${studio.name}: ${[
+				by ? `used by ${name(by)}` : "open, and nobody uses it",
+				state === "playing" && "the game is being played",
+				state === "waiting" && "still has to be opened",
+				state === "starting" && "opening",
+				state === "crashed" && "its Studio isn't open right now",
+				!isManaged && "in the user's own Studio",
+				waiting.length > 0 && `next: ${waiting.map(name).join(", then ")}`,
+				rojo?.state === "connected" && "takes scripts from the Project's files",
+			]
+				.filter(Boolean)
+				.join("; ")}`;
+		});
+		const closed = this.placesIn(project.id)
+			.map((place) => place.name)
+			.filter((place) => !open.some((studio) => studio.name === place));
+		return [
+			lines.join("\n") || "No place of this Project is open.",
+			closed.length > 0 &&
+				`Not open, so free for anyone: ${closed.join(", ")}.`,
+		]
+			.filter(Boolean)
+			.join("\n");
 	}
 
 	/** A copy of a place that an agent works in. A Rojo project in the same folder belongs to it. */

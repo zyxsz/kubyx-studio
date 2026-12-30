@@ -13,8 +13,10 @@ import {
 	type PerspectiveCamera,
 	PMREMGenerator,
 	Scene,
+	ShaderChunk,
 	ShaderMaterial,
 	SphereGeometry,
+	SRGBColorSpace,
 	type Texture,
 	Vector2,
 	Vector3,
@@ -51,6 +53,14 @@ export const usualLight: GameLight = {
 	bloom: 1,
 	isOwn: false,
 };
+
+// Roblox's fog grows evenly from its start to its end. The usual one here begins and ends softly.
+ShaderChunk.fog_fragment = ShaderChunk.fog_fragment.replace(
+	"smoothstep( fogNear, fogFar, vFogDepth )",
+	"clamp( ( vFogDepth - fogNear ) / ( fogFar - fogNear ), 0.0, 1.0 )",
+);
+/** Seen from this many times as far outside of a map, none of the fog is left. */
+const CLEARS = 12;
 
 const skyVertex =
 	"varying vec3 way; void main() { way = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.); gl_Position = p.xyww; }";
@@ -139,6 +149,8 @@ export class StageLights {
 	readonly #way = new Vector3(0.55, 1, 0.62).normalize();
 	#reach = 1;
 	#isMap = false;
+	/** Where the fog begins and ends for someone in the map. */
+	#fog = { near: 0, far: 0 };
 
 	constructor(
 		renderer: WebGLRenderer,
@@ -261,13 +273,26 @@ export class StageLights {
 		this.#renderer.toneMappingExposure = 2 ** game.exposure;
 		const from = game.fog?.start ?? 700;
 		const to = Math.min(game.fog?.end ?? 6000, 9000);
-		this.#scene.fog = new Fog(low, from, Math.max(from + 1, to));
+		this.#fog = { near: from, far: Math.max(from + 1, to) };
+		// The Project's own color is one for the screen, as in Roblox.
+		const mist = game.fog
+			? new Color().setRGB(...game.fog.color, SRGBColorSpace)
+			: low;
+		this.#scene.fog = new Fog(mist, this.#fog.near, this.#fog.far);
 		this.#glow.enabled = game.bloom > 0;
 		this.#glow.strength = 0.22 * Math.min(1.5, game.bloom);
 		this.#grade.enabled = game.saturation !== 0 || game.contrast !== 0;
 		const values = this.#grade.uniforms as Record<string, { value: number }>;
 		(values.saturation as { value: number }).value = game.saturation;
 		(values.contrast as { value: number }).value = game.contrast;
+	}
+
+	/** From outside, one looks at a map and isn't in its fog. `away` is how far the camera is from it. */
+	standAway(away: number) {
+		const { fog } = this.#scene;
+		if (!(fog instanceof Fog)) return;
+		fog.near = this.#fog.near + away * CLEARS;
+		fog.far = this.#fog.far + away * CLEARS;
 	}
 
 	/** Shadows cover one place, so on a large map they follow. */

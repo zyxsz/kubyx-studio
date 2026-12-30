@@ -50,6 +50,8 @@ class FakePc {
 	canLetGo = false;
 	letGo = 0;
 	upload: "none" | "running" | "done" | "failed" | null = null;
+	/** In GB. */
+	memoryLeft = 50;
 	/** Studio waits for a Play that never begins. */
 	isStuck = false;
 	#lastPid = 100;
@@ -133,6 +135,7 @@ class FakePc {
 			letSound: (pid) => void this.muted.delete(pid),
 			redraw: (pid) => void this.redrawn.push(pid),
 			isAnswering: (pid) => !this.running.get(pid)?.isAsleep,
+			memoryLeft: () => this.memoryLeft,
 		};
 	}
 
@@ -1019,4 +1022,62 @@ test("a Studio the user opened says that Rojo isn't the app's there", async () =
 	pc.add({ placeId: 1, age: 100_000 });
 	await ping("a", { ...game, rojo: "default.project.json" });
 	expect(studios.rojoOf(game)).toMatchObject({ isManaged: false });
+});
+
+test("whoever waits for a place gets it at once when its Studio is closed", async () => {
+	await ping("a");
+	const waiting = ping("b");
+	await pause(10);
+	await studios.closeFor("a", game, true);
+	expect(await waiting).toBe("ok");
+	expect(only().threadId).toBe("b");
+	expect(pc.starts).toHaveLength(2);
+});
+
+test("a turn that nobody needs anymore opens nothing", async () => {
+	await ping("a");
+	const waiting = studios.use(
+		"b",
+		game,
+		async () => "ran",
+		() => false,
+	);
+	await pause(10);
+	await studios.closeFor("a", game, true);
+	expect(await waiting).toBeUndefined();
+	expect(pc.starts).toHaveLength(1);
+	studios.release("b");
+	await pause(20);
+	expect(studios.list()).toEqual([]);
+});
+
+test("one that finds no room doesn't add its wait to the ones behind it", async () => {
+	studios.setLimits({ maxStudios: 1, studiosSleep: true });
+	const busy = studios.use("a", game, (studio) => studio.call("slow"));
+	await pause(40);
+	const from = Date.now();
+	const others = await Promise.allSettled([
+		ping("b", dungeon),
+		ping("c", place(3)),
+		ping("d", place(4)),
+	]);
+	expect(others.map(({ status }) => status)).toEqual(
+		Array.from({ length: 3 }, () => "rejected"),
+	);
+	// Each waits 300 ms for room, and all of them at the same time.
+	expect(Date.now() - from).toBeLessThan(800);
+	for (const answer of pc.slow) answer();
+	await busy;
+});
+
+test("no Studio is added when memory runs out, and one that nobody needs makes room", async () => {
+	await ping("a");
+	pc.memoryLeft = 3;
+	const error = await ping("b", dungeon).catch((reason) => reason);
+	expect(error.message).toContain("only 3.0 GB of memory left");
+	// The one that's open goes on.
+	expect(await ping("a")).toBe("ok");
+	studios.release("a");
+	expect(await ping("b", dungeon)).toBe("ok");
+	expect(studios.list().map(({ name }) => name)).toEqual(["Place 2"]);
 });

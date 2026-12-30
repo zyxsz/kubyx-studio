@@ -122,6 +122,23 @@ type Words = {
 	isPainted: boolean;
 	/** It has something only the browser draws, such as a gradient or a line under it. */
 	isFancy: boolean;
+	/** What it was laid out for. */
+	look: Look;
+	size: string;
+};
+/** What's on a canvas, in the monitor's pixels, so it can be moved and stretched without painting it again. */
+type Carried = {
+	/** Whatever else it shows has to be painted. */
+	what: string;
+	/** How large the picture or the letters are. */
+	w: number;
+	h: number;
+	/** The canvas around that. */
+	width: number;
+	height: number;
+	/** From the canvas's corner to where it begins. */
+	x: number;
+	y: number;
 };
 /** When it began to move, moved last, and was shown last. */
 type Times = {
@@ -190,7 +207,50 @@ export type Node = {
 	/** What's painted on its canvas right now. */
 	painted?: string;
 	pen?: CanvasRenderingContext2D;
+	/** The picture and the letters as they were painted last. */
+	picture?: Carried;
+	lettering?: Carried;
+	/** Exactly which letters are on their canvas, and where. */
+	lettered?: string;
+	/** It moves so fast that nobody sees whether its edges are exact. */
+	isFast?: boolean;
+	/** When something of it was last moved instead of painted. */
+	carriedAt?: number;
+	/** What its style says already. Writing the same again costs time, too. */
+	placed: Styles;
+	/** The same of the box it has while it moves. */
+	boxed: Styles;
+	movedAt?: number;
+	/** Whether its canvases are the exact kind, see `canvasOf`. */
+	fine: { pen?: boolean; letters?: boolean };
+	/** Its text changed while its letters are painted, so the browser's own come once it lands. */
+	isUnwritten?: boolean;
 };
+type Styled =
+	| "left"
+	| "top"
+	| "width"
+	| "height"
+	| "transform"
+	| "borderRadius"
+	| "background"
+	| "boxShadow"
+	| "opacity"
+	| "maskImage"
+	| "filter"
+	| "overflow";
+type Styles = Partial<Record<Styled, string>>;
+
+function put(
+	style: CSSStyleDeclaration,
+	known: Styles,
+	name: Styled,
+	value: string,
+) {
+	if ((known[name] ?? "") === value) return;
+	known[name] = value;
+	style[name] = value;
+}
 
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
 
@@ -240,11 +300,15 @@ const idOf = (content: string) =>
 		? content.replaceAll("\\", "/").replace(/^(\.?\/)+/, "")
 		: (/(\d{5,})/.exec(content)?.[1] ?? "");
 
-function canvasOf(width: number, height: number) {
+/**
+ * The graphics card paints fast, but smooths a picture's edges a little differently than was compared with Studio. So it only
+ * paints what moves, and what stands still is painted without it, which is `isFine`.
+ */
+function canvasOf(width: number, height: number, isFine = true) {
 	const canvas = document.createElement("canvas");
 	canvas.width = width;
 	canvas.height = height;
-	const pen = canvas.getContext("2d", { willReadFrequently: true });
+	const pen = canvas.getContext("2d", { willReadFrequently: isFine });
 	if (!pen) throw new Error("There's no canvas to paint on.");
 	return { canvas, pen };
 }
@@ -348,9 +412,10 @@ function shade(
 	pen: CanvasRenderingContext2D,
 	{ c, r, o, s }: Gradient,
 	box: { left: number; top: number; width: number; height: number },
+	isFine: boolean,
 ) {
 	const { width, height } = pen.canvas;
-	const under = canvasOf(width, height);
+	const under = canvasOf(width, height, isFine);
 	under.pen.drawImage(pen.canvas, 0, 0);
 	const angle = (r * Math.PI) / 180;
 	const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
@@ -582,8 +647,24 @@ function countStep(node: Node, next: Node["own"], turned: number) {
 	if (most > 0.001 && most <= SLOW) node.steps++;
 }
 
+/**
+ * Painting takes far longer than moving what's painted. A window that opens moves everything in it, so all of it painted in
+ * each frame leaves only a few frames. In one frame, no more than this is painted for the sake of exact edges.
+ */
+const MOST_MS = 4;
+const MOST_PIXELS = 600_000;
+/** What's painted can be stretched by this much until it shows. */
+const STRETCHED = 1.3;
+/** In milliseconds after it was moved, until it's painted where it stands. */
+const RESTED = 40;
+
 /** Where a shape is put together before it's laid between two pixels. */
-let bench: CanvasRenderingContext2D | undefined;
+const benches = new Map<boolean, CanvasRenderingContext2D>();
+function benchOf(isFine: boolean) {
+	const known = benches.get(isFine) ?? canvasOf(1, 1, isFine).pen;
+	benches.set(isFine, known);
+	return known;
+}
 
 type Draw = (
 	pen: CanvasRenderingContext2D,
@@ -591,6 +672,7 @@ type Draw = (
 	top: number,
 	width: number,
 	height: number,
+	isFine: boolean,
 ) => void;
 
 /**
@@ -599,19 +681,21 @@ type Draw = (
  */
 const softly =
 	(draw: Draw): Draw =>
-	(pen, left, top, width, height) => {
+	(pen, left, top, width, height, isFine) => {
 		const isWhole = [left, top, width, height].every(
 			(value) => Math.abs(value - Math.round(value)) < 0.02,
 		);
 		const [w, h] = [Math.ceil(width - 0.02), Math.ceil(height - 0.02)];
-		if (isWhole || w < 1 || h < 1) return draw(pen, left, top, width, height);
-		bench ??= canvasOf(1, 1).pen;
+		if (isWhole || w < 1 || h < 1) {
+			return draw(pen, left, top, width, height, isFine);
+		}
+		const bench = benchOf(isFine);
 		bench.canvas.width = Math.max(bench.canvas.width, w + 2);
 		bench.canvas.height = Math.max(bench.canvas.height, h + 2);
 		bench.clearRect(0, 0, bench.canvas.width, bench.canvas.height);
 		bench.imageSmoothingEnabled = pen.imageSmoothingEnabled;
 		bench.imageSmoothingQuality = "high";
-		draw(bench, 1, 1, w, h);
+		draw(bench, 1, 1, w, h, isFine);
 		const [sx, sy] = [width / w, height / h];
 		pen.imageSmoothingQuality = "low";
 		pen.drawImage(
@@ -640,6 +724,12 @@ export class Painter {
 	readonly #loose = new Set<Node>();
 	/** Texts that move right now. */
 	readonly #gliding = new Set<Node>();
+	/** What was moved instead of painted, and isn't exact yet. */
+	readonly #carried = new Set<Node>();
+	/** What painting took in this frame. */
+	#spent = { ms: 0, pixels: 0 };
+	#frame = { at: 0, ms: 1000 / 60 };
+	#now = 0;
 
 	constructor(parent: HTMLElement) {
 		// Apart from the page, so nothing of the app's own style reaches the game's interface.
@@ -721,6 +811,9 @@ export class Painter {
 				isTurned: false,
 				kids: new Set(),
 				layers: {},
+				placed: {},
+				boxed: {},
+				fine: {},
 			};
 			this.nodes.set(id, node);
 		}
@@ -728,6 +821,12 @@ export class Painter {
 	}
 
 	apply({ g: gone, n: changes }: Diff) {
+		const now = performance.now();
+		this.#now = now;
+		this.#frame = {
+			at: now,
+			ms: Math.min(100, Math.max(1, now - this.#frame.at)),
+		};
 		for (const id of gone) {
 			const node = this.nodes.get(id);
 			node?.el.remove();
@@ -735,6 +834,7 @@ export class Painter {
 			if (node) {
 				this.#gliding.delete(node);
 				this.#loose.delete(node);
+				this.#carried.delete(node);
 			}
 			this.nodes.delete(id);
 		}
@@ -805,17 +905,18 @@ export class Painter {
 			this.#along(node, drawn, axis, length);
 		const across = place("x", "w");
 		const down = place("y", "h");
-		style.left = px(across.start);
-		style.top = px(down.start);
-		style.transform = [
+		put(style, node.placed, "left", px(across.start));
+		put(style, node.placed, "top", px(down.start));
+		const transform = [
 			(across.rest > 1e-4 || down.rest > 1e-4) &&
 				`translate(${px(across.rest)},${px(down.rest)})`,
 			isTurned && `rotate(${turn}deg)`,
 		]
 			.filter(Boolean)
 			.join(" ");
-		style.width = px(across.length);
-		style.height = px(down.length);
+		put(style, node.placed, "transform", transform);
+		put(style, node.placed, "width", px(across.length));
+		put(style, node.placed, "height", px(down.length));
 		node.off = { x: across.off, y: down.off };
 		const isResized = drawn.w !== w || drawn.h !== h;
 		const isMoved =
@@ -824,6 +925,15 @@ export class Painter {
 			drawn.x !== node.x ||
 			drawn.y !== node.y;
 		const isFreed = node.isFree !== isFree;
+		const step = Math.max(
+			Math.abs(at.x - node.at.x),
+			Math.abs(at.y - node.at.y),
+			Math.abs(drawn.w - w),
+			Math.abs(drawn.h - h),
+		);
+		if (step > 0) node.movedAt = this.#now;
+		node.isFast =
+			w > 0 && (step * this.#scale * (1000 / 60)) / this.#frame.ms > SLOW;
 		// What only just came has no size yet, and doesn't move.
 		if (isMoved && w > 0) this.#glide(node);
 		const isLoosened =
@@ -835,9 +945,10 @@ export class Painter {
 			node.isFree &&
 			node.look?.img !== undefined &&
 			node.w * node.h * this.#scale ** 2 <= REPAINTED;
-		const isPainted = isResized || isFreed || isRepainted || isLoosened;
-		if (isPainted && !isPaintedAnyway) {
-			this.#paint(node);
+		if (!isPaintedAnyway) {
+			if (isResized || isFreed || isLoosened) this.#paint(node);
+			// Only its picture depends on where it is.
+			else if (isRepainted && node.look) this.#picture(node, node.look);
 		}
 		if (isMoved || isFreed) for (const kid of node.kids) this.#fit(kid);
 	}
@@ -986,6 +1097,7 @@ export class Painter {
 		this.#gliding.delete(node);
 		node.glide = undefined;
 		node.stood = undefined;
+		if (node.isUnwritten && node.words) this.#write(node, node.words);
 		if (node.layers.tx) node.layers.tx.style.visibility = "";
 		this.#rest(node);
 	}
@@ -1003,6 +1115,42 @@ export class Painter {
 		const { text, font, stroke, lines, lefts, isPainted } = words;
 		const k = this.#scale;
 		const first = Math.min(...lefts);
+		const { t, f, c, a, r, m, lh, st } = text;
+		const outline = st.map(({ c, a, j }) => [c, a, j]);
+		const what = JSON.stringify([
+			t,
+			f,
+			c,
+			a,
+			r,
+			m,
+			lh,
+			outline,
+			lines.length,
+			k,
+		]);
+		const { lettering, letters } = node;
+		const isThere = letters?.canvas.parentNode === node.el;
+		const [startX, startY] = this.#startOf(node) ?? [0, 0];
+		const { x: offX, y: offY } = node.off ?? { x: 0, y: 0 };
+		// Only where they are inside their element counts, so nothing is painted when all of it moves by whole pixels.
+		const exact = [x - startX * k, y - startY * k, x - Math.floor(x + 1e-3)]
+			.concat(y - Math.floor(y + 1e-3), offX, offY, text.s, stroke?.w ?? 0)
+			.concat(lefts)
+			.map((value) => value.toFixed(3))
+			.concat(String(node.isFree), String(node.isTurned))
+			.join("|");
+		const isFine = this.#isResting(node);
+		const key = `${what}|${isFine}|${exact}`;
+		if (isThere && node.lettered === key) return;
+		node.lettered = undefined;
+		if (letters && isThere && lettering?.what === what) {
+			const by = text.s / lettering.h;
+			if (this.#canCarry(node, by, by)) {
+				return this.#carry(node, letters.canvas, lettering, [x, y], [by, by]);
+			}
+		}
+		const from = performance.now();
 		const step = text.s * text.lh * k;
 		const size = text.s * k;
 		const pad = Math.ceil((stroke?.w ?? 0) * k + size * 0.35) + 1;
@@ -1015,13 +1163,12 @@ export class Painter {
 		);
 		const width = fit(Math.ceil((right - first) * k) + pad * 2 + 1);
 		const height = fit(Math.ceil((lines.length - 1) * step) + up + pad + 1);
-		node.letters ??= canvasOf(1, 1).pen;
-		const pen = node.letters;
+		const pen = this.#penOf(node, "letters", isFine);
 		const { canvas } = pen;
 		canvas.width = width;
 		canvas.height = height;
 		// Letters only stand on whole lines of pixels, so what's between two is painted aside and then laid there.
-		bench ??= canvasOf(1, 1).pen;
+		const bench = benchOf(isFine);
 		const on = over ? bench : pen;
 		if (over) {
 			bench.canvas.width = Math.max(bench.canvas.width, width);
@@ -1064,8 +1211,6 @@ export class Painter {
 		}
 
 		const { style } = canvas;
-		const [startX, startY] = this.#startOf(node) ?? [0, 0];
-		const { x: offX, y: offY } = node.off ?? { x: 0, y: 0 };
 		const left = (x0 - pad) / k - startX;
 		const above = (y0 - up) / k - startY;
 		style.position = "absolute";
@@ -1082,6 +1227,80 @@ export class Painter {
 			if (node.layers.tx?.parentNode === node.el) node.layers.tx.after(canvas);
 			else node.el.prepend(canvas);
 		}
+		node.lettered = key;
+		node.lettering = {
+			what,
+			w: text.s,
+			h: text.s,
+			width,
+			height,
+			x: x - x0 + pad,
+			y: y - y0 + up,
+		};
+		this.#spend(from, width * height);
+		if (!isFine) this.#later(node);
+	}
+
+	/** It hasn't moved for a moment, so it's painted as exactly as possible. */
+	#isResting({ glide, movedAt = 0 }: Node) {
+		return !glide && this.#now - movedAt >= RESTED;
+	}
+
+	/** Once it rests, it's painted again. */
+	#later(node: Node) {
+		node.carriedAt = this.#now;
+		this.#carried.add(node);
+	}
+
+	/** The canvas for this kind of painting, in the place of the other kind. */
+	#penOf(node: Node, name: "pen" | "letters", isFine: boolean) {
+		const old = node[name];
+		if (old && node.fine[name] === isFine) return old;
+		const { pen } = canvasOf(1, 1, isFine);
+		pen.canvas.style.position = "absolute";
+		if (old?.canvas.parentNode) old.canvas.replaceWith(pen.canvas);
+		node[name] = pen;
+		node.fine[name] = isFine;
+		return pen;
+	}
+
+	/** Whether moving what's painted will do for this frame. */
+	#canCarry(node: Node, wide: number, tall: number) {
+		if (node.isTurned) return false;
+		const { ms, pixels } = this.#spent;
+		const isOver = ms > MOST_MS || pixels > MOST_PIXELS;
+		return (
+			(node.isFast || isOver) &&
+			[wide, tall].every((by) => by < STRETCHED && by > 1 / STRETCHED)
+		);
+	}
+
+	/** Moves what's painted to where it belongs, exactly, so everything in a window stays together. */
+	#carry(
+		node: Node,
+		canvas: HTMLCanvasElement,
+		{ x, y, width, height }: Carried,
+		[left, top]: [number, number],
+		[wide, tall]: [number, number],
+		/** Where the element it's in begins. */
+		inside: { x: number; y: number } = { x: 0, y: 0 },
+	) {
+		const k = this.#scale;
+		const [startX, startY] = this.#startOf(node) ?? [0, 0];
+		const { style } = canvas;
+		style.left = px(-inside.x);
+		style.top = px(-inside.y);
+		style.width = `${width / k}px`;
+		style.height = `${height / k}px`;
+		style.transformOrigin = "0 0";
+		style.transform = `translate(${(left - x * wide) / k - startX}px,${(top - y * tall) / k - startY}px) scale(${wide},${tall})`;
+		style.imageRendering = "";
+		this.#later(node);
+	}
+
+	#spend(from: number, pixels: number) {
+		this.#spent.ms += performance.now() - from;
+		this.#spent.pixels += pixels;
 	}
 
 	/** Whether a box of its own can be laid between pixels: nothing else depends on where a browser puts its edges. */
@@ -1224,8 +1443,19 @@ export class Painter {
 	/** Once things stand still, pictures that stopped between two pixels are painted again where they stand. */
 	settle() {
 		const now = performance.now();
+		this.#now = now;
 		for (const node of this.#gliding) this.#slide(node, now);
 		for (const node of this.#loose) this.#stretch(node, now);
+		for (const node of this.#carried) {
+			if (now - (node.carriedAt ?? 0) < RESTED) continue;
+			// The rest of a large window comes in the next frames.
+			if (this.#spent.ms > MOST_MS || this.#spent.pixels > MOST_PIXELS) break;
+			this.#carried.delete(node);
+			node.isFast = false;
+			if (node.look) this.#picture(node, node.look);
+			if (node.words && !node.glide) this.#rest(node);
+		}
+		this.#spent = { ms: 0, pixels: 0 };
 		if (!this.#movedAt || now - this.#movedAt < STILL) return;
 		this.#movedAt = 0;
 		this.#repaint();
@@ -1263,28 +1493,34 @@ export class Painter {
 			Math.min(side / 2, share * side + offset),
 		);
 		const radius = radii?.map(px).join(" ") ?? "";
-		style.borderRadius = radius;
+		put(style, node.placed, "borderRadius", radius);
 		if (node.loose && !this.#canLoosen(node)) this.#forget(node);
 		const box = node.loose ? this.#layer(node, "box").style : style;
+		const known = node.loose ? node.boxed : node.placed;
 		if (node.loose) {
-			style.background = "";
-			style.boxShadow = "";
-			box.borderRadius = radius;
+			put(style, node.placed, "background", "");
+			put(style, node.placed, "boxShadow", "");
+			put(box, known, "borderRadius", radius);
 		}
-		box.background = !look.bg
+		const background = !look.bg
 			? ""
 			: look.g && !isGroup
 				? gradientCss(look.g, look.bg[0], w, h, look.bg[1])
 				: `rgba(${look.bg[0]},${look.bg[1]})`;
-		style.opacity = look.grp === undefined ? "" : String(look.grp);
+		put(box, known, "background", background);
+		const opacity = look.grp === undefined ? "" : String(look.grp);
+		put(style, node.placed, "opacity", opacity);
 		// Of a CanvasGroup, everything in it fades with the gradient and takes the group's color.
-		style.maskImage =
+		const mask =
 			isGroup && look.g?.a.some(([, alpha]) => alpha < 1)
 				? gradientCss(look.g, null, w, h)
 				: "";
-		style.filter =
+		put(style, node.placed, "maskImage", mask);
+		const filter =
 			look.grc && look.grc !== WHITE ? `url("${colorFilter(look.grc)}")` : "";
-		style.overflow = look.clip && Math.abs(node.turn) < TURNED ? "clip" : "";
+		put(style, node.placed, "filter", filter);
+		const isClipped = look.clip && Math.abs(node.turn) < TURNED;
+		put(style, node.placed, "overflow", isClipped ? "clip" : "");
 
 		const shadows: string[] = [];
 		const rings: Stroke[] = [];
@@ -1311,7 +1547,7 @@ export class Painter {
 				`${i ? "inset " : ""}${px(x)} ${px(y)} ${px(b)} ${px(s)} rgba(${c},${a})`,
 			);
 		}
-		box.boxShadow = shadows.join(",");
+		put(box, known, "boxShadow", shadows.join(","));
 
 		if (node.loose) this.#lay(node, node.loose);
 		if (rings.length > 0) this.#rings(node, rings, radii);
@@ -1323,10 +1559,14 @@ export class Painter {
 			node.letters?.canvas.remove();
 			node.layers.tx?.remove();
 		}
-		if (look.img) this.#image(node, look.img, look, radius);
-		else node.layers.img?.remove();
+		this.#picture(node, look, radius);
 		if (look.vp) this.#layer(node, "vp").textContent = "3D";
 		if (look.bar) this.#bars(node, look.bar);
+	}
+
+	#picture(node: Node, look: Look, radius = node.el.style.borderRadius) {
+		if (look.img) this.#image(node, look.img, look, radius);
+		else node.layers.img?.remove();
 	}
 
 	/** Outlines a shadow can't draw: with a gradient, away from the edge, or rounder than the shape. */
@@ -1395,10 +1635,16 @@ export class Painter {
 			style.maskImage = gradientCss(look.g, null, node.w, node.h);
 		}
 		const { w, h } = node;
-		const [ox, oy] = image.o;
-		const cw = image.z[0] || from.w;
-		const ch = image.z[1] || from.h;
-		if (image.f === "Slice") return this.#slice(node, image, from, cw, ch);
+		// A negative size of the cell mirrors it, and its offset is then the other edge.
+		const [mx, my] = [image.z[0] < 0, image.z[1] < 0];
+		const ox = image.o[0] + Math.min(0, image.z[0]);
+		const oy = image.o[1] + Math.min(0, image.z[1]);
+		const cw = Math.abs(image.z[0]) || from.w;
+		const ch = Math.abs(image.z[1]) || from.h;
+		if (image.f === "Slice") {
+			const cell = { ...image, o: [ox, oy] as [number, number] };
+			return this.#slice(node, cell, from, cw, ch);
+		}
 		if (image.f === "Tile") {
 			node.layers.img?.replaceChildren();
 			node.painted = undefined;
@@ -1434,19 +1680,25 @@ export class Painter {
 			image,
 			from,
 			{ x, y, w: dw, h: dh },
-			`${u}|${v}|${uw}|${vh}`,
-			(pen, left, top, width, height) =>
+			`${u}|${v}|${uw}|${vh}|${mx}|${my}`,
+			`${image.f}|${u}|${v}|${uw}|${vh}|${mx}|${my}`,
+			(pen, left, top, width, height) => {
+				pen.save();
+				pen.translate(left + (mx ? width : 0), top + (my ? height : 0));
+				pen.scale(mx ? -1 : 1, my ? -1 : 1);
 				pen.drawImage(
 					from.bitmap,
 					u * kx,
 					v * ky,
 					uw * kx,
 					vh * ky,
-					left,
-					top,
+					0,
+					0,
 					width,
 					height,
-				),
+				);
+				pen.restore();
+			},
 		);
 	}
 
@@ -1460,12 +1712,15 @@ export class Painter {
 		from: Picture,
 		{ x, y, w, h }: { x: number; y: number; w: number; h: number },
 		what: string,
+		/** Which part of the picture it shows, whatever its size. */
+		part: string,
 		draw: (
 			pen: CanvasRenderingContext2D,
 			left: number,
 			top: number,
 			width: number,
 			height: number,
+			isFine: boolean,
 		) => void,
 	) {
 		const layer = node.layers.img;
@@ -1479,6 +1734,7 @@ export class Painter {
 		const width = fit(Math.ceil(left + w * k - 0.001) - l0);
 		const height = fit(Math.ceil(top + h * k - 0.001) - t0);
 		const [ol, ot] = [left - l0, top - t0];
+		const isFine = this.#isResting(node);
 		const key = [
 			from.url,
 			width,
@@ -1491,21 +1747,44 @@ export class Painter {
 			node.isFree,
 			what,
 			isColored(node.look?.g) ? JSON.stringify(node.look?.g) : "",
+			isFine,
 		].join("|");
 		if (node.painted === key && layer.firstChild) return;
-		node.painted = key;
-		if (!node.pen || !layer.firstChild) {
-			const { canvas, pen } = canvasOf(1, 1);
-			canvas.style.position = "absolute";
-			layer.replaceChildren(canvas);
-			node.pen = pen;
+		const gradient = node.look?.g;
+		const shown = [
+			from.url,
+			color,
+			part,
+			k,
+			isColored(gradient) ? JSON.stringify(gradient) : "",
+		].join("|");
+		const { picture: last, pen: old } = node;
+		if (last?.what === shown && old && layer.firstChild) {
+			const by: [number, number] = [(w * k) / last.w, (h * k) / last.h];
+			if (this.#canCarry(node, ...by)) {
+				node.painted = undefined;
+				return this.#carry(node, old.canvas, last, [left, top], by, { x, y });
+			}
 		}
-		const { pen } = node;
+		const began = performance.now();
+		node.painted = key;
+		const pen = this.#penOf(node, "pen", isFine);
+		if (pen.canvas.parentNode !== layer) layer.replaceChildren(pen.canvas);
+		if (!isFine) this.#later(node);
 		const { canvas } = pen;
 		canvas.width = width;
 		canvas.height = height;
 		canvas.style.width = `${width / k}px`;
 		canvas.style.height = `${height / k}px`;
+		node.picture = {
+			what: shown,
+			w: w * k,
+			h: h * k,
+			width,
+			height,
+			x: ol,
+			y: ot,
+		};
 		if (node.isFree) {
 			// Its element stands between two pixels, so only a transform puts it back on one. A browser smooths what has one,
 			// but these are the monitor's own pixels already, unless they're turned.
@@ -1519,21 +1798,22 @@ export class Painter {
 			canvas.style.transform = "";
 			canvas.style.imageRendering = "";
 		}
-		const gradient = node.look?.g;
 		const finish = () => {
+			this.#spend(began, width * height);
 			if (!isColored(gradient)) return;
 			pen.globalCompositeOperation = "source-over";
 			// Over the whole element, also where the picture leaves some of it empty.
-			shade(pen, gradient, {
+			const box = {
 				left: ol - x * k,
 				top: ot - y * k,
 				width: node.w * k,
 				height: node.h * k,
-			});
+			};
+			shade(pen, gradient, box, isFine);
 		};
 		pen.imageSmoothingEnabled = !isPixelated;
 		pen.imageSmoothingQuality = "high";
-		draw(pen, ol, ot, w * k, h * k);
+		draw(pen, ol, ot, w * k, h * k, isFine);
 		if (color === WHITE) return finish();
 		if (from.isWhite) {
 			pen.globalCompositeOperation = "source-in";
@@ -1541,7 +1821,7 @@ export class Painter {
 			pen.fillRect(0, 0, width, height);
 			return finish();
 		}
-		const under = canvasOf(width, height);
+		const under = canvasOf(width, height, isFine);
 		under.pen.drawImage(canvas, 0, 0);
 		tint(pen, under.canvas, color);
 		finish();
@@ -1638,12 +1918,17 @@ export class Painter {
 			from,
 			{ x: 0, y: 0, w: node.w, h: node.h },
 			[l, t, r, b, ox, oy].map((value) => value.toFixed(2)).join("|"),
+			`Slice|${ox}|${oy}|${cw}|${ch}`,
 			softly(draw),
 		);
 	}
 
 	#text(node: Node, text: Text, look: Look) {
-		const layer = this.#layer(node, "tx");
+		const size = `${node.own.w}|${node.own.h}|${this.#scale}`;
+		if (node.words?.look === look && node.words.size === size) {
+			if (!node.glide) this.#rest(node);
+			return;
+		}
 		const font = fontOf(text.f);
 		const [pl, pt, pr, pb] = text.p;
 		const w = node.own.w - pl - pr;
@@ -1684,9 +1969,6 @@ export class Painter {
 							: (w - line.w) / 2),
 			);
 
-		const { style } = layer;
-		style.font = cssFont(font, text.s);
-		style.lineHeight = px(text.s);
 		const [stroke] = text.st;
 		// A browser can't round the corners of an outline, and Roblox does. From two pixels on, where it shows, the text is
 		// painted. Thinner ones stay with the browser, whose small letters are sharper.
@@ -1696,6 +1978,42 @@ export class Painter {
 			!look.g &&
 			font.up !== undefined &&
 			stroke.w * this.#scale >= 2;
+		node.words = {
+			text,
+			font,
+			stroke,
+			lines,
+			lefts: lines.map(leftOf),
+			top,
+			isPainted: Boolean(isPainted),
+			isFancy:
+				font.up === undefined ||
+				Boolean(look.g || look.sh?.some(({ m }) => m === "Text")) ||
+				lines.some(({ parts }) =>
+					parts.some(({ run }) => run.under || run.strike || run.size),
+				),
+			look,
+			size,
+		};
+		if (node.glide && !node.words.isFancy) {
+			node.isUnwritten = true;
+			return;
+		}
+		this.#write(node, node.words);
+		if (!node.glide) this.#rest(node);
+	}
+
+	/** Gives the browser the text, in the lines it was laid out in. */
+	#write(
+		node: Node,
+		{ text, font, stroke, lines, lefts, top, isPainted, look }: Words,
+	) {
+		node.isUnwritten = false;
+		const layer = this.#layer(node, "tx");
+		const step = text.s * text.lh;
+		const { style } = layer;
+		style.font = cssFont(font, text.s);
+		style.lineHeight = px(text.s);
 		style.color = isPainted ? "transparent" : `rgba(${text.c},${text.a})`;
 		style.webkitTextStroke =
 			stroke && !isPainted
@@ -1709,7 +2027,7 @@ export class Painter {
 			...lines.map((line, index) => {
 				const el = document.createElement("div");
 				el.style.top = px(top + index * step);
-				el.style.left = px(leftOf(line));
+				el.style.left = px(lefts[index] ?? 0);
 				if (!text.r)
 					el.textContent = line.parts.map((part) => part.text).join("");
 				else {
@@ -1743,21 +2061,5 @@ export class Painter {
 				return el;
 			}),
 		);
-		node.words = {
-			text,
-			font,
-			stroke,
-			lines,
-			lefts: lines.map(leftOf),
-			top,
-			isPainted: Boolean(isPainted),
-			isFancy:
-				font.up === undefined ||
-				Boolean(look.g || style.textShadow) ||
-				lines.some(({ parts }) =>
-					parts.some(({ run }) => run.under || run.strike || run.size),
-				),
-		};
-		if (!node.glide) this.#rest(node);
 	}
 }

@@ -50,6 +50,8 @@ export function Closing() {
 		({ hasChanges, isUsed }) => hasChanges || isUsed,
 	);
 
+	/** The user didn't want to wait for the save anymore. */
+	const gaveUp = React.useRef(false);
 	/** What comes after everything is closed: nothing, or a newer version. */
 	const end = React.useRef(quitNow);
 	const leave = async () => {
@@ -89,12 +91,21 @@ export function Closing() {
 			continues={continueWork}
 			closing={closing}
 			onClose={async (how) => {
+				gaveUp.current = how === "discard";
 				setClosing(how);
 				if (how === "discard") await leave();
 				else {
 					const isSaved = await attempt(
-						api.roblox.leave.mutate({ save: true }).then(() => true),
+						api.roblox.leave.mutate({ save: true }).then(
+							() => true,
+							(error) => {
+								if (gaveUp.current) return false;
+								throw error;
+							},
+						),
 					);
+					// The other button closes the app now.
+					if (gaveUp.current) return;
 					if (isSaved) await end.current();
 					else stayOpen();
 				}

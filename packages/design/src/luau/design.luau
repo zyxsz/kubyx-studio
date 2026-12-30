@@ -20,7 +20,8 @@ local G: any = {
 	DateTime = { now = function() return { UnixTimestamp = math.floor(R.now) + 1766600000, UnixTimestampMillis = (R.now + 1766600000) * 1000 } end },
 }
 for name, t in T do G[name] = t end
-local env = getfenv(1)
+-- (`getfenv` would give the same, but asking for it once makes all code five times slower: Luau then no longer trusts its globals)
+local env = _G
 for name, v in G do env[name] = v end
 _G.__DEV__ = true
 _G.__ROACT_17_INLINE_CACHE = nil
@@ -103,14 +104,15 @@ local function requireFrom(script: any): (any) -> any
 end
 local function run(source: string, name: string, script: any): any
 	local own = requireFrom(script)
-	local fn = host.load("local script,require=...;" .. source, name)
+	-- (Luau looks its own functions up only once, and what's in a global too. So whatever is replaced here or changes is given)
+	local fn = host.load("local script,require,type,typeof,game,workspace,Game,Workspace,shared=...;" .. source, name)
 	if type(fn) == "string" then
-		-- (a file with 200 locals has no room for more: it finds them among its globals)
+		-- (a file with 200 locals has no room for more: it finds them among its globals, and runs slower)
 		fn = host.load(source, name)
 		if type(fn) == "string" then error(fn, 0) end
 		setfenv(fn, setmetatable({ script = script, require = own }, { __index = env }) :: any)
 	end
-	return fn(script, own)
+	return fn(script, own, R.type, R.typeof, R.game, R.workspace, R.game, R.workspace, sharedTable)
 end
 -- A service's client without its server: the functions its file declares, each one shown in the lab when it's called
 local function standIn(st: any, source: string): any
@@ -170,6 +172,10 @@ function requireFn(what: any): any
 			result = value
 		end
 	end
+	-- (in its developer mode, React copies each component before it draws it, to run a broken one again for a debugger. Nobody
+	-- watches that here, and a menu takes a third longer to open)
+	local replays = "replayFailedUnitOfWorkWithInvokeGuardedCallback"
+	if type(result) == "table" and st.name == "ReactFeatureFlags" and rawget(result, replays) then result[replays] = false end
 	loading[st] = nil
 	loaded[st] = { result }
 	return result

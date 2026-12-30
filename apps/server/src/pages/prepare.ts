@@ -39,22 +39,27 @@ export const FILMS = "/pages/films/";
 const isElsewhere = (path: string) =>
 	/^(https?:|data:|blob:|#|\/\/)/i.test(path) || path === "";
 
+/** Words in quotes that end like a picture or a film, such as the ones in a list that a script goes through. */
+const QUOTED =
+	/(["'`])((?:(?!\1)[^\n<>]){1,1000}?\.(?:png|jpe?g|gif|webp|svg|mp4|webm))\1/gi;
+
 /** Puts pictures from this PC into the page itself, because a page can't reach files. */
-async function withPictures(html: string, folder: string) {
+async function withPictures(written: string, folder: string) {
 	const missing: string[] = [];
 	const known = new Map<string, string>();
 	const films = new Map<string, string>();
-	const found = [
-		...html.matchAll(/\bsrc\s*=\s*"([^"]+)"|\bsrc\s*=\s*'([^']+)'/gi),
-		...html.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi),
-	].map(([, one, two]) => one ?? two ?? "");
-	for (const path of new Set(found)) {
-		if (isElsewhere(path)) continue;
-		const file = path.startsWith("file:")
-			? fileURLToPath(path)
-			: isAbsolute(path)
-				? path
-				: resolve(folder, path);
+	/** What takes the place of a path, if it's a file that a page can show. */
+	const toShow = async (path: string) => {
+		let file: string;
+		try {
+			file = path.startsWith("file:")
+				? fileURLToPath(path)
+				: isAbsolute(path)
+					? path
+					: resolve(folder, path);
+		} catch {
+			return undefined;
+		}
 		const ending = extname(file).toLowerCase();
 		const type = types[ending];
 		// A script of its own can't come along either.
@@ -65,17 +70,31 @@ async function withPictures(html: string, folder: string) {
 		if (ending in filmTypes && size >= 0 && size <= MAX_FILM) {
 			const name = `${randomUUID()}${ending}`;
 			films.set(name, file);
-			known.set(path, `${FILMS}${name}`);
-			continue;
+			return `${FILMS}${name}`;
 		}
-		if (!type || size < 0 || size > MAX_PICTURE) {
-			missing.push(path);
-			continue;
-		}
-		known.set(
-			path,
-			`data:${type};base64,${(await readFile(file)).toString("base64")}`,
-		);
+		if (!type || size < 0 || size > MAX_PICTURE) return undefined;
+		return `data:${type};base64,${(await readFile(file)).toString("base64")}`;
+	};
+	const quoted = new Map<string, string>();
+	for (const [, , path = ""] of written.matchAll(QUOTED)) {
+		if (quoted.has(path) || isElsewhere(path)) continue;
+		// In a script, each backslash of a path is written twice.
+		const shown = await toShow(path.replaceAll("\\\\", "\\"));
+		if (shown) quoted.set(path, shown);
+	}
+	const html = written.replace(QUOTED, (all, quote: string, path: string) => {
+		const shown = quoted.get(path);
+		return shown ? `${quote}${shown}${quote}` : all;
+	});
+	const found = [
+		...html.matchAll(/\bsrc\s*=\s*"([^"]+)"|\bsrc\s*=\s*'([^']+)'/gi),
+		...html.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi),
+	].map(([, one, two]) => one ?? two ?? "");
+	for (const path of new Set(found)) {
+		if (isElsewhere(path)) continue;
+		const shown = await toShow(path);
+		if (shown) known.set(path, shown);
+		else missing.push(path);
 	}
 	let whole = html;
 	for (const [path, data] of known) whole = whole.replaceAll(path, () => data);
