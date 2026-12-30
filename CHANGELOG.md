@@ -2,6 +2,12 @@
 
 The app shows the part of its new version before it updates, so this is written for the people who use it.
 
+## 0.2.11
+
+- **The app no longer fills up the memory.** With many 3D models in a Project, each changed issue or memory made it read all of them, sometimes many gigabytes at once. Now it only reads the few small files it needs.
+- **Long conversations need far less memory** when you open their details, or when an agent with a goal ends a turn.
+- **Codex keeps no memories of its own** in Projects where the app keeps them, so nothing is remembered twice. Outside of the app nothing changes.
+
 ## 0.2.10
 
 - **Closing the app no longer locks you in while it saves.** It says that Roblox is saving and when that takes unusually long, and “Close without saving” works the whole time.

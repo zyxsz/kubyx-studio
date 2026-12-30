@@ -10,6 +10,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Project, SOMEONE } from "@kubyx-studio/api/contract";
@@ -60,10 +61,17 @@ async function pc(name: string, path = join(root, name, "game")) {
 		},
 		() => join(root, name),
 	);
-	const folders = new ProjectFolders(store, [
-		issueSection(issues, attachments),
-		memorySection(memory),
-	]);
+	const read: string[] = [];
+	const folders = new ProjectFolders(
+		store,
+		[issueSection(issues, attachments), memorySection(memory)],
+		(file) => {
+			read.push(
+				file.slice(join(path, FOLDER).length + 1).replaceAll("\\", "/"),
+			);
+			return readFile(file);
+		},
+	);
 	all.push({ db, folders });
 	await folders.open(project);
 	return {
@@ -74,6 +82,8 @@ async function pc(name: string, path = join(root, name, "game")) {
 		attachments,
 		folder: join(path, FOLDER),
 		folders,
+		/** Every file that was read so far. */
+		read,
 		sync: () => folders.sync(project.id),
 		titles: () =>
 			issues
@@ -342,4 +352,28 @@ test("a file that was just edited counts at once, and one that can't be read say
 		{ path: `issues/${name}`, problem: "It has no facts at the top." },
 	]);
 	expect(ana.issues.find(ana.project.id, 1).spec).toBe("By hand");
+});
+
+test("large files that only lie beside them are never read, and don't start anything", async () => {
+	const ana = await pc("ana");
+	ana.issues.create(ana.project.id, [{ title: "One", spec: "Old" }], null);
+	await ana.sync();
+	// Once 4.9 GB of 3D models were read for each changed issue.
+	mkdirSync(join(ana.folder, "models", "fox"), { recursive: true });
+	const model = join(ana.folder, "models", "fox", "default.glb");
+	writeFileSync(model, "a model");
+	ana.read.length = 0;
+	expect(await ana.folders.catchUp(ana.project.id)).toEqual([]);
+	expect(ana.read).toEqual([]);
+	ana.issues.create(ana.project.id, [{ title: "Two", spec: "New" }], null);
+	await ana.sync();
+	expect(ana.read).toEqual([`issues/${filesIn(ana, "issues")[0]}`]);
+	expect(readFileSync(model, "utf8")).toBe("a model");
+});
+
+test("a file of the folder itself comes back when it's gone", async () => {
+	const ana = await pc("ana");
+	rmSync(join(ana.folder, "README.md"));
+	await ana.folders.catchUp(ana.project.id);
+	expect(existsSync(join(ana.folder, "README.md"))).toBe(true);
 });

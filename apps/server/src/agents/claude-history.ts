@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { forkSession } from "@anthropic-ai/claude-agent-sdk";
@@ -57,30 +57,94 @@ export type Line = {
 const timeOf = ({ timestamp }: Line) =>
 	timestamp ? Date.parse(timestamp) : Number.NaN;
 
+const AT_ONCE = 1024 * 1024;
+const LINE_END = 10;
+
+/** Hands over one line after the other, so a file of 1.5 GB never is in the memory as a whole. False without a file. */
+async function eachLine(path: string, use: (line: Buffer) => void) {
+	const file = await open(path).catch(() => null);
+	if (!file) return false;
+	try {
+		const buffer = Buffer.allocUnsafe(AT_ONCE);
+		/** The beginning of a line that goes on in what's read next. */
+		let begun: Buffer[] = [];
+		while (true) {
+			const { bytesRead } = await file.read(buffer, 0, AT_ONCE);
+			if (bytesRead === 0) break;
+			const read = buffer.subarray(0, bytesRead);
+			let from = 0;
+			while (true) {
+				const end = read.indexOf(LINE_END, from);
+				if (end < 0) break;
+				const rest = read.subarray(from, end);
+				use(begun.length > 0 ? Buffer.concat([...begun, rest]) : rest);
+				begun = [];
+				from = end + 1;
+			}
+			// The buffer is used again, so this needs a copy.
+			if (from < bytesRead) begun.push(Buffer.from(read.subarray(from)));
+		}
+		if (begun.length > 0) use(Buffer.concat(begun));
+		return true;
+	} finally {
+		await file.close();
+	}
+}
+
+type Part = Record<string, unknown>;
+
+/** Pictures say nothing here, and are most of a file. */
+const withoutPictures = (content: unknown): unknown =>
+	Array.isArray(content)
+		? content.map((part: Part) =>
+				part?.type === "image"
+					? { type: "image" }
+					: part?.type === "tool_result"
+						? { ...part, content: withoutPictures(part.content) }
+						: part,
+			)
+		: content;
+
+function toLine(text: string): Line {
+	// What tools gave back is in there a second time.
+	const { toolUseResult: _, ...line } = JSON.parse(text) as Line & Part;
+	const { message, attachment } = line;
+	if (message) {
+		message.content = withoutPictures(
+			message.content,
+		) as typeof message.content;
+	}
+	if (attachment) attachment.prompt = withoutPictures(attachment.prompt);
+	return line;
+}
+
 /** Claude Code names the folder after the Project, but the conversation's own name is enough to find it. */
-async function readLines(
+export async function readLines(
 	sessionId: string,
-	/** Only lines with this in them. The files get large, and reading all of it takes a while. */
-	having = "",
+	/** Only lines with one of these in them. */
+	having: string[] = [],
 ): Promise<Line[] | null> {
 	const root = join(
 		process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
 		"projects",
 	);
 	for (const folder of await readdir(root).catch(() => [])) {
-		const text = await readFile(
+		const lines: Line[] = [];
+		const isThere = await eachLine(
 			join(root, folder, `${sessionId}.jsonl`),
-			"utf8",
-		).catch(() => null);
-		if (text === null) continue;
-		return text.split("\n").flatMap((line) => {
-			try {
-				return line?.includes(having) && line ? [JSON.parse(line) as Line] : [];
-			} catch {
-				// Still being written.
-				return [];
-			}
-		});
+			(line) => {
+				if (line.length === 0) return;
+				if (having.length > 0 && !having.some((text) => line.includes(text))) {
+					return;
+				}
+				try {
+					lines.push(toLine(line.toString("utf8")));
+				} catch {
+					// Still being written.
+				}
+			},
+		);
+		if (isThere) return lines;
 	}
 	return null;
 }
@@ -123,7 +187,7 @@ export function goalIn(
 }
 
 export const claudeGoal = async (sessionId: string) =>
-	goalIn((await readLines(sessionId, '"goal_status"')) ?? []);
+	goalIn((await readLines(sessionId, ['"goal_status"'])) ?? []);
 
 /** Tokens in the context after a reply. */
 const contextAfter = (usage: NonNullable<Line["message"]>["usage"]) =>
@@ -393,7 +457,12 @@ export async function claudeHistory(
 }
 
 export const claudeTools = async (sessionId: string) =>
-	toTools((await readLines(sessionId)) ?? []);
+	toTools(
+		(await readLines(sessionId, [
+			'"prompt_snapshot"',
+			'"deferred_tools_delta"',
+		])) ?? [],
+	);
 
 /** What Claude Code's /context says. Only the parts that are used here. */
 export type ClaudeContext = {

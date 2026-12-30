@@ -102,6 +102,8 @@ export class ProjectFolders {
 	constructor(
 		private readonly store: Pick<Store, "value" | "saveValue">,
 		private readonly sections: Section[],
+		private readonly read: (path: string) => Promise<Buffer> = (path) =>
+			readFile(path),
 	) {
 		this.#clock = setInterval(() => void this.#look(), LOOK);
 		this.#clock.unref();
@@ -190,10 +192,21 @@ export class ProjectFolders {
 		}
 	}
 
+	/**
+	 * Only what's kept the same here. Designs, sounds and 3D models lie in this folder too, and look after themselves.
+	 * Those can be gigabytes, so nothing here may read them.
+	 */
+	async #list(root: string) {
+		return (await list(root)).filter(
+			(path) =>
+				path in FIXED || this.sections.some((section) => section.owns(path)),
+		);
+	}
+
 	async #signature({ path }: Project) {
 		const root = join(path, FOLDER);
 		const all = await Promise.all(
-			(await list(root)).sort().map(async (file) => {
+			(await this.#list(root)).sort().map(async (file) => {
 				const info = await stat(join(root, file)).catch(() => null);
 				return `${file}:${info?.size}:${info?.mtimeMs}`;
 			}),
@@ -212,12 +225,14 @@ export class ProjectFolders {
 			: undefined;
 		const known = new Map(Object.entries(saved ?? {}));
 		const disk: Files = new Map();
-		for (const path of await list(root)) {
-			const content = await readFile(join(root, path)).catch(() => null);
+		const paths = await this.#list(root);
+		for (const path of paths) {
+			if (path in FIXED) continue;
+			const content = await this.read(join(root, path)).catch(() => null);
 			if (content) disk.set(path, plain(path, content));
 		}
 		for (const [path, text] of Object.entries(FIXED)) {
-			if (!disk.has(path)) await write(root, path, Buffer.from(text));
+			if (!paths.includes(path)) await write(root, path, Buffer.from(text));
 		}
 		const unreadable = new Map<string, string>();
 		for (const section of this.sections) {
